@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CalendarCheck2,
   ChartNoAxesCombined,
+  ChevronDown,
   ChevronRight,
   Database,
   FolderOpen,
@@ -97,7 +98,8 @@ function formatCountdown(ms: number): string {
   return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
 }
 const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage, GoalsPage, BrowserPage];
-const BROWSER_PAGE_INDEX = pages.length - 1;
+const SETTINGS_PAGE_INDEX = pages.indexOf(Preferences);
+const BROWSER_PAGE_INDEX = pages.indexOf(BrowserPage);
 const DAILY_PAGE_INDEX = pages.indexOf(Daily);
 const MONTHLY_PAGE_INDEX = pages.indexOf(Monthly);
 const TODO_PAGE_INDEX = pages.indexOf(TodoPage);
@@ -111,7 +113,7 @@ const names = [
   '系统设置',
   '待办事项',
   '目标与计划',
-  '内置浏览器'
+  '阅读空间'
 ];
 const icons = [
   LayoutGrid,
@@ -124,7 +126,35 @@ const icons = [
   Target,
   Globe
 ];
+const navGroups = [
+  { id: 'reviews', title: '日常复盘', indices: [pages.indexOf(Dashboard), DAILY_PAGE_INDEX, MONTHLY_PAGE_INDEX] },
+  { id: 'planning', title: '规划与阅读', indices: [TODO_PAGE_INDEX, GOALS_PAGE_INDEX, BROWSER_PAGE_INDEX] },
+  { id: 'system', title: '系统与采集', indices: [pages.indexOf(Automations), pages.indexOf(Collectors)] }
+];
+const collapsedGroupsKey = 'dailyPulse.sidebar.collapsedGroups';
+
+function readCollapsedGroups(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(collapsedGroupsKey) ?? '[]');
+    return Array.isArray(saved) ? navGroups.map(({ id }) => id).filter((id) => saved.includes(id)) : [];
+  } catch {
+    return [];
+  }
+}
+
 function Desktop() {
+  const [collapsedGroups, setCollapsedGroups] = useState(readCollapsedGroups);
+  function toggleGroup(id: string) {
+    const next = collapsedGroups.includes(id)
+      ? collapsedGroups.filter((key) => key !== id)
+      : [...collapsedGroups, id];
+    setCollapsedGroups(next);
+    try {
+      localStorage.setItem(collapsedGroupsKey, JSON.stringify(next));
+    } catch {
+      // Keep navigation usable when storage is unavailable.
+    }
+  }
   const [page, setPage] = useState(0),
     [mini, collapse] = useState(false),
     [version, bump] = useState(0);
@@ -214,11 +244,20 @@ function Desktop() {
   const sys = settings['system.config'];
   const ai = settings['ai.config'];
   const Page = pages[page];
+  function navButton(index: number) {
+    const Icon = icons[index];
+    return (
+      <button title={names[index]} key={index} aria-current={index === page} onClick={() => go(index)}>
+        <Icon />
+        {!mini && names[index]}
+      </button>
+    );
+  }
   function storageSettings() {
-    if (page === 5) window.dispatchEvent(new Event('vault-settings'));
+    if (page === SETTINGS_PAGE_INDEX) window.dispatchEvent(new Event('vault-settings'));
     else if (canLeave()) {
       sessionStorage.setItem('vault-settings', '1');
-      setPage(5);
+      setPage(SETTINGS_PAGE_INDEX);
     }
   }
   function go(i: number) {
@@ -358,16 +397,23 @@ function Desktop() {
               </>
             )}
           </button>
-          <nav>
-            {names.map((name, i) => {
-              const Icon = icons[i];
-              return (
-                <button title={name} key={name} aria-current={i === page} onClick={() => go(i)}>
-                  <Icon />
-                  {!mini && name}
-                </button>
-              );
-            })}
+          <nav aria-label="工作区">
+            <div className="nav-groups">
+              {mini ? navGroups.flatMap(({ indices }) => indices.map(navButton)) :
+                navGroups.map(({ id, title, indices }) => {
+                  const expanded = !collapsedGroups.includes(id);
+                  return (
+                    <div key={id} className="nav-group">
+                      <button className="nav-heading" aria-expanded={expanded} onClick={() => toggleGroup(id)}>
+                        {expanded ? <ChevronDown /> : <ChevronRight />}
+                        {title}
+                      </button>
+                      {expanded && indices.map(navButton)}
+                    </div>
+                  );
+                })}
+            </div>
+            <div className="nav-settings">{navButton(SETTINGS_PAGE_INDEX)}</div>
           </nav>
           {!mini && (
             <section className="status">
@@ -423,7 +469,7 @@ function Desktop() {
         </aside>
         <main>
           <header className="row">
-            <button title="折叠导航" onClick={() => collapse(!mini)}>
+            <button title={mini ? '展开导航' : '折叠导航'} onClick={() => collapse(!mini)}>
               <PanelLeft />
             </button>
             工作区 <ChevronRight />
@@ -446,10 +492,10 @@ function Desktop() {
                 run={async () => {
                   if (warning || sync.state === 'unconfigured') {
                     if (!canLeave()) return;
-                    if (page === 5) window.dispatchEvent(new Event('vault-settings'));
+                    if (page === SETTINGS_PAGE_INDEX) window.dispatchEvent(new Event('vault-settings'));
                     else {
                       sessionStorage.setItem('vault-settings', '1');
-                      setPage(5);
+                      setPage(SETTINGS_PAGE_INDEX);
                     }
                     return;
                   }
@@ -493,7 +539,7 @@ function Desktop() {
                 </Action>
               </div>
             )}
-            <Boundary key={page === 5 ? page : storageMode + page}>
+            <Boundary key={page === SETTINGS_PAGE_INDEX ? page : storageMode + page}>
               {page === TODO_PAGE_INDEX && storageMode === 'feishu' ? (
                 <><h1>未来计划</h1><TableToolbar archive={false} /><FeishuPlansBoard /></>
               ) : page === TODO_PAGE_INDEX ? (

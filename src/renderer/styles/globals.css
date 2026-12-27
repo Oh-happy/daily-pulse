@@ -73,8 +73,8 @@ body {
 aside {
   display: flex;
   flex-direction: column;
-  padding: 22px 15px;
-  gap: 24px;
+  padding: 18px 15px;
+  gap: 12px;
   background: var(--rail);
   border-right: 1px solid var(--line);
   overflow: auto;
@@ -93,9 +93,36 @@ aside {
   width: 31px;
   height: 31px;
 }
-nav {
-  display: grid;
+aside > * {
+  flex-shrink: 0;
+}
+aside > nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 140px;
+  gap: 8px;
+}
+.nav-groups {
+  flex: 1;
+  overflow-y: auto;
+}
+.nav-group + .nav-group {
+  margin-top: 8px;
+}
+nav .nav-heading {
+  padding: 5px 8px;
   gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.nav-heading svg {
+  width: 14px;
+  height: 14px;
+}
+.nav-settings {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
 }
 nav button,
 .capture,
@@ -107,6 +134,7 @@ nav button,
   font-size: 14px;
 }
 nav button {
+  padding-block: 8px;
   color: var(--muted);
   background: none;
   border-color: transparent;

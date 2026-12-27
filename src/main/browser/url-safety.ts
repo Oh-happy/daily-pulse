@@ -15,11 +15,11 @@ function invalid(message: string): never {
 /** The only URL validator used by every browser navigation and popup path. */
 export function validateBrowserUrl(raw: string): string {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) {
-    invalid('浏览器地址不能为空且不能超过 4096 字符。');
+    invalid('阅读空间地址不能为空且不能超过 4096 字符。');
   }
   // Reject, rather than normalize, embedded ASCII/C1 controls and whitespace obfuscation.
   if (/[\s\x00-\x1f\x7f-\x9f]/.test(raw)) {
-    invalid('浏览器地址不能包含控制字符或空白字符。');
+    invalid('阅读空间地址不能包含控制字符或空白字符。');
   }
   let parsed: URL;
   try {
@@ -28,7 +28,7 @@ export function validateBrowserUrl(raw: string): string {
     invalid('请输入完整的 http:// 或 https:// 网页地址。');
   }
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-    invalid('内置浏览器仅允许打开 http:// 或 https:// 网页。');
+    invalid('阅读空间仅允许打开 http:// 或 https:// 网页。');
   }
   return parsed.href;
 }

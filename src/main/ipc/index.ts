@@ -143,7 +143,7 @@ export function trackRegisteredChannel(channel: string): string {
 export function registerIpcHandlers(deps: IpcDependencies): void {
   unregisterIpcHandlers();
   const getBrowserManager = deps.getBrowserManager ?? (() => deps.browserManager);
-  if (getBrowserManager()) registerBrowserIpcHandlers(getBrowserManager);
+  if (deps.getBrowserManager || deps.browserManager) registerBrowserIpcHandlers(getBrowserManager);
   if (deps.vaultGitSync) registerVaultSyncIpcHandlers(deps);
   if (deps.collectorRegistry) registerCollectorIpcHandlers(deps.collectorRegistry);
   if (deps.appTracker) registerAppTrackerIpcHandlers(deps.settingsRepo, deps.appTracker, deps.onCollectorsUpdated);

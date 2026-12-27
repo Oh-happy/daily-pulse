@@ -6,7 +6,7 @@ export function normalizeUserUrl(raw: string): string {
   }
   const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(value) ? value : `https://${value}`);
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname) {
-    throw new Error('内置浏览器仅支持 HTTP/HTTPS 地址。');
+    throw new Error('阅读空间仅支持 HTTP/HTTPS 地址。');
   }
   return url.href;
 }

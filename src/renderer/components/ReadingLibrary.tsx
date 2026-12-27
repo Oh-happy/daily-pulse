@@ -132,7 +132,7 @@ export function ReadingLibrary() {
         </select>
         <button onClick={refresh}>重新读取</button>
       </div>
-      {!items.length && <small>暂无收藏。在内置浏览器中打开文章，点击「收藏并 AI 总结」。</small>}
+      {!items.length && <small>暂无收藏。在阅读空间中打开文章，点击「收藏并 AI 总结」。</small>}
       {file &&
         items
           .filter((item) => !tag || item.tags.includes(tag))

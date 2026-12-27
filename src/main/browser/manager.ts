@@ -41,7 +41,7 @@ export class InAppBrowserManager {
       return this.navigate(this.activeTabId, url);
     }
     if (this.tabs.size >= BROWSER_MAX_TABS) {
-      throw new AppError(ERROR_CODES.INVALID_INPUT, `内置浏览器最多同时打开 ${BROWSER_MAX_TABS} 个标签。`);
+      throw new AppError(ERROR_CODES.INVALID_INPUT, `阅读空间最多同时打开 ${BROWSER_MAX_TABS} 个标签。`);
     }
     const view = new WebContentsView({
       webPreferences: {
@@ -151,7 +151,7 @@ export class InAppBrowserManager {
     const limit = validateCaptureLength(maxChars);
     const entry = this.requireTab(tabId);
     if (this.activeTabId !== tabId || entry.view.webContents.isDestroyed()) {
-      throw new AppError(ERROR_CODES.INVALID_INPUT, '只能读取当前激活且仍存在的浏览器标签。');
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '只能读取当前激活且仍存在的阅读空间标签。');
     }
     validateBrowserUrl(entry.view.webContents.getURL() || entry.committedUrl);
     const raw = (await entry.view.webContents.executeJavaScript(PAGE_CAPTURE_SCRIPT, true)) as {
@@ -208,16 +208,16 @@ export class InAppBrowserManager {
   private requireTab(tabId: string): TabEntry {
     this.assertAlive();
     if (typeof tabId !== 'string' || !/^[a-f\d-]{36}$/i.test(tabId)) {
-      throw new AppError(ERROR_CODES.INVALID_INPUT, '无效的浏览器标签 ID。');
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '无效的阅读空间标签 ID。');
     }
     const entry = this.tabs.get(tabId);
-    if (!entry) throw new AppError(ERROR_CODES.NOT_FOUND, '浏览器标签不存在或已关闭。');
+    if (!entry) throw new AppError(ERROR_CODES.NOT_FOUND, '阅读空间标签不存在或已关闭。');
     return entry;
   }
 
   private assertAlive(): void {
     if (this.destroyed) {
-      throw new AppError(ERROR_CODES.INVALID_INPUT, '内置浏览器已关闭。');
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '阅读空间已关闭。');
     }
   }
 

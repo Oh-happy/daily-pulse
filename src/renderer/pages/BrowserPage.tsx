@@ -152,7 +152,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
 
   return (
     <div className="browser-page">
-      <div className="browser-tabs" role="tablist" aria-label="内置浏览器标签">
+      <div className="browser-tabs" role="tablist" aria-label="阅读空间标签">
         {state.tabs.map((tab) => (
           <div className="browser-tab" key={tab.id} data-active={tab.id === state.activeTabId}>
             <button
@@ -209,7 +209,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
           value={address}
           onChange={(event) => setAddress(event.target.value)}
           placeholder="粘贴飞书 / 微信链接，或输入网址后回车"
-          aria-label="浏览器地址"
+          aria-label="阅读空间地址"
           spellCheck={false}
         />
         <button type="submit" className="primary">打开</button>

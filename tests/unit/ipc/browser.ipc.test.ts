@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IPC_CHANNELS } from '@shared/ipc/channels';
 import type { IpcResult } from '@shared/types';
 import { registerIpcHandlers, unregisterIpcHandlers, type IpcDependencies } from '@main/ipc';
 import { InAppBrowserManager } from '@main/browser';
@@ -84,6 +85,21 @@ afterEach(() => {
 });
 
 describe('browser IPC and native view security', () => {
+  it('registers browser handlers before the window manager becomes available', async () => {
+    let manager: InAppBrowserManager | undefined;
+    const getBrowserManager = vi.fn(() => manager);
+    registerIpcHandlers({ getBrowserManager } as unknown as IpcDependencies);
+    expect(getBrowserManager).not.toHaveBeenCalled();
+    const requests = Object.values(IPC_CHANNELS).filter(
+      (key) => key.startsWith('browser:') && key !== IPC_CHANNELS.BROWSER_STATE_CHANGED
+    );
+    expect([...mocks.handlers.keys()].filter((key) => key.startsWith('browser:')).sort())
+      .toEqual(requests.sort());
+
+    manager = new InAppBrowserManager(() => null);
+    expect(await call('browser:getState')).toEqual({ ok: true, data: manager.getState() });
+  });
+
   it('registers all channels, validates arguments, and blocks non-HTTP navigation', async () => {
     const manager = new InAppBrowserManager(() => null);
     registerIpcHandlers(dependencies(manager));
