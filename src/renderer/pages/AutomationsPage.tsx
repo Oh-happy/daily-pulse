@@ -28,6 +28,17 @@ const types = {
   monthly_summary: '月度成长大总结',
   collect_only: '仅数据采集'
 };
+const editorTypes = {
+  ...types,
+  custom_prompt: '自定义 AI 任务'
+};
+const outputTargets = {
+  quick_note: '保存到今日随手记',
+  vault_custom: '写入知识库 Custom/ 目录'
+};
+function isCustomPromptJob(payload: Record<string, unknown> | undefined): boolean {
+  return typeof payload?.customPrompt === 'string' && payload.customPrompt.trim().length > 0;
+}
 const status = {
   idle: '待命',
   success: '成功',
@@ -42,6 +53,13 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
   const { refresh } = useSpace();
   const [data, set] = useState(job),
     [quick, update] = useState(parseCron(job.cronExpr) ?? parseCron('0 21 * * *')!);
+  const [customMode, setCustomMode] = useState(() => isCustomPromptJob(job.payload));
+  const [customPrompt, setCustomPrompt] = useState(() =>
+    typeof job.payload?.customPrompt === 'string' ? job.payload.customPrompt : ''
+  );
+  const [outputTarget, setOutputTarget] = useState<'quick_note' | 'vault_custom'>(() =>
+    job.payload?.outputTarget === 'vault_custom' ? 'vault_custom' : 'quick_note'
+  );
   const [advanced, mode] = useState(parseCron(job.cronExpr) ? 0 : 1);
   const cron = advanced ? data.cronExpr : buildCron(quick);
   const [result, check] = useState<CronValidationResult>();
@@ -84,10 +102,38 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
         ) : (
           <Pick
             label="任务类型"
-            options={types}
-            value={data.jobType}
-            set={(jobType) => set({ ...data, jobType })}
+            options={editorTypes}
+            value={customMode ? 'custom_prompt' : data.jobType}
+            set={(selected) => {
+              if (selected === 'custom_prompt') {
+                setCustomMode(true);
+                set({ ...data, jobType: 'daily_summary' });
+              } else {
+                setCustomMode(false);
+                set({ ...data, jobType: selected });
+              }
+            }}
           />
+        )}
+        {customMode && (
+          <div className="stack" style={{ gap: 8 }}>
+            <label>
+              自定义 AI 提示词（自动附带当日随手记、待办、长期目标与采集摘要）
+              <textarea
+                rows={4}
+                maxLength={4000}
+                value={customPrompt}
+                placeholder="例如：根据本周随手记和待办完成情况，帮我整理一份简洁的周五工作周报与下周重点建议。"
+                onChange={(e) => setCustomPrompt(e.target.value)}
+              />
+            </label>
+            <Pick
+              label="结果保存方式"
+              options={outputTargets}
+              value={outputTarget}
+              set={setOutputTarget}
+            />
+          </div>
         )}
         <Tabs
           items={['快捷时间', '高级 Cron']}
@@ -162,23 +208,32 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
           <button onClick={close}>取消</button>
           <Action
             className="primary"
-            disabled={!result?.valid || !data.name.trim()}
+            disabled={!result?.valid || !data.name.trim() || (customMode && !customPrompt.trim())}
             run={async () => {
               const rawWindow = data.catchUpWindowHours ?? 48;
               const safeWindow = Number.isFinite(rawWindow)
                 ? Math.min(168, Math.max(1, Math.round(rawWindow)))
                 : 48;
+              const nextPayload = customMode
+                ? { ...(data.payload ?? {}), customPrompt: customPrompt.trim(), outputTarget }
+                : (() => {
+                    if (!data.payload) return undefined;
+                    const rest = { ...data.payload };
+                    delete rest.customPrompt;
+                    delete rest.outputTarget;
+                    return rest;
+                  })();
               const input: UpsertScheduledJobInput = {
                 ...(data.id ? { id: data.id } : {}),
                 name: data.name.trim(),
                 ...(data.description !== undefined ? { description: data.description } : {}),
-                jobType: data.jobType,
+                jobType: customMode ? 'daily_summary' : data.jobType,
                 cronExpr: cron,
                 ...(data.timezone ? { timezone: data.timezone } : {}),
                 ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
                 catchUpPolicy: data.catchUpPolicy ?? 'run_latest',
                 catchUpWindowHours: safeWindow,
-                ...(data.payload ? { payload: data.payload } : {})
+                ...(nextPayload ? { payload: nextPayload } : {})
               };
               await ipc(scheduler.upsertJob(input));
               refresh();
@@ -324,7 +379,7 @@ function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
       <small>{job.description}</small>
       <div className="row">
         <em>{job.isBuiltin ? '系统内置' : '自定义'}</em>
-        <em>{types[job.jobType]}</em>
+        <em>{isCustomPromptJob(job.payload) ? '自定义 AI 任务' : types[job.jobType]}</em>
         <em>
           {job.catchUpPolicy === 'skip' ? '错过跳过' : '自动补跑 · ' + job.catchUpWindowHours + 'h'}
         </em>

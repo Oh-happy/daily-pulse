@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Action, api, ipc, notify, stamp, useRead, useSpace, useTick } from '../components/ui';
 import { Notes, useNotes } from '../components/Notes';
+import { DailyHabitsCard } from '../components/DailyHabitsCard';
 import { CloudLink } from '../components/FeishuDocEditor';
 import { Generate } from '../components/Generate';
 import { Markdown } from '../components/Markdown';
@@ -116,6 +117,7 @@ export default function Dashboard() {
         ))}
       </div>
       <Notes notes={notes} />
+      <DailyHabitsCard />
       {wechatOpen && (
         <div className="shade" onClick={() => setWechatOpen(false)}>
           <section

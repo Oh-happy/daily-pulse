@@ -44,6 +44,7 @@ import {
   initializeDefaultVault
 } from './markdown';
 import { BUILTIN_DAILY_SUMMARY_JOB_ID, RunnerRegistry, SchedulerEngine } from './scheduler';
+import { parseCustomPromptPayload, runCustomPromptJob } from './scheduler/custom-prompt.runner';
 import {
   DailyPulseDatabase,
   DataLocationManager,
@@ -621,6 +622,25 @@ if (!startupAborted && !smokeFinished) {
         });
 
         runnerRegistry.register('daily_summary', async (ctx) => {
+          if (parseCustomPromptPayload(ctx.job.payload)) {
+            return runCustomPromptJob(
+              {
+                aiRouter,
+                notesRepo,
+                collectorRegistry,
+                vaultManager,
+                onNotesChanged: (event) => {
+                  mobileBridge?.broadcast({ type: 'notes:changed', payload: event });
+                  for (const win of BrowserWindow.getAllWindows()) {
+                    if (!win.isDestroyed()) {
+                      win.webContents.send(IPC_CHANNELS.NOTES_CHANGED, event);
+                    }
+                  }
+                }
+              },
+              { job: ctx.job, periodKey: ctx.periodKey, signal: ctx.signal }
+            );
+          }
           const res = await dailyPipeline.run({
             targetDate: ctx.periodKey,
             signal: ctx.signal

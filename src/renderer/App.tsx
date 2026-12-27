@@ -168,7 +168,27 @@ const DAILY_MOTTOS: readonly { text: string; author: string }[] = [
   { text: '一个人能走多远，取决于他每天如何对待小事。', author: '稻盛和夫' },
   { text: '你无法管理你无法衡量的东西。', author: '彼得·德鲁克' },
   { text: '今天的准备，决定明天的从容。', author: '本杰明·富兰克林' },
-  { text: '凡是过去，皆为序章。', author: '莎士比亚' }
+  { text: '凡是过去，皆为序章。', author: '莎士比亚' },
+  { text: '人间有味是清欢。', author: '苏轼' },
+  { text: '竹杖芒鞋轻胜马，谁怕？一蓑烟雨任平生。', author: '苏轼' },
+  { text: '行到水穷处，坐看云起时。', author: '王维' },
+  { text: '长风破浪会有时，直挂云帆济沧海。', author: '李白' },
+  { text: '众里寻他千百度，蓦然回首，那人却在，灯火阑珊处。', author: '辛弃疾' },
+  { text: '采菊东篱下，悠然见南山。', author: '陶渊明' },
+  { text: '一定要爱着点什么，恰似草木对光阴的钟情。', author: '汪曾祺' },
+  { text: '生如夏花之绚烂，死如秋叶之静美。', author: '泰戈尔' },
+  { text: '世界以痛吻我，要我报之以歌。', author: '泰戈尔' },
+  { text: '从明天起，做一个幸福的人。', author: '海子' },
+  { text: '慢慢走，欣赏啊！', author: '朱光潜' },
+  { text: '少年辛苦终身事，莫向光阴惰寸功。', author: '杜荀鹤' },
+  { text: '会当凌绝顶，一览众山小。', author: '杜甫' },
+  { text: '沉舟侧畔千帆过，病树前头万木春。', author: '刘禹锡' },
+  { text: '山重水复疑无路，柳暗花明又一村。', author: '陆游' },
+  { text: '试玉要烧三日满，辨材须待七年期。', author: '白居易' },
+  { text: '千磨万击还坚劲，任尔东西南北风。', author: '郑板桥' },
+  { text: '不以物喜，不以己悲。', author: '范仲淹' },
+  { text: '以清净心看世界，以欢喜心过生活。', author: '林清玄' },
+  { text: '人生如逆旅，我亦是行人。', author: '苏轼' }
 ];
 
 function mottoIndexForDay(day: string): number {

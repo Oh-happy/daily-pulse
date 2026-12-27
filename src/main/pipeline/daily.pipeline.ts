@@ -4,6 +4,7 @@ import {
   type FeishuWorkspaceService
 } from '../feishu/workspace.service';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
+import { DEFAULT_HABITS_CONFIG, formatHabitsContext } from '@shared/habits';
 import {
   AppError,
   ERROR_CODES,
@@ -155,12 +156,15 @@ export class DailyPipeline {
         cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
       ]);
       const quickNotes = this.deps.notesRepo.listByDate(targetDate);
+      const habits = this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG).items;
+      const habitsText = formatHabitsContext(habits, targetDate);
+      const goalsWithHabits = [goalsFile?.content?.trim(), habitsText].filter(Boolean).join('\n\n') || null;
       const context = buildDailyContext({
         targetDate,
         snapshots: snapshots.filter((s) => s.collectorId !== 'quick_notes'),
         quickNotes,
         roadmap: roadmapFile?.content ?? null,
-        goals: goalsFile?.content ?? null
+        goals: goalsWithHabits
       });
 
       const prompts = this.deps.aiRouter.getPrompts();

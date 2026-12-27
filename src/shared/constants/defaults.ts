@@ -1,5 +1,6 @@
 import type { FeishuWorkspaceConfig } from '../types/feishu-workspace';
 import type { AppSettingsMap } from '../types/settings';
+import { DEFAULT_HABITS_CONFIG } from '../habits';
 import type { AppTrackerConfig } from '../types/app-tracker';
 import type {
   AiSessionsCollectorConfig,
@@ -212,6 +213,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsMap = {
     backupBeforeRepair: true
   },
   'mobileBridge.config': { enabled: false, port: 38420, bindMode: 'loopback' },
+  'habits.config': DEFAULT_HABITS_CONFIG,
   'system.config': {
     minimizeToTray: true,
     autoStart: false,

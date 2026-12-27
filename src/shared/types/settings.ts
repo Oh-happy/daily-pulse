@@ -143,6 +143,7 @@ export interface CollectorsConfig {
 export interface AppSettingsMap {
   'vault.config': VaultConfig;
   'mobileBridge.config': import('./mobile').MobileBridgeConfig;
+  'habits.config': import('../habits').HabitsConfig;
   'system.config': SystemConfig;
   'ai.config': AiConfig;
   'prompts.config': PromptsConfig;

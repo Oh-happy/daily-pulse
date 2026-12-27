@@ -1773,3 +1773,52 @@ mark.search-match {
 .review-chat button {
   font-size: 13px;
 }
+
+.habits-card .habits-toggle {
+  border: none;
+  background: transparent;
+  padding: 0;
+  gap: 8px;
+  color: var(--text);
+}
+.habits-card .habits-toggle h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.habits-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.habit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.habit-row[data-done='true'] {
+  opacity: 0.78;
+}
+.habit-row input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.habit-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #d97706;
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.habit-streak svg {
+  width: 13px;
+  height: 13px;
+}
