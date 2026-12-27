@@ -1,0 +1,113 @@
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, utimesSync, truncateSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { it, expect, vi } from 'vitest';
+import { AiSessionsCollector } from '@main/collectors/ai-sessions';
+import { MagpieSource } from '@main/collectors/ai-sessions/magpie.source';
+import { dateRange } from '@main/collectors/registry';
+import { DEFAULT_AI_SESSIONS_CONFIG } from '@shared/constants/defaults';
+
+const range = dateRange('2025-02-02');
+const config = { ...DEFAULT_AI_SESSIONS_CONFIG, enabled: true, enableLocalLogFallback: false };
+const signal = new AbortController().signal;
+
+it('reads the day object, filters the independent list by either endpoint, fetches latest transcript only', async () => {
+  const session = { agent: 'agy', id: 'one', title: 'task', cwd: '/work', cost: 2, input: 1, output: 2,
+    models: [{ model: 'model' }], start: range.startIso, last: range.startIso, transcript: true };
+  const run = vi.fn().mockResolvedValueOnce(JSON.stringify({
+    from: range.targetDate, to: range.targetDate, days: [{ date: range.targetDate, active: 32, cost: 5 }],
+    models: [{name:'model'}], cache_read: 44
+  })).mockResolvedValueOnce(JSON.stringify([session,
+    { ...session, id: 'two', last: range.endIso, start: '2020-01-01' },
+    { ...session, id: 'old', start: '2020-01-01', last: '2021-01-01' }
+  ])).mockResolvedValueOnce(JSON.stringify({ session, transcript: { parts: [{ role: 'assistant', kind:'text', text: 'fixed token=private' }], cut:true }, next:1, notes:['more from message 1'] }));
+  const out = await new AiSessionsCollector(new MagpieSource(run)).collect(range,
+    { ...config, maxSnippetSessions: 1 }, signal);
+  expect(run.mock.calls.map(c => c[1])).toEqual([['sessions','--days','90','--json'],
+    ['sessions','--limit','100','--json'],['sessions','show','agy:two','--max-chars','1200','--json']]);
+  expect(out.stats).toMatchObject({ count: 2, cost: 5, active: 32, models: 'model', cache_read: 44 });
+  expect(out.items[0]).toMatchObject({ summary: 'fixed token=[REDACTED]', metrics: {model:'model',cost:2} });
+});
+
+it('falls back to four local formats, skips stale logs, deduplicates by id and prefers Magpie', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  try {
+    function fixture(agent: string, file: string, rows: unknown[], stale = false) {
+      const dir = join(root,agent);
+      mkdirSync(dir,{recursive:true});
+      const path = join(dir,file);
+      writeFileSync(path,rows.map(r => JSON.stringify(r)).join('\n'));
+      const time = new Date(stale ? '2020-01-01' : range.startIso);
+      utimesSync(path,time,time);
+      return dir;
+    }
+    const customLogPaths = {
+      orca: fixture('orca','transcript.jsonl',[{role:'user',content:'orca',cwd:'/work',sessionId:'one'}]),
+      codex: fixture('codex','log.jsonl',[{type:'session_meta',payload:{id:'codex',cwd:'/repo'}},
+        {type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'task'}]}}]),
+      claudeCode: fixture('claude','a.jsonl',[{sessionId:'a',message:{role:'user',content:'claude'}},
+        {message:{role:'assistant',content:'done',model:'test'}}]),
+      cursor: fixture('cursor','workspace.json',[{folder:'file:///working'}])
+    };
+    fixture('claude','other.jsonl',[{sessionId:'one',type:'user',message:{content:'duplicate'}}]);
+    fixture('claude','stale.jsonl',[{sessionId:'old',type:'user',message:{content:'stale'}}],true);
+    const run = vi.fn().mockRejectedValue(new Error('missing'));
+    const collect = () => new AiSessionsCollector(new MagpieSource(run)).collect(range,
+      {...config,enableLocalLogFallback:true,customLogPaths},signal);
+    const out = await collect();
+    expect(out.status).toBe('partial');
+    expect(out.items.map(i=>i.title)).toEqual(['orca','claude','task','file:///working']);
+    expect(out.items[1].metrics).toMatchObject({model:'test',messages:2});
+    expect(out.items[2].projectOrContext).toBe('/repo');
+    run.mockResolvedValueOnce('{}').mockResolvedValueOnce(JSON.stringify([{ id:'one',agent:'agy',title:'preferred',last:range.endIso }]));
+    const preferred = await collect();
+    expect(preferred.items).toHaveLength(4);
+    expect(preferred.items[0].title).toBe('preferred');
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it('uses inclusive history days, ignores pagination notes and derives distinct daily models', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2025-02-04T12:00:00'));
+    const run = vi.fn().mockResolvedValueOnce(JSON.stringify({from:range.targetDate,to:'2025-02-04',
+      days:[{date:range.targetDate}],models:[{name:'wrong'}]}))
+      .mockResolvedValueOnce(JSON.stringify([{id:'x',agent:'orca',title:'fallback',last:range.endIso,
+        transcript:true,models:[{model:'a, b, , a'}]}]))
+      .mockResolvedValueOnce(JSON.stringify({transcript:{parts:[],cut:false},notes:['more from message 1']}));
+    const out = await new AiSessionsCollector(new MagpieSource(run)).collect(range,config,signal);
+    expect(run.mock.calls[0][1]).toEqual(['sessions','--days','3','--json']);
+    expect(out.items[0].summary).toBe('fallback');
+    expect(out.stats.models).toBe('a, b');
+  } finally { vi.useRealTimers(); }
+});
+
+it('bounds Orca traversal and rows, retains target-day replies across later writes and skips unrelated Cursor JSON', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  try {
+    const tomorrow = dateRange('2025-02-03').startIso;
+    const rows = [
+      {type:'USER_INPUT',created_at:range.startIso,content:'task'},
+      {type:'PLANNER_RESPONSE',created_at:range.endIso,content:'answer'},
+      {type:'PLANNER_RESPONSE',created_at:range.endIso,tool_calls:[{}]},
+      {type:'PLANNER_RESPONSE',created_at:tomorrow,content:'later'}
+    ].map(row => JSON.stringify(row)).join('\r\n');
+    for (const id of ['first','second','flat','large','deep/'.repeat(12)]) {
+      const dir = id === 'flat' ? join(root,id) : join(root,id,'.system_generated','logs');
+      mkdirSync(dir,{recursive:true});
+      const path = join(dir,'transcript.jsonl');
+      writeFileSync(path,(id === 'first' ? 'x'.repeat(1100000)+'\n' : '')+rows);
+      if (id === 'large') truncateSync(path, 65*1024*1024);
+      utimesSync(path,new Date(tomorrow),new Date(tomorrow));
+    }
+    const json = join(root,'other.json');
+    writeFileSync(json,'{"folder":"ignored"}');
+    utimesSync(json,new Date(range.startIso),new Date(range.startIso));
+    const out = await new AiSessionsCollector().collect(range,{...config,useMagpie:false,
+      enableLocalLogFallback:true,localSources:{orca:true,cursor:true,codex:false,claudeCode:false},
+      customLogPaths:{orca:root,cursor:root}},signal);
+    expect(out.items.map(i=>i.id).sort()).toEqual(['first','flat','second']);
+    for (const item of out.items)
+      expect(item).toMatchObject({title:'task',summary:'answer',timestamp:range.startIso,metrics:{messages:3}});
+    expect(out.warnings).toHaveLength(2);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});

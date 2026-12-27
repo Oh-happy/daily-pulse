@@ -1,0 +1,316 @@
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
+import {
+  Activity,
+  BookOpen,
+  CalendarClock,
+  ChartNoAxesCombined,
+  ChevronRight,
+  Database,
+  FolderOpen,
+  LayoutGrid,
+  PanelLeft,
+  PenLine,
+  Settings,
+  WifiOff
+} from 'lucide-react';
+import {
+  Workspace,
+  Action,
+  api,
+  canLeave,
+  ipc,
+  mod,
+  notify,
+  today,
+  Toggle,
+  useRead,
+  useSyncStatus,
+  syncLabels,
+  useTick
+} from './components/ui';
+import Dashboard from './pages/DashboardPage';
+import { Daily, Monthly } from './pages/Reviews';
+import Automations from './pages/AutomationsPage';
+import Collectors from './pages/CollectorsPage';
+import Preferences from './pages/SettingsPage';
+import { QuickNoteModal } from './components/Notes';
+
+class Boundary extends Component<{ children: ReactNode }> {
+  state = { broken: false };
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+  render() {
+    return this.state.broken ? (
+      <section>
+        <WifiOff />
+        暂时无法显示此视图，请检查应用连接。
+        <button onClick={() => location.reload()}>重新加载</button>
+      </section>
+    ) : (
+      this.props.children
+    );
+  }
+}
+function Toast() {
+  const [message, set] = useState('');
+  useEffect(() => {
+    let timer: number;
+    function show(e: Event) {
+      clearTimeout(timer);
+      set((e as CustomEvent).detail);
+      timer = window.setTimeout(() => set(''), 4800);
+    }
+    window.addEventListener('notice', show);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('notice', show);
+    };
+  }, []);
+  return message ? (
+    <button className="toast" role="status" onClick={() => set('')}>
+      {message}
+    </button>
+  ) : null;
+}
+function formatCountdown(ms: number): string {
+  const totalMinutes = Math.max(0, Math.ceil(ms / 60000));
+  if (totalMinutes < 60) return `${totalMinutes} 分钟后`;
+  if (totalMinutes < 1440) {
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return minutes > 0 ? `${hours} 小时 ${minutes} 分后` : `${hours} 小时后`;
+  }
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
+}
+const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences];
+const names = ['今日概览', '每日总结', '月度成长', '定时任务', '采集与追踪', '系统设置'];
+const icons = [LayoutGrid, BookOpen, ChartNoAxesCombined, CalendarClock, Database, Settings];
+function Desktop() {
+  const [page, setPage] = useState(0),
+    [mini, collapse] = useState(false),
+    [version, bump] = useState(0);
+  const refresh = useCallback(() => bump((n) => n + 1), []);
+  const time = useTick(30000),
+    day = today();
+  const settings = useRead(api.settings.getAll, [version]),
+    vault = useRead(api.markdown.getVaultStatus, [version]);
+  const jobs = useRead(api.scheduler.listJobs, [version, time]) ?? [],
+    tracker = useRead(api.appTracker.getStatus, [version, time]);
+  const syncEnabled = !!vault?.exists && !!settings?.['vault.config'].gitSync?.enabled;
+  const sync = useSyncStatus(version, syncEnabled);
+  const warning = sync?.state === 'conflict' || sync?.state === 'error';
+  const theme = settings?.['system.config'].theme;
+  useEffect(() => {
+    if (theme) {
+      document.documentElement.dataset.theme = theme;
+    }
+  }, [theme]);
+  useEffect(() => {
+    const off = api.scheduler.onRunUpdated(refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      off();
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+  if (!settings || !vault)
+    return (
+      <section>
+        正在连接本地工作区… <button onClick={refresh}>重试</button>
+      </section>
+    );
+  const sys = settings['system.config'],
+    ai = settings['ai.config'];
+  const next = jobs
+    .filter((j) => j.enabled && j.nextRunAt)
+    .map((j) => Date.parse(j.nextRunAt!))
+    .sort((a, b) => a - b)[0];
+  const Page = pages[page];
+  function go(i: number) {
+    if (i !== page && canLeave()) {
+      setPage(i);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+  }
+  async function choose() {
+    if (!canLeave()) return;
+    const vaultPath = await ipc(
+      api.system.selectDirectory({ title: '选择本地目录或 Obsidian Vault' })
+    );
+    if (vaultPath) {
+      await ipc(
+        api.settings.updateSection('vault.config', { ...settings!['vault.config'], vaultPath })
+      );
+      refresh();
+      notify('知识库已连接');
+    }
+  }
+  return (
+    <Workspace.Provider
+      value={{ settings, vault, jobs, tracker, version, refresh, go, choose, day }}
+    >
+      <div className={'shell ' + (mini ? 'mini' : '')}>
+        <aside>
+          <div className="row brand">
+            <Activity />
+            {!mini && 'DailyPulse'}
+          </div>
+          <button
+            className="capture"
+            title="随手记"
+            onClick={() => {
+              void ipc(api.system.openQuickNoteWindow()).catch(() => notify('无法打开随手记'));
+            }}
+          >
+            <PenLine />
+            {!mini && (
+              <>
+                随手记
+                <small>
+                  {sys.quickNoteShortcut
+                    .replace('CommandOrControl', mod)
+                    .replace('Shift', mod === '⌘' ? '⇧' : 'Shift')}
+                </small>
+              </>
+            )}
+          </button>
+          <nav>
+            {names.map((name, i) => {
+              const Icon = icons[i];
+              return (
+                <button title={name} key={name} aria-current={i === page} onClick={() => go(i)}>
+                  <Icon />
+                  {!mini && name}
+                </button>
+              );
+            })}
+          </nav>
+          {!mini && (
+            <section className="status">
+              <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                <span
+                  className="dot"
+                  data-state={tracker?.running ? 'running' : tracker?.enabled ? 'paused' : 'off'}
+                  aria-hidden="true"
+                />
+                <Toggle
+                  label={
+                    tracker?.running
+                      ? 'App 追踪运行中'
+                      : tracker?.enabled
+                        ? '追踪已暂停'
+                        : 'App 追踪已关闭'
+                  }
+                  value={!!tracker?.enabled}
+                  set={async (b) => {
+                    await ipc(api.appTracker.setEnabled(b));
+                    refresh();
+                  }}
+                />
+              </div>
+              <small>
+                引擎 ·{' '}
+                {(() => {
+                  const activeProfile =
+                    ai.activeProfileId && Array.isArray(ai.profiles)
+                      ? ai.profiles.find((p) => p.id === ai.activeProfileId)
+                      : undefined;
+                  if (activeProfile) {
+                    return activeProfile.name;
+                  }
+                  if (ai.activeProvider === 'magpie') {
+                    return 'Magpie · ' + (ai.magpie.selectedModel || '本机');
+                  }
+                  if (ai.activeProvider === 'cc_switch') {
+                    return (
+                      'CC-Switch · ' +
+                      (ai.ccSwitch?.model || ai.ccSwitch?.providerId || '未选择')
+                    );
+                  }
+                  if (ai.activeProvider === 'api') {
+                    return ai.api.vendor + ' API';
+                  }
+                  return ai.cli.tool + ' CLI';
+                })()}
+              </small>
+              <small>{next ? '下次任务 · ' + formatCountdown(next - time) : '暂无计划任务'}</small>
+            </section>
+          )}
+        </aside>
+        <main>
+          <header className="row">
+            <button title="折叠导航" onClick={() => collapse(!mini)}>
+              <PanelLeft />
+            </button>
+            工作区 <ChevronRight />
+            <b>{names[page]}</b>
+            <span className="grow" />
+            {syncEnabled && sync && (
+              <Action
+                className={warning ? 'notice warn' : ''}
+                disabled={sync.state === 'syncing'}
+                run={async () => {
+                  if (warning || sync.state === 'unconfigured') {
+                    if (!canLeave()) return;
+                    if (page === 5) window.dispatchEvent(new Event('vault-settings'));
+                    else {
+                      sessionStorage.setItem('vault-settings', '1');
+                      setPage(5);
+                    }
+                    return;
+                  }
+                  notify((await ipc(api.vaultSync.syncNow())).message);
+                }}
+              >
+                {syncLabels[sync.state]}
+              </Action>
+            )}
+            <Action
+              title={vault.vaultPath ?? '选择目录'}
+              run={() =>
+                vault.exists && vault.vaultPath
+                  ? ipc(api.system.openPath(vault.vaultPath))
+                  : choose()
+              }
+            >
+              <FolderOpen />
+              {vault.exists ? '打开 Vault' : '未连接'}
+            </Action>
+          </header>
+          <div className="content">
+            {!vault.exists && (
+              <div className="notice row">
+                <span className="grow">
+                  选择本地 Markdown 目录开始复盘，也可使用现有 Obsidian Vault。
+                </span>
+                <Action className="primary" run={choose}>
+                  选择知识库
+                </Action>
+              </div>
+            )}
+            <Boundary key={page}>
+              <Page key={vault.vaultPath} />
+            </Boundary>
+          </div>
+        </main>
+      </div>
+    </Workspace.Provider>
+  );
+}
+export default function App() {
+  const [hash, setHash] = useState(() => location.hash);
+  useEffect(() => {
+    const sync = () => setHash(location.hash);
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+  return (
+    <Boundary>
+      <Toast />
+      {hash.startsWith('#/quick-note') ? <QuickNoteModal /> : <Desktop />}
+    </Boundary>
+  );
+}

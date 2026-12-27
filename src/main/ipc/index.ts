@@ -1,0 +1,162 @@
+import { registerVaultSyncIpcHandlers } from './vault-sync.ipc';
+import type { CollectorRegistry } from '../collectors/registry';
+import type { AppTrackerService } from '../collectors/app-tracker';
+import type { AiRouter } from '../ai';
+import type { DailyPipeline, MonthlyPipeline } from '../pipeline';
+import { registerAiIpcHandlers } from './ai.ipc';
+import { registerCollectorIpcHandlers } from './collector.ipc';
+import { registerAppTrackerIpcHandlers } from './app-tracker.ipc';
+import { registerPipelineIpcHandlers } from './pipeline.ipc';
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import {
+  AppError,
+  ERROR_CODES,
+  isKnownErrorCode,
+  sanitizeJsonValue,
+  sanitizeSensitiveText,
+  type IpcError,
+  type IpcResult,
+  type NotesChangedEvent,
+  type ShortcutRegistrationResult,
+  type SystemConfig
+} from '@shared/types';
+import { DualZoneIntegrityError, type VaultManager, type VaultWatcher } from '../markdown';
+import type { SchedulerEngine } from '../scheduler';
+import type {
+  DataLocationManager,
+  GrowthRepository,
+  NotesRepository,
+  SecretStore,
+  SettingsRepository,
+  SummaryRepository,
+  WeChatImportsRepository
+} from '../storage';
+import type { AutoStartManager } from '../system';
+import { registerMarkdownIpcHandlers } from './markdown.ipc';
+import { registerNotesIpcHandlers } from './notes.ipc';
+import { registerSchedulerIpcHandlers } from './scheduler.ipc';
+import { registerSettingsIpcHandlers } from './settings.ipc';
+import { registerSystemIpcHandlers } from './system.ipc';
+import { registerWeChatIpcHandlers } from './wechat.ipc';
+
+export { AppError, sanitizeJsonValue, sanitizeSensitiveText };
+
+export function toIpcError(error: unknown): IpcError {
+  if (error instanceof DualZoneIntegrityError) {
+    return {
+      code: ERROR_CODES.DUAL_ZONE_INTEGRITY_ERROR,
+      message: sanitizeSensitiveText(error.message),
+      details: sanitizeJsonValue({
+        reason: error.code,
+        backupPath: error.backupPath
+      })
+    };
+  }
+
+  if (error instanceof AppError) {
+    return {
+      code: error.code,
+      message: sanitizeSensitiveText(error.message),
+      details: error.details !== undefined ? sanitizeJsonValue(error.details) : undefined
+    };
+  }
+
+  if (error instanceof Error) {
+    const candidate = error as Error & { code?: unknown; details?: unknown };
+    return {
+      code: isKnownErrorCode(candidate.code) ? candidate.code : ERROR_CODES.INTERNAL_ERROR,
+      message: sanitizeSensitiveText(error.message),
+      details: candidate.details !== undefined ? sanitizeJsonValue(candidate.details) : undefined
+    };
+  }
+
+  return {
+    code: ERROR_CODES.INTERNAL_ERROR,
+    message: sanitizeSensitiveText(String(error))
+  };
+}
+
+export function wrapIpc<TArgs extends unknown[], TResult>(
+  channel: string,
+  handler: (event: IpcMainInvokeEvent, ...args: TArgs) => Promise<TResult> | TResult
+): void {
+  ipcMain.removeHandler(channel);
+  ipcMain.handle(channel, async (event, ...args): Promise<IpcResult<TResult>> => {
+    try {
+      const data = await handler(event, ...(args as TArgs));
+      return { ok: true, data };
+    } catch (error) {
+      return { ok: false, error: toIpcError(error) };
+    }
+  });
+}
+
+export interface IpcDependencies {
+  collectorRegistry?: CollectorRegistry;
+  onCollectorsUpdated?: () => void;
+  appTracker?: AppTrackerService;
+  aiRouter?: AiRouter;
+  dailyPipeline?: DailyPipeline;
+  monthlyPipeline?: MonthlyPipeline;
+  summaryRepo?: SummaryRepository;
+  growthRepo?: GrowthRepository;
+  databasePath: string;
+  dataLocationManager?: DataLocationManager;
+  relaunchApp?: () => void;
+  settingsRepo: SettingsRepository;
+  notesRepo: NotesRepository;
+  wechatImportsRepo?: WeChatImportsRepository;
+  secretStore: SecretStore;
+  vaultGitSync?: import('../markdown').VaultGitSyncService;
+  vaultManager: VaultManager;
+  vaultWatcher: VaultWatcher;
+  getMainWindow: () => BrowserWindow | null;
+  schedulerEngine?: SchedulerEngine;
+  autoStartManager?: AutoStartManager;
+  openQuickNoteWindow?: () => void;
+  hideQuickNoteWindow?: () => void;
+  getQuickNoteShortcutStatus?: () => ShortcutRegistrationResult;
+  setQuickNoteShortcut?: (shortcut: string) => ShortcutRegistrationResult;
+  onAutoStartChanged?: () => void;
+  onSystemConfigUpdated?: (next: SystemConfig, prev: SystemConfig) => Promise<void> | void;
+  onNotesChanged?: (event: NotesChangedEvent) => void;
+}
+
+let registeredChannels: string[] = [];
+
+export function trackRegisteredChannel(channel: string): string {
+  if (!registeredChannels.includes(channel)) {
+    registeredChannels.push(channel);
+  }
+  return channel;
+}
+
+export function registerIpcHandlers(deps: IpcDependencies): void {
+  unregisterIpcHandlers();
+  if (deps.vaultGitSync) registerVaultSyncIpcHandlers(deps);
+  if (deps.collectorRegistry) registerCollectorIpcHandlers(deps.collectorRegistry);
+  if (deps.appTracker) registerAppTrackerIpcHandlers(deps.settingsRepo, deps.appTracker, deps.onCollectorsUpdated);
+  registerSystemIpcHandlers(deps);
+  registerSettingsIpcHandlers(deps);
+  registerNotesIpcHandlers(deps);
+  if (deps.wechatImportsRepo) {
+    registerWeChatIpcHandlers(deps);
+  }
+  registerMarkdownIpcHandlers(deps);
+  if (deps.schedulerEngine) {
+    registerSchedulerIpcHandlers(deps);
+  }
+  if (deps.aiRouter) {
+    registerAiIpcHandlers(deps);
+  }
+  if (deps.dailyPipeline || deps.monthlyPipeline || deps.summaryRepo || deps.growthRepo) {
+    registerPipelineIpcHandlers(deps);
+  }
+}
+
+export function unregisterIpcHandlers(): void {
+  for (const channel of registeredChannels) {
+    ipcMain.removeHandler(channel);
+  }
+  registeredChannels = [];
+}

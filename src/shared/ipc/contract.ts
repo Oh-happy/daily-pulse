@@ -1,0 +1,203 @@
+import type {
+  VaultGitSyncConfig,
+  VaultSyncStatus,
+  VaultSyncInitInput,
+  VaultSyncResult,
+  VaultSyncNowOptions,
+  VaultSyncTestResult
+} from '@shared/types';
+import type {
+  CollectorId,
+  CollectorResult,
+  CollectorTestResult,
+  CollectorCatalogItem
+} from '../types/collector';
+import type {
+  AppUsageReport,
+  DiscoveredApp,
+  PreviewRedactionInput,
+  TrackerPermission,
+  TrackerStatus
+} from '../types/app-tracker';
+import type {
+  AiModelOption,
+  AiProviderKind,
+  AiProviderTestResult,
+  AppSettingsMap,
+  AutoStartStatus,
+  CcSwitchDetectResult,
+  ChangeDataLocationInput,
+  ChangeDataLocationResult,
+  CreateQuickNoteInput,
+  CronValidationResult,
+  DailyPipelineRequest,
+  DailyPipelineResult,
+  DataLocationInfo,
+  GrowthMilestone,
+  ImportCcSwitchProfileInput,
+  ImportCcSwitchProfileResult,
+  IpcResult,
+  JobRunRecord,
+  ListJobRunsFilter,
+  ListMilestonesFilter,
+  ListQuickNotesFilter,
+  ListSummariesFilter,
+  ListWeChatImportsFilter,
+  MagpieDetectResult,
+  MarkdownDocKind,
+  MarkdownDocumentListItem,
+  MarkdownFileChangedEvent,
+  MonthlyPipelineRequest,
+  MonthlyPipelineResult,
+  NotesChangedEvent,
+  ParsedDualZoneDocument,
+  PipelineProgressEvent,
+  PromptsConfig,
+  QuickNote,
+  RawMarkdownFile,
+  ResetDataLocationOptions,
+  RunJobNowOptions,
+  ScheduledJob,
+  SelectDirectoryOptions,
+  SelectFileOptions,
+  SettingsSectionKey,
+  ShortcutRegistrationResult,
+  SummaryRecord,
+  SystemInfo,
+  UpdateQuickNoteInput,
+  UpsertScheduledJobInput,
+  VaultStatus,
+  WeChatImportInput,
+  WeChatImportPreviewResult,
+  WeChatImportRecord,
+  WeChatImportSaveResult
+} from '../types';
+
+export interface DailyPulseApi {
+  collectors: {
+    getCatalog: () => Promise<IpcResult<CollectorCatalogItem[]>>;
+    runOne: (id: CollectorId, date: string) => Promise<IpcResult<CollectorResult>>;
+    runAll: (date: string) => Promise<IpcResult<CollectorResult[]>>;
+    getSnapshots: (date: string) => Promise<IpcResult<CollectorResult[]>>;
+    testConnection: (id: CollectorId) => Promise<IpcResult<CollectorTestResult>>;
+  };
+  appTracker: {
+    getStatus: () => Promise<IpcResult<TrackerStatus>>;
+    setEnabled: (enabled: boolean) => Promise<IpcResult<TrackerStatus>>;
+    scanApps: () => Promise<IpcResult<DiscoveredApp[]>>;
+    getDailyStats: (date: string) => Promise<IpcResult<AppUsageReport>>;
+    getMonthlyStats: (month: string) => Promise<IpcResult<AppUsageReport>>;
+    checkPermission: () => Promise<IpcResult<TrackerPermission>>;
+    previewRedaction: (input: PreviewRedactionInput) => Promise<IpcResult<string>>;
+  };
+  system: {
+    getInfo: () => Promise<IpcResult<SystemInfo>>;
+    selectDirectory: (options?: SelectDirectoryOptions) => Promise<IpcResult<string | null>>;
+    selectFile: (options?: SelectFileOptions) => Promise<IpcResult<string | null>>;
+    openExternal: (url: string) => Promise<IpcResult<void>>;
+    openPath: (targetPath: string) => Promise<IpcResult<void>>;
+    getAutoStart: () => Promise<IpcResult<AutoStartStatus>>;
+    setAutoStart: (enabled: boolean) => Promise<IpcResult<AutoStartStatus>>;
+    openQuickNoteWindow: () => Promise<IpcResult<void>>;
+    hideQuickNoteWindow: () => Promise<IpcResult<void>>;
+    getQuickNoteShortcutStatus: () => Promise<IpcResult<ShortcutRegistrationResult>>;
+    setQuickNoteShortcut: (shortcut: string) => Promise<IpcResult<ShortcutRegistrationResult>>;
+    getDataLocation: () => Promise<IpcResult<DataLocationInfo>>;
+    selectDataLocation: (options?: SelectDirectoryOptions) => Promise<IpcResult<string | null>>;
+    changeDataLocation: (
+      input: ChangeDataLocationInput
+    ) => Promise<IpcResult<ChangeDataLocationResult>>;
+    resetDataLocation: (
+      options?: ResetDataLocationOptions
+    ) => Promise<IpcResult<ChangeDataLocationResult>>;
+    relaunchApp: () => Promise<IpcResult<void>>;
+  };
+  settings: {
+    getAll: () => Promise<IpcResult<AppSettingsMap>>;
+    updateSection: <K extends SettingsSectionKey>(
+      key: K,
+      value: AppSettingsMap[K]
+    ) => Promise<IpcResult<AppSettingsMap[K]>>;
+    setSecret: (key: string, value: string) => Promise<IpcResult<void>>;
+    hasSecret: (key: string) => Promise<IpcResult<boolean>>;
+    deleteSecret: (key: string) => Promise<IpcResult<void>>;
+  };
+  notes: {
+    list: (filter?: ListQuickNotesFilter) => Promise<IpcResult<QuickNote[]>>;
+    create: (input: CreateQuickNoteInput) => Promise<IpcResult<QuickNote>>;
+    update: (id: string, patch: UpdateQuickNoteInput) => Promise<IpcResult<QuickNote>>;
+    delete: (id: string) => Promise<IpcResult<boolean>>;
+    onChanged: (listener: (event: NotesChangedEvent) => void) => () => void;
+  };
+  wechat: {
+    previewImport: (input: WeChatImportInput) => Promise<IpcResult<WeChatImportPreviewResult>>;
+    importPasted: (input: WeChatImportInput) => Promise<IpcResult<WeChatImportSaveResult>>;
+    listImports: (filter?: ListWeChatImportsFilter) => Promise<IpcResult<WeChatImportRecord[]>>;
+    deleteImport: (id: string) => Promise<IpcResult<boolean>>;
+  };
+  markdown: {
+    listFiles: (kind: 'daily' | 'monthly') => Promise<IpcResult<MarkdownDocumentListItem[]>>;
+    readDocument: (
+      kind: MarkdownDocKind,
+      periodKey?: string
+    ) => Promise<IpcResult<ParsedDualZoneDocument | null>>;
+    saveUserZone: (
+      kind: 'daily' | 'monthly',
+      periodKey: string,
+      userMarkdown: string,
+      expectedSha256?: string
+    ) => Promise<IpcResult<{ filePath: string; sha256: string }>>;
+    readRawFile: (relativePath: string) => Promise<IpcResult<RawMarkdownFile | null>>;
+    saveRawFile: (
+      relativePath: string,
+      content: string,
+      expectedSha256?: string
+    ) => Promise<IpcResult<{ sha256: string; mtimeMs: number }>>;
+    getVaultStatus: () => Promise<IpcResult<VaultStatus>>;
+    onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => () => void;
+  };
+  scheduler: {
+    listJobs: () => Promise<IpcResult<ScheduledJob[]>>;
+    upsertJob: (input: UpsertScheduledJobInput) => Promise<IpcResult<ScheduledJob>>;
+    deleteJob: (jobId: string) => Promise<IpcResult<boolean>>;
+    toggleJob: (jobId: string, enabled: boolean) => Promise<IpcResult<ScheduledJob>>;
+    runNow: (jobId: string, options?: RunJobNowOptions) => Promise<IpcResult<JobRunRecord>>;
+    listRuns: (filter?: ListJobRunsFilter) => Promise<IpcResult<JobRunRecord[]>>;
+    getRunDetail: (runId: string) => Promise<IpcResult<JobRunRecord | null>>;
+    retryRun: (runId: string) => Promise<IpcResult<JobRunRecord>>;
+    validateCron: (cronExpr: string, timezone?: string) => Promise<IpcResult<CronValidationResult>>;
+    onRunUpdated: (listener: (run: JobRunRecord) => void) => () => void;
+  };
+  vaultSync: {
+    getStatus: () => Promise<IpcResult<VaultSyncStatus>>;
+    initOrConnect: (input?: VaultSyncInitInput) => Promise<IpcResult<VaultSyncResult>>;
+    syncNow: (options?: VaultSyncNowOptions) => Promise<IpcResult<VaultSyncResult>>;
+    testConnection: (
+      override?: Partial<VaultGitSyncConfig>
+    ) => Promise<IpcResult<VaultSyncTestResult>>;
+    onStatusChanged: (listener: (status: VaultSyncStatus) => void) => () => void;
+  };
+  ai: {
+    detectMagpie: () => Promise<IpcResult<MagpieDetectResult>>;
+    detectCcSwitch: (dbPath?: string) => Promise<IpcResult<CcSwitchDetectResult>>;
+    importCcSwitchProfile: (
+      input: ImportCcSwitchProfileInput
+    ) => Promise<IpcResult<ImportCcSwitchProfileResult>>;
+    testProfile: (profileId: string) => Promise<IpcResult<AiProviderTestResult>>;
+    listProfileModels: (profileId: string) => Promise<IpcResult<AiModelOption[]>>;
+    listModels: (provider?: AiProviderKind) => Promise<IpcResult<AiModelOption[]>>;
+    testProvider: (provider?: AiProviderKind) => Promise<IpcResult<AiProviderTestResult>>;
+    getPrompts: () => Promise<IpcResult<PromptsConfig>>;
+    savePrompts: (input: PromptsConfig) => Promise<IpcResult<PromptsConfig>>;
+    resetPrompts: () => Promise<IpcResult<PromptsConfig>>;
+  };
+  pipeline: {
+    generateDaily: (request: DailyPipelineRequest) => Promise<IpcResult<DailyPipelineResult>>;
+    generateMonthly: (request: MonthlyPipelineRequest) => Promise<IpcResult<MonthlyPipelineResult>>;
+    listSummaries: (filter?: ListSummariesFilter) => Promise<IpcResult<SummaryRecord[]>>;
+    listMilestones: (filter?: ListMilestonesFilter) => Promise<IpcResult<GrowthMilestone[]>>;
+    adoptMilestone: (id: string) => Promise<IpcResult<GrowthMilestone>>;
+    dismissMilestone: (id: string) => Promise<IpcResult<GrowthMilestone>>;
+    onProgress: (listener: (event: PipelineProgressEvent) => void) => () => void;
+  };
+}

@@ -1,0 +1,103 @@
+import type { VaultSyncResult } from './vault-sync';
+import type { AiProviderKind, AiRouting } from './ai';
+import type { CollectorId, ExternalPushResult } from './collector';
+import type { LocalDateString, LocalMonthString } from './common';
+import type { GrowthMilestoneStatus } from './growth';
+
+export type SummaryKind = 'daily' | 'monthly';
+
+export type PipelineStage =
+  | 'collecting'
+  | 'building_context'
+  | 'generating'
+  | 'writing'
+  | 'pushing'
+  | 'completed'
+  | 'failed';
+
+export interface PipelineProgressEvent {
+  kind: SummaryKind;
+  periodKey: string;
+  stage: PipelineStage;
+  message: string;
+  progress: number; // 0..100
+  timestamp: string;
+}
+
+export interface DailyPipelineOptions {
+  targetDate: LocalDateString;
+  skipCollect?: boolean;
+  collectorIds?: CollectorId[];
+  pushExternal?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (event: PipelineProgressEvent) => void;
+}
+
+export interface DailyPipelineRequest {
+  targetDate: LocalDateString;
+  skipCollect?: boolean;
+  collectorIds?: CollectorId[];
+  pushExternal?: boolean;
+}
+
+export interface DailyPipelineResult extends AiRouting {
+  vaultSyncResult?: Pick<VaultSyncResult, 'ok' | 'message' | 'outcome'>;
+  targetDate: LocalDateString;
+  filePath: string;
+  relativePath: string;
+  providerUsed: AiProviderKind;
+  modelUsed: string;
+  collectorStats: Record<string, { status: string; itemCount: number }>;
+  externalPushResults: ExternalPushResult[];
+  generatedAt: string;
+}
+
+export interface MonthlyPipelineOptions {
+  targetMonth: LocalMonthString;
+  signal?: AbortSignal;
+  onProgress?: (event: PipelineProgressEvent) => void;
+}
+
+export interface MonthlyPipelineRequest {
+  targetMonth: LocalMonthString;
+}
+
+export interface MonthlyPipelineResult extends AiRouting {
+  vaultSyncResult?: Pick<VaultSyncResult, 'ok' | 'message' | 'outcome'>;
+  targetMonth: LocalMonthString;
+  filePath: string;
+  relativePath: string;
+  dailyCountIncluded: number;
+  hasPreviousMonthComparison: boolean;
+  candidateMilestonesCount: number;
+  providerUsed: AiProviderKind;
+  modelUsed: string;
+  externalPushResults?: ExternalPushResult[];
+  generatedAt: string;
+}
+
+export interface SummaryRecord extends AiRouting {
+  id: string;
+  kind: SummaryKind;
+  periodKey: string;
+  filePath: string;
+  providerUsed: AiProviderKind;
+  modelUsed: string;
+  tokenUsage: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  } | null;
+  sourceStats: Record<string, unknown>;
+  generatedAt: string;
+}
+
+export interface ListSummariesFilter {
+  kind?: SummaryKind;
+  limit?: number;
+}
+
+export interface ListMilestonesFilter {
+  periodKey?: LocalMonthString;
+  status?: GrowthMilestoneStatus;
+}

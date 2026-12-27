@@ -1,0 +1,238 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { IPC_CHANNELS } from '@shared/ipc/channels';
+import type { DailyPulseApi } from '@shared/ipc/contract';
+import type {
+  AiProviderKind,
+  AppSettingsMap,
+  ChangeDataLocationInput,
+  CreateQuickNoteInput,
+  DailyPipelineRequest,
+  ImportCcSwitchProfileInput,
+  JobRunRecord,
+  ListJobRunsFilter,
+  ListMilestonesFilter,
+  ListQuickNotesFilter,
+  ListSummariesFilter,
+  ListWeChatImportsFilter,
+  MarkdownDocKind,
+  MarkdownFileChangedEvent,
+  MonthlyPipelineRequest,
+  NotesChangedEvent,
+  PipelineProgressEvent,
+  PreviewRedactionInput,
+  PromptsConfig,
+  ResetDataLocationOptions,
+  RunJobNowOptions,
+  SelectDirectoryOptions,
+  SelectFileOptions,
+  SettingsSectionKey,
+  UpdateQuickNoteInput,
+  UpsertScheduledJobInput,
+  WeChatImportInput
+} from '@shared/types';
+
+const api: DailyPulseApi = {
+  collectors: {
+    getCatalog: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_GET_CATALOG, ...args),
+    runOne: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_RUN_ONE, ...args),
+    runAll: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_RUN_ALL, ...args),
+    getSnapshots: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_GET_SNAPSHOTS, ...args),
+    testConnection: (...args) =>
+      ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_TEST_CONNECTION, ...args)
+  },
+  appTracker: {
+    getStatus: (...args) => ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_GET_STATUS, ...args),
+    setEnabled: (...args) => ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_SET_ENABLED, ...args),
+    scanApps: (...args) => ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_SCAN_APPS, ...args),
+    getDailyStats: (...args) =>
+      ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_GET_DAILY_STATS, ...args),
+    getMonthlyStats: (...args) =>
+      ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_GET_MONTHLY_STATS, ...args),
+    checkPermission: (...args) =>
+      ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_CHECK_PERMISSION, ...args),
+    previewRedaction: (input: PreviewRedactionInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_PREVIEW_REDACTION, input)
+  },
+  system: {
+    getInfo: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_GET_INFO),
+    selectDirectory: (options?: SelectDirectoryOptions) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_SELECT_DIRECTORY, options),
+    selectFile: (options?: SelectFileOptions) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_SELECT_FILE, options),
+    openExternal: (url: string) => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_OPEN_EXTERNAL, url),
+    openPath: (targetPath: string) => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_OPEN_PATH, targetPath),
+    getAutoStart: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_GET_AUTO_START),
+    setAutoStart: (enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_SET_AUTO_START, enabled),
+    openQuickNoteWindow: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_OPEN_QUICK_NOTE_WINDOW),
+    hideQuickNoteWindow: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_HIDE_QUICK_NOTE_WINDOW),
+    getQuickNoteShortcutStatus: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_GET_QUICK_NOTE_SHORTCUT_STATUS),
+    setQuickNoteShortcut: (shortcut: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_SET_QUICK_NOTE_SHORTCUT, shortcut),
+    getDataLocation: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_GET_DATA_LOCATION),
+    selectDataLocation: (options?: SelectDirectoryOptions) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_SELECT_DATA_LOCATION, options),
+    changeDataLocation: (input: ChangeDataLocationInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_CHANGE_DATA_LOCATION, input),
+    resetDataLocation: (options?: ResetDataLocationOptions) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_RESET_DATA_LOCATION, options),
+    relaunchApp: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_RELAUNCH_APP)
+  },
+  settings: {
+    getAll: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET_ALL),
+    updateSection: <K extends SettingsSectionKey>(key: K, value: AppSettingsMap[K]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_UPDATE_SECTION, key, value),
+    setSecret: (key: string, value: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_SET_SECRET, key, value),
+    hasSecret: (key: string) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_HAS_SECRET, key),
+    deleteSecret: (key: string) => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_DELETE_SECRET, key)
+  },
+  notes: {
+    list: (filter?: ListQuickNotesFilter) => ipcRenderer.invoke(IPC_CHANNELS.NOTES_LIST, filter),
+    create: (input: CreateQuickNoteInput) => ipcRenderer.invoke(IPC_CHANNELS.NOTES_CREATE, input),
+    update: (id: string, patch: UpdateQuickNoteInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.NOTES_UPDATE, id, patch),
+    delete: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.NOTES_DELETE, id),
+    onChanged: (listener: (event: NotesChangedEvent) => void) => {
+      const wrapped = (_ipcEvent: IpcRendererEvent, payload: NotesChangedEvent) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.NOTES_CHANGED, wrapped);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.NOTES_CHANGED, wrapped);
+      };
+    }
+  },
+  wechat: {
+    previewImport: (input: WeChatImportInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.WECHAT_PREVIEW_IMPORT, input),
+    importPasted: (input: WeChatImportInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.WECHAT_IMPORT_PASTED, input),
+    listImports: (filter?: ListWeChatImportsFilter) =>
+      ipcRenderer.invoke(IPC_CHANNELS.WECHAT_LIST_IMPORTS, filter),
+    deleteImport: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.WECHAT_DELETE_IMPORT, id)
+  },
+  markdown: {
+    listFiles: (kind: 'daily' | 'monthly') =>
+      ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_LIST_FILES, kind),
+    readDocument: (kind: MarkdownDocKind, periodKey?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_READ_DOCUMENT, kind, periodKey),
+    saveUserZone: (
+      kind: 'daily' | 'monthly',
+      periodKey: string,
+      userMarkdown: string,
+      expectedSha256?: string
+    ) =>
+      ipcRenderer.invoke(
+        IPC_CHANNELS.MARKDOWN_SAVE_USER_ZONE,
+        kind,
+        periodKey,
+        userMarkdown,
+        expectedSha256
+      ),
+    readRawFile: (relativePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_READ_RAW_FILE, relativePath),
+    saveRawFile: (relativePath: string, content: string, expectedSha256?: string) =>
+      ipcRenderer.invoke(
+        IPC_CHANNELS.MARKDOWN_SAVE_RAW_FILE,
+        relativePath,
+        content,
+        expectedSha256
+      ),
+    getVaultStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_GET_VAULT_STATUS),
+    onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => {
+      const wrapped = (_ipcEvent: IpcRendererEvent, payload: MarkdownFileChangedEvent) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.MARKDOWN_FILE_CHANGED, wrapped);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.MARKDOWN_FILE_CHANGED, wrapped);
+      };
+    }
+  },
+  scheduler: {
+    listJobs: () => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_LIST_JOBS),
+    upsertJob: (input: UpsertScheduledJobInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_UPSERT_JOB, input),
+    deleteJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_DELETE_JOB, jobId),
+    toggleJob: (jobId: string, enabled: boolean) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_TOGGLE_JOB, jobId, enabled),
+    runNow: (jobId: string, options?: RunJobNowOptions) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_RUN_NOW, jobId, options),
+    listRuns: (filter?: ListJobRunsFilter) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_LIST_RUNS, filter),
+    getRunDetail: (runId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_GET_RUN_DETAIL, runId),
+    retryRun: (runId: string) => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_RETRY_RUN, runId),
+    validateCron: (cronExpr: string, timezone?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_VALIDATE_CRON, cronExpr, timezone),
+    onRunUpdated: (listener: (run: JobRunRecord) => void) => {
+      const wrapped = (_ipcEvent: IpcRendererEvent, payload: JobRunRecord) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.SCHEDULER_RUN_UPDATED, wrapped);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.SCHEDULER_RUN_UPDATED, wrapped);
+      };
+    }
+  },
+  vaultSync: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.VAULT_SYNC_GET_STATUS),
+    initOrConnect: (input) => ipcRenderer.invoke(IPC_CHANNELS.VAULT_SYNC_INIT_OR_CONNECT, input),
+    syncNow: (options) => ipcRenderer.invoke(IPC_CHANNELS.VAULT_SYNC_SYNC_NOW, options),
+    testConnection: (override) =>
+      ipcRenderer.invoke(IPC_CHANNELS.VAULT_SYNC_TEST_CONNECTION, override),
+    onStatusChanged(listener) {
+      const channel = IPC_CHANNELS.VAULT_SYNC_STATUS_CHANGED;
+      const handle = (_: IpcRendererEvent, status: import('@shared/types').VaultSyncStatus) =>
+        listener(status);
+      ipcRenderer.on(channel, handle);
+      return () => {
+        ipcRenderer.removeListener(channel, handle);
+      };
+    }
+  },
+  ai: {
+    detectMagpie: () => ipcRenderer.invoke(IPC_CHANNELS.AI_DETECT_MAGPIE),
+    detectCcSwitch: (dbPath?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_DETECT_CC_SWITCH, dbPath),
+    importCcSwitchProfile: (input: ImportCcSwitchProfileInput) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_IMPORT_CC_SWITCH_PROFILE, input),
+    testProfile: (profileId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_TEST_PROFILE, profileId),
+    listProfileModels: (profileId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_LIST_PROFILE_MODELS, profileId),
+    listModels: (provider?: AiProviderKind) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_LIST_MODELS, provider),
+    testProvider: (provider?: AiProviderKind) =>
+      ipcRenderer.invoke(IPC_CHANNELS.AI_TEST_PROVIDER, provider),
+    getPrompts: () => ipcRenderer.invoke(IPC_CHANNELS.AI_GET_PROMPTS),
+    savePrompts: (input: PromptsConfig) => ipcRenderer.invoke(IPC_CHANNELS.AI_SAVE_PROMPTS, input),
+    resetPrompts: () => ipcRenderer.invoke(IPC_CHANNELS.AI_RESET_PROMPTS)
+  },
+  pipeline: {
+    generateDaily: (request: DailyPipelineRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_GENERATE_DAILY, request),
+    generateMonthly: (request: MonthlyPipelineRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_GENERATE_MONTHLY, request),
+    listSummaries: (filter?: ListSummariesFilter) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_LIST_SUMMARIES, filter),
+    listMilestones: (filter?: ListMilestonesFilter) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_LIST_MILESTONES, filter),
+    adoptMilestone: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_ADOPT_MILESTONE, id),
+    dismissMilestone: (id: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_DISMISS_MILESTONE, id),
+    onProgress: (listener: (event: PipelineProgressEvent) => void) => {
+      const wrapped = (_ipcEvent: IpcRendererEvent, payload: PipelineProgressEvent) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.PIPELINE_PROGRESS, wrapped);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.PIPELINE_PROGRESS, wrapped);
+      };
+    }
+  }
+};
+
+contextBridge.exposeInMainWorld('dailyPulse', api);

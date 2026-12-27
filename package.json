@@ -1,0 +1,133 @@
+{
+  "name": "daily-pulse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first personal daily reflection and growth desktop app",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package:dir": "npm run build && electron-builder --dir",
+    "pack:dir": "npm run package:dir",
+    "package:mac": "npm run build && electron-builder --mac dmg zip",
+    "package:win": "npm run build && electron-builder --win nsis portable",
+    "e2e:verify": "node scripts/e2e-verify.mjs",
+    "package:mac:arm64": "npm run build && electron-builder --mac dmg zip --arm64",
+    "package:win:cross": "npm run build && electron-builder --win nsis portable --x64 -c.win.signAndEditExecutable=false"
+  },
+  "build": {
+    "appId": "com.dailypulse.desktop",
+    "productName": "DailyPulse",
+    "directories": {
+      "buildResources": "resources",
+      "output": "release/${version}"
+    },
+    "files": [
+      "out/main/**/*",
+      "out/preload/**/*",
+      "out/renderer/**/*",
+      "package.json",
+      "node_modules/sql.js/dist/sql-wasm.js",
+      "node_modules/sql.js/dist/sql-wasm.wasm",
+      "!node_modules/sql.js/dist/*.zip",
+      "!node_modules/sql.js/dist/*debug*",
+      "!node_modules/sql.js/dist/*-asm*",
+      "!node_modules/sql.js/dist/*worker*",
+      "!node_modules/sql.js/dist/*browser*",
+      "!node_modules/sql.js/dist/*inline*"
+    ],
+    "asar": true,
+    "afterPack": "scripts/after-pack-mac.mjs",
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "resources/icon.icns",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "DailyPulse 需要读取前台应用名称与窗口标题以统计每日专注时长。"
+      }
+    },
+    "dmg": {
+      "artifactName": "DailyPulse-${version}-${arch}.${ext}"
+    },
+    "win": {
+      "icon": "resources/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "DailyPulse-${version}-${arch}-setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "DailyPulse-${version}-${arch}-portable.${ext}"
+    }
+  },
+  "dependencies": {
+    "croner": "^11.2.1",
+    "sql.js": "^1.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/sql.js": "^1.4.9",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^2.3.0",
+    "lucide-react": "^0.460.0",
+    "postcss": "^8.4.49",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tailwindcss": "^3.4.15",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}

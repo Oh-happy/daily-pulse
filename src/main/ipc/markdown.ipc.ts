@@ -1,0 +1,68 @@
+import { IPC_CHANNELS } from '@shared/ipc/channels';
+import type {
+  MarkdownDocKind,
+  MarkdownDocumentListItem,
+  ParsedDualZoneDocument,
+  RawMarkdownFile,
+  VaultStatus
+} from '@shared/types';
+import { trackRegisteredChannel, wrapIpc, type IpcDependencies } from './index';
+
+export function registerMarkdownIpcHandlers(deps: IpcDependencies): void {
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_GET_VAULT_STATUS),
+    (): VaultStatus => {
+      return deps.vaultManager.getVaultStatus();
+    }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_LIST_FILES),
+    async (_event, kind: 'daily' | 'monthly'): Promise<MarkdownDocumentListItem[]> => {
+      return deps.vaultManager.listDocuments(kind);
+    }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_READ_DOCUMENT),
+    async (
+      _event,
+      kind: MarkdownDocKind,
+      periodKey?: string
+    ): Promise<ParsedDualZoneDocument | null> => {
+      return deps.vaultManager.readDocument(kind, periodKey);
+    }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_SAVE_USER_ZONE),
+    async (
+      _event,
+      kind: 'daily' | 'monthly',
+      periodKey: string,
+      userMarkdown: string,
+      expectedSha256?: string
+    ): Promise<{ filePath: string; sha256: string }> => {
+      return deps.vaultManager.writeUserZone(kind, periodKey, userMarkdown, expectedSha256);
+    }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_READ_RAW_FILE),
+    async (_event, relativePath: string): Promise<RawMarkdownFile | null> => {
+      return deps.vaultManager.readRawFile(relativePath);
+    }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_SAVE_RAW_FILE),
+    async (
+      _event,
+      relativePath: string,
+      content: string,
+      expectedSha256?: string
+    ): Promise<{ sha256: string; mtimeMs: number }> => {
+      return deps.vaultManager.writeRawFile(relativePath, content, expectedSha256);
+    }
+  );
+}
