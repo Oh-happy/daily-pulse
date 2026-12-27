@@ -130,8 +130,8 @@ it.each(['daily', 'monthly'] as const)(
       }
     } as unknown as IpcDependencies;
     const period = kind === 'daily' ? '2026-12-01' : '2026-12';
-    await applyChat(deps, { kind, period, content: 'new', expectedRevisionId: 12 });
-    expect(write).toHaveBeenCalledWith(period, 'new', undefined, 12);
+    await applyChat(deps, { kind, period, content: 'new', expectedRevisionId: 12, expectedDocumentId: "doc1" });
+    expect(write).toHaveBeenCalledWith(period, 'new', undefined, 12, "doc1");
   }
 );
 it('does not overwrite the hybrid cloud copy without its observed revision', async () => {
@@ -151,4 +151,22 @@ it('does not overwrite the hybrid cloud copy without its observed revision', asy
   expect(result.warning).toContain('未同步');
   expect(writeAiZone).toHaveBeenCalledOnce();
   expect(writeDailyAiZone).not.toHaveBeenCalled();
+});
+
+it('requires both cloud identifiers before calling the writer', async () => {
+  const deps = { settingsRepo: { getSection: () => ({ storageMode: 'feishu' }) } } as unknown as IpcDependencies;
+  await expect(applyChat(deps, {
+    kind: 'daily', period: '2026-12-01', content: 'new', expectedRevisionId: 1
+  })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+});
+
+it('scrubs all chat fields before serializing or truncating', async () => {
+  const generate = vi.fn().mockResolvedValue({ content: 'ok' });
+  const value = 'https://example.org/?ticket=private#secret {{API_KEY_rrcq8o8c}}' +
+    ' {{PRIVATE_KEY_l24ktjqh}}';
+  await sendChat({ generate } as unknown as AiRouter, {
+    ...input, contextKey: 'https://example.org/?code=private', contextBody: value,
+    contextTitle: value, messages: [{ role: 'user', content: value }]
+  }, signal);
+  expect(generate.mock.calls[0][0].userPrompt).not.toMatch(/private|ASIA|xxxxx/);
 });

@@ -313,3 +313,16 @@ it('skips the empty goals template and includes the suffix in tiny roadmap budge
     }
   }
 });
+
+it('reserves space for handwriting after a long capture and cleans tags', () => {
+  const result = buildDailyContext({
+    targetDate: '2026-12-28', snapshots: [], roadmap: null,
+    quickNotes: [
+      { content: '文'.repeat(20000), tags: ['网页摘录'], category: 'memo' },
+      { content: '手写计划', tags: ['{{API_KEY_f5kujayk}}'], category: 'memo' }
+    ] as never
+  });
+  expect(result.userNotes).toContain('手写计划');
+  expect(result.userNotes).not.toContain('ASIA');
+  expect(result.userNotes.length).toBeLessThanOrEqual(9600);
+});

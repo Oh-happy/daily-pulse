@@ -1,3 +1,4 @@
+import { scrubSensitiveText } from '@shared/web-safety';
 import { randomUUID } from 'node:crypto';
 import { WebContentsView, type BrowserWindow, type WebContents } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
@@ -22,7 +23,8 @@ import {
 interface TabEntry {
   tab: BrowserTab;
   view: WebContentsView;
-  committedUrl: string;
+  navGeneration: number;
+  loadRequest: number;
 }
 
 export class InAppBrowserManager {
@@ -64,7 +66,8 @@ export class InAppBrowserManager {
         error: null
       },
       view,
-      committedUrl: ''
+      navGeneration: 0,
+      loadRequest: 0
     };
     this.attachGuards(entry);
     this.tabs.set(id, entry);
@@ -108,9 +111,11 @@ export class InAppBrowserManager {
     entry.tab.error = null;
     entry.tab.loading = true;
     entry.tab.url = url;
-    entry.committedUrl = url;
+    entry.tab.title = scrubSensitiveText(url);
+    entry.navGeneration++;
+    const request = ++entry.loadRequest;
     void entry.view.webContents.loadURL(url).catch((error) => {
-      if (this.tabs.has(tabId) && !entry.view.webContents.isDestroyed()) {
+      if (request === entry.loadRequest && entry.tab.loading && entry.tab.url === url && this.tabs.has(tabId) && !entry.view.webContents.isDestroyed()) {
         entry.tab.loading = false;
         entry.tab.error = formatSafeError(error);
         this.emit();
@@ -124,6 +129,8 @@ export class InAppBrowserManager {
   goBack(tabId: string): BrowserState {
     const entry = this.requireTab(tabId);
     if (entry.view.webContents.navigationHistory.canGoBack()) {
+      entry.navGeneration++;
+      entry.loadRequest++;
       entry.view.webContents.navigationHistory.goBack();
     }
     return this.getState();
@@ -132,13 +139,18 @@ export class InAppBrowserManager {
   goForward(tabId: string): BrowserState {
     const entry = this.requireTab(tabId);
     if (entry.view.webContents.navigationHistory.canGoForward()) {
+      entry.navGeneration++;
+      entry.loadRequest++;
       entry.view.webContents.navigationHistory.goForward();
     }
     return this.getState();
   }
 
   reload(tabId: string): BrowserState {
-    this.requireTab(tabId).view.webContents.reload();
+    const entry = this.requireTab(tabId);
+    entry.navGeneration++;
+    entry.loadRequest++;
+    entry.view.webContents.reload();
     return this.getState();
   }
 
@@ -153,8 +165,14 @@ export class InAppBrowserManager {
     if (this.activeTabId !== tabId || entry.view.webContents.isDestroyed()) {
       throw new AppError(ERROR_CODES.INVALID_INPUT, '只能读取当前激活且仍存在的阅读空间标签。');
     }
-    validateBrowserUrl(entry.view.webContents.getURL() || entry.committedUrl);
-    const raw = (await entry.view.webContents.executeJavaScript(PAGE_CAPTURE_SCRIPT, true)) as {
+    const contents = entry.view.webContents;
+    const generation = entry.navGeneration;
+    if (entry.tab.loading || contents.isLoadingMainFrame() || entry.tab.error)
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '请等待网页加载完成后再摘录。');
+    const url = validateBrowserUrl(contents.getURL());
+    if (url !== entry.tab.url)
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '网页地址已变化，请重新摘录。');
+    const raw = (await entry.view.webContents.executeJavaScript(PAGE_CAPTURE_SCRIPT + '(' + limit + ')', true)) as {
       title?: unknown;
       text?: unknown;
     };
@@ -163,6 +181,9 @@ export class InAppBrowserManager {
       throw new AppError(ERROR_CODES.INVALID_INPUT, '网页标签已切换或关闭，未读取正文。');
     }
     const committedUrl = validateBrowserUrl(entry.view.webContents.getURL());
+    if (generation !== entry.navGeneration || url !== committedUrl || url !== entry.tab.url || entry.tab.loading ||
+        contents.isLoadingMainFrame() || entry.tab.error)
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '网页已跳转，请重新摘录。');
     return sanitizeBrowserCapture({ ...raw, url: committedUrl }, limit);
   }
 
@@ -225,12 +246,20 @@ export class InAppBrowserManager {
     const contents: WebContents = entry.view.webContents;
     contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt ||
-          input.key.toLowerCase() !== 'j' || entry.tab.id !== this.activeTabId) return;
+          !['j', 'k'].includes(input.key.toLowerCase()) || entry.tab.id !== this.activeTabId) return;
       event.preventDefault();
       const win = this.getMainWindow();
       if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
         win.webContents.focus();
-        win.webContents.send(IPC_CHANNELS.REVIEW_CHAT_OPEN);
+        win.webContents.send(IPC_CHANNELS.REVIEW_CHAT_OPEN, input.key.toLowerCase() === 'k' ? 'search' : 'chat');
+      }
+    });
+    contents.on('did-start-navigation', (_event, _url, _inPlace, isMainFrame) => {
+      if (!isMainFrame) return;
+      entry.navGeneration++;
+      if (!_inPlace) {
+        entry.tab.loading = true;
+        this.emit();
       }
     });
     contents.on('will-navigate', (event, target) => {
@@ -245,7 +274,8 @@ export class InAppBrowserManager {
         entry.tab.error = '已拦截不安全的非 HTTP(S) 跳转。';
         this.emit();
       } else {
-        entry.committedUrl = target;
+        entry.navGeneration++;
+        entry.loadRequest++;
         entry.tab.url = target;
       }
     });
@@ -261,7 +291,7 @@ export class InAppBrowserManager {
         this.emit();
         return;
       }
-      entry.committedUrl = nextUrl;
+      entry.navGeneration++;
       entry.tab.url = nextUrl;
     });
     contents.setWindowOpenHandler(({ url }) => {
@@ -275,7 +305,7 @@ export class InAppBrowserManager {
     });
     contents.on('page-title-updated', (event, title) => {
       event.preventDefault();
-      entry.tab.title = title || entry.tab.url;
+      entry.tab.title = scrubSensitiveText(title || entry.tab.url);
       this.emit();
     });
     contents.on('did-start-loading', () => {
@@ -289,23 +319,23 @@ export class InAppBrowserManager {
       this.emit();
     });
     contents.on('did-navigate', (_event, url) => {
-      entry.committedUrl = url;
+      entry.navGeneration++;
       entry.tab.url = url;
       this.updateHistory(entry);
       this.emit();
     });
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (!isMainFrame) return;
-      entry.committedUrl = url;
+      entry.navGeneration++;
       entry.tab.url = url;
       this.updateHistory(entry);
       this.emit();
     });
     contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
-      if (!isMainFrame || code === -3) return; // Aborted by a newer navigation or Stop.
+      if (!isMainFrame || code === -3 || url !== entry.tab.url) return; // Aborted by a newer navigation or Stop.
       entry.tab.error = description;
       entry.tab.loading = false;
-      entry.committedUrl = url;
+      entry.navGeneration++;
       entry.tab.url = url;
       this.emit();
     });

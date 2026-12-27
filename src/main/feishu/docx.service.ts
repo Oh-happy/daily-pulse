@@ -210,17 +210,18 @@ export class FeishuDocxService {
       throw e;
     }
   }
-  writeAiZone(kind: Kind, key: string, s: string, expected?: number | null) {
-    return this.write(kind, key, s, false, expected);
+  writeAiZone(kind: Kind, key: string, s: string, expected?: number | null, expectedDocumentId?: string | null) {
+    return this.write(kind, key, s, false, expected, expectedDocumentId);
   }
   writeUserZone(kind: Kind, key: string, s: string, expected?: number | null) {
     return this.write(kind, key, s, true, expected);
   }
-  private write(kind: Kind, key: string, s: string, user: boolean, expected?: number | null) {
+  private write(kind: Kind, key: string, s: string, user: boolean, expected?: number | null, expectedDocumentId?: string | null) {
     return this.docLocks.run(kind + ':' + key, async () => {
       const { mapping, created, revisionId } = await this.ensureDocument(kind, key, expected);
       const { documentId, documentUrl } = mapping;
-      if (expected === null ? !created : expected !== undefined && expected !== revisionId)
+      if ((expectedDocumentId !== undefined && expectedDocumentId !== (created ? null : documentId)) ||
+          (expected === null ? !created : expected !== undefined && expected !== revisionId))
         throw new AppError(E.FEISHU_DOC_CONFLICT, '飞书文档已被修改，请刷新合并或覆盖保存', {
           currentRevisionId: revisionId,
           documentUrl

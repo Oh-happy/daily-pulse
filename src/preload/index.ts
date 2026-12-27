@@ -38,7 +38,7 @@ const api: DailyPulseApi = {
   },
   reviewChat: {
     onOpen: listener => {
-      const open = () => listener();
+      const open = (_event: IpcRendererEvent, target: 'chat' | 'search') => listener(target);
       ipcRenderer.on(IPC_CHANNELS.REVIEW_CHAT_OPEN, open);
       return () => ipcRenderer.removeListener(IPC_CHANNELS.REVIEW_CHAT_OPEN, open);
     },
@@ -188,7 +188,7 @@ const api: DailyPulseApi = {
       ),
     readRawFile: (relativePath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_READ_RAW_FILE, relativePath),
-    saveRawFile: (relativePath: string, content: string, expectedSha256?: string, options?: { exclusiveCreate?: boolean }) =>
+    saveRawFile: (relativePath: string, content: string, expectedSha256?: string, options?: { exclusiveCreate?: boolean; expectedVaultPath?: string }) =>
       ipcRenderer.invoke(
         IPC_CHANNELS.MARKDOWN_SAVE_RAW_FILE,
         relativePath,

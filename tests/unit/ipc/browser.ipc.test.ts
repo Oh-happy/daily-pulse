@@ -32,6 +32,7 @@ vi.mock('electron', () => {
     close() { if (!this.destroyed) { this.destroyed = true; this.handlers.get('destroyed')?.(); } }
     reload = vi.fn();
     stop = vi.fn();
+    isLoadingMainFrame() { return false; }
     getURL() { return this.url; }
     executeJavaScript = vi.fn(async () => ({ title: 'Example', text: '  first\n second token=example-value  ' }));
   }
@@ -63,7 +64,7 @@ function windowStub() {
         if (index >= 0) children.splice(index, 1);
       })
     },
-    webContents: { send: vi.fn(), isDestroyed: () => false },
+    webContents: { focus: vi.fn(), send: vi.fn(), isDestroyed: () => false },
     isDestroyed: () => false
   };
 }
@@ -149,6 +150,37 @@ describe('browser IPC and native view security', () => {
     contents.handlers.get('will-redirect')(navigation, 'obsidian://private', false, true);
     expect(navigation.prevented).toBe(true);
     manager.destroyAll();
+  });
+
+  it('rejects loading, same-URL reloads and changed URLs during capture', async () => {
+    const manager = new InAppBrowserManager(() => null);
+    const id = manager.openUrl('https://example.org').activeTabId!;
+    const c = mocks.views[0].webContents as any;
+    c.handlers.get('did-start-loading')();
+    await expect(manager.capturePage(id)).rejects.toThrow();
+    c.handlers.get('did-stop-loading')();
+    const pending = manager.capturePage(id);
+    c.handlers.get('did-start-navigation')({}, c.url, false, true);
+    await expect(pending).rejects.toThrow();
+    const changed = manager.capturePage(id);
+    c.url += 'new';
+    await expect(changed).rejects.toThrow();
+  });
+
+  it('ignores stale failures and forwards both shortcuts', async () => {
+    const win = windowStub();
+    const manager = new InAppBrowserManager(() => win as any);
+    const id = manager.openUrl('https://example.org').activeTabId!;
+    const c = mocks.views[0].webContents as any;
+    c.loadURL.mockRejectedValueOnce(new Error('stale'));
+    manager.navigate(id, 'https://example.org/old');
+    manager.navigate(id, 'https://example.org/new');
+    await Promise.resolve();
+    expect(manager.getState().tabs[0].error).toBeNull();
+    for (const key of ['j', 'k']) {
+      c.handlers.get('before-input-event')({ preventDefault: vi.fn() }, { type: 'keyDown', meta: true, key });
+      expect(win.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.REVIEW_CHAT_OPEN, key === 'j' ? 'chat' : 'search');
+    }
   });
 
   it('captures only the active live HTTP(S) tab and cleans up all views', async () => {

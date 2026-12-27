@@ -1,8 +1,8 @@
+import { scrubSensitiveText as scrubContextText } from '@shared/web-safety';
 import { parseReadingMarkdown } from '@shared/reading';
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from '@shared/constants/markers';
 import { detectAiProduct } from '@shared/constants/ai-products';
 import {
-  sanitizeSensitiveText,
   type AppUsageReport,
   type CollectorId,
   type CollectorResult,
@@ -56,11 +56,7 @@ export function getWeekdayLabel(targetDate: string): string {
   return labels[date.getDay()] ?? '';
 }
 
-export function scrubContextText(text: string): string {
-  return sanitizeSensitiveText(text)
-    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED]')
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
-}
+export { scrubContextText };
 
 function truncateText(text: string, maxChars: number): string {
   if (maxChars <= 0) return '';
@@ -77,7 +73,7 @@ function formatRoadmapAndGoals(
   budget: number,
   scope: 'daily' | 'monthly'
 ): string {
-  const cleanRoadmap = roadmap?.trim() ? scrubContextText(roadmap.trim()) : '';
+  const cleanRoadmap = roadmap?.trim() ? scrubContextText(roadmap.trim().replace(/ <!-- plan-id:[a-f0-9-]{36} -->/gi, '')) : '';
   const hasContent = goals?.split(/\r?\n/).some(line => {
     const value = line.trim();
     return value && !/^(?:# 未来目标与长期计划|## (?:长期愿景|季度目标|本月重点)|> 本文件由 DailyPulse 与 Obsidian 双向同步，并自动纳入每日总结与月度成长的 AI 上下文。)$/.test(value);
@@ -243,9 +239,11 @@ export function buildDailyContext(input: BuildDailyContextInput): DailyContextOu
   const userNotes =
     input.quickNotes.length > 0
       ? truncateText(
-          input.quickNotes
+          // Handwritten notes get first claim on the budget, regardless of capture order.
+          [...input.quickNotes]
+            .sort((a, b) => Number(a.tags.includes('网页摘录')) - Number(b.tags.includes('网页摘录')))
             .map((note) => {
-              const tags = note.tags.length > 0 ? ` [${note.tags.map((t) => `#${t}`).join(' ')}]` : '';
+              const tags = note.tags.length > 0 ? ` [${note.tags.map((t) => `#${scrubContextText(t)}`).join(' ')}]` : '';
               const pin = note.pinned ? '📌 ' : '';
               return `- ${pin}[${note.category}]${tags} ${scrubContextText(note.content)}`;
             })
@@ -414,9 +412,9 @@ export function buildMonthlyContext(input: BuildMonthlyContextInput): MonthlyCon
   const reflectionsBudget = Math.floor(budget * 0.25);
   const articles = parseReadingMarkdown(input.readingMarkdown ?? '')
     .filter(item => item.date.startsWith(input.targetMonth + '-'))
-    .map(item => '- ' + [item.title, ...item.summaryPoints].join(' · '));
+    .map(item => '- ' + [item.title, ...item.summaryPoints].map(scrubContextText).join(' · '));
   const reading = articles.length ? truncateText(
-    '\n\n### 本月好文精读\n' + scrubContextText(articles.join('\n')), Math.floor(budget * 0.05)
+    '\n\n### 本月好文精读\n' + articles.join('\n'), Math.floor(budget * 0.05)
   ) : '';
   const dailyBudget = Math.floor(budget * 0.35) - reading.length;
   const prevBudget = Math.floor(budget * 0.14);

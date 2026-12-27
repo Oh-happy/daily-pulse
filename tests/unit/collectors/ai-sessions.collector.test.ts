@@ -216,3 +216,30 @@ it('detects all local tools in candidate order and retains defaults on misses', 
     rmSync(support, { recursive: true, force: true });
   }
 });
+
+it('uses inclusive message timestamps before mtime for JSON and filters JSONL per row', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  try {
+    const future = new Date(Date.parse(range.endIso) + 86400000);
+    const past = new Date(Date.parse(range.startIso) - 86400000);
+    const messages = [past, range.startIso, range.endIso, future].map((timestamp, i) =>
+      ({ timestamp, role: 'user', content: 'row' + i }));
+    for (const [name, data, date] of [
+      ['a.json', JSON.stringify({ messages }), future],
+      ['b.json', JSON.stringify({ title: 'future' }), future],
+      ['c.json', JSON.stringify({ title: 'past' }), past],
+      ['d.jsonl', messages.map(m => JSON.stringify(m)).join('\n'), future]
+    ] as const) {
+      const path = join(root, name);
+      writeFileSync(path, data);
+      utimesSync(path, date, date);
+    }
+    const localSources = Object.fromEntries(Object.keys(AI_SESSION_LOCAL_SOURCES).map(k => [k, k === 'qwenCode']));
+    const out = await new AiSessionsCollector().collect(range, {
+      ...config, useMagpie: false, enableLocalLogFallback: true,
+      localSources: { ...AI_SESSION_LOCAL_SOURCES, ...localSources }, customLogPaths: { qwenCode: root }
+    }, signal);
+    expect(out.items.map(i => i.metrics?.messages)).toEqual([2, 2]);
+    expect(JSON.stringify(out.items)).not.toMatch(/row0|row3/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -14,7 +14,7 @@ import {
 import { buildSnippet, highlightedSegments, locateHighlights, tokenizeQuery } from '../lib/global-search';
 import { IpcClientError } from '../lib/ipc-client';
 import { parseMarkdownBlocks, type InlineToken } from '../lib/markdown-safe';
-import { addTask, editTask, groups, tasks, validDate } from '../lib/roadmap';
+import { addTask, editTask, ensurePlanIds, groups, tasks, validDate } from '../lib/roadmap';
 import { Action, api, failure, ipc, mod, notify, report, useSpace as useUiSpace } from './ui';
 
 function useSpace(): ReturnType<typeof useUiSpace> {
@@ -256,7 +256,7 @@ function Board({ value, save }: { value: string; save: (s: string) => Promise<bo
   );
 }
 function SuggestedActionsCard({ actions, period }: { actions: string[]; period: string }) {
-  const { vault, version, refresh, openTodo } = useSpace();
+  const { vault, storageMode, version, refresh, openTodo } = useSpace();
   const [roadmap, setRoadmap] = useState<{ content: string; sha256?: string }>({ content: '' });
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -388,6 +388,7 @@ function SuggestedActionsCard({ actions, period }: { actions: string[]; period: 
         notify('未写入待办，请检查 Plans/roadmap.md 中的代码围栏格式');
         return;
       }
+      if (storageMode === 'hybrid') next = ensurePlanIds(next);
       const saved = await ipc(api.markdown.saveRawFile('Plans/roadmap.md', next, latest?.sha256));
       seq.current++;
       if (mounted.current) {
@@ -517,7 +518,7 @@ export function MarkdownDualEditor({
   focusToken?: number;
   renderTasks?: (value: string, save: (text: string) => Promise<boolean>) => ReactNode;
 }) {
-  const { vault, version, refresh } = useSpace();
+  const { vault, storageMode, version, refresh } = useSpace();
   const dual = kind === 'daily' || kind === 'monthly';
   const path = {
     daily: 'Daily/' + period + '.md',
@@ -636,6 +637,7 @@ export function MarkdownDualEditor({
     lock(true);
     seq.current++;
     let saved = false;
+    if (storageMode === 'hybrid' && kind === 'roadmap') text = ensurePlanIds(text);
     const optimistic = { ...currentDraft, text };
     draftRef.current = optimistic;
     if (mounted.current) setDraft(optimistic);

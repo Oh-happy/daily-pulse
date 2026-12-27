@@ -1,3 +1,4 @@
+import { scrubSensitiveText } from '@shared/web-safety';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
@@ -347,8 +348,8 @@ function GoalCard({
           </div>
           <h2>{goal.title}</h2>
           <button disabled={busy || conflict} onClick={() => openChat({
-            scene:'goal', key:goal.id, title:goal.title,
-            body:JSON.stringify({...goal, horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:computeGoalProgress(goal)+'%'}),
+            scene:'goal', steps:goal.steps.map(step => step.text), key:goal.id, title:goal.title,
+            body:JSON.stringify({...goal, horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:computeGoalProgress(goal)+'%'}, (_, v) => typeof v === 'string' ? scrubSensitiveText(v) : v),
             append:text => onAddStep(goal.id,text)
           })}><Sparkles />AI 拆解/诊断</button>
           {goal.motivation && <p className="goal-motivation">{goal.motivation}</p>}

@@ -48,3 +48,10 @@ it.each(['invalid', '{}', '{"summaryPoints":["1"],"suggestedTags":["AI"]}'])(
     });
   }
 );
+
+it('sanitizes individual fields before cutting and serializing', async () => {
+  generate.mockResolvedValueOnce({ content: '{"summaryPoints":["1","2","3"],"suggestedTags":["AI"]}' });
+  const secret = '-----BEGIN PRIVATE KEY-----\nprivate' + 'x'.repeat(13000) + '\n-----END PRIVATE KEY-----';
+  await summarizeArticle(router, { ...input, excerpt: secret, tags: ['AKIA1234567890123456'] });
+  expect(generate.mock.calls.at(-1)![0].userPrompt).not.toMatch(/private|AKIA|xxxxx/);
+});

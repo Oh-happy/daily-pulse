@@ -221,11 +221,11 @@ export class FeishuWorkspaceService {
   saveUserZone(kind: Kind, key: string, s: string, revision?: number) {
     return this.docs().writeUserZone(kind, key, s, revision);
   }
-  writeDailyAiZone(key: string, s: string, signal?: AbortSignal, expected?: number | null) {
-    return this.docs(signal).writeAiZone('daily', key, s, expected);
+  writeDailyAiZone(key: string, s: string, signal?: AbortSignal, expected?: number | null, expectedDocumentId?: string | null) {
+    return this.docs(signal).writeAiZone('daily', key, s, expected, expectedDocumentId);
   }
-  writeMonthlyAiZone(key: string, s: string, signal?: AbortSignal, expected?: number | null) {
-    return this.docs(signal).writeAiZone('monthly', key, s, expected);
+  writeMonthlyAiZone(key: string, s: string, signal?: AbortSignal, expected?: number | null, expectedDocumentId?: string | null) {
+    return this.docs(signal).writeAiZone('monthly', key, s, expected, expectedDocumentId);
   }
   upsertMilestone(m: GrowthMilestone, date: string) {
     return this.tables().upsertMilestone(m, date);

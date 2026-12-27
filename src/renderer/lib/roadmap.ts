@@ -43,6 +43,7 @@ export function groups(text: string): string[] {
 }
 
 export interface RoadmapTask {
+  planId?: string;
   index: number;
   group: string;
   name: string;
@@ -64,6 +65,24 @@ function parseTitle(name: string) {
     : { displayName: name };
 }
 
+const planMarker = /\s*<!-- plan-id:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}) -->\s*$/i;
+
+export function ensurePlanIds(text: string) {
+  const lines = text.split(/(?<=\n)/);
+  const seen = new Set<string>();
+  for (const task of tasks(text)) {
+    if (task.planId && !seen.has(task.planId)) {
+      seen.add(task.planId);
+      continue;
+    }
+    const line = lines[task.index];
+    const end = line.match(/\r?\n$/)?.[0] ?? '';
+    lines[task.index] = line.trimEnd().replace(planMarker, '') +
+      ' <!-- plan-id:' + crypto.randomUUID() + ' -->' + end;
+  }
+  return lines.join('');
+}
+
 export function tasks(text: string) {
   const list: RoadmapTask[] = [];
   let group = '其他计划';
@@ -79,8 +98,11 @@ export function tasks(text: string) {
       return;
     }
     const match = line.match(/^(\s*[-*+] \[)([ xX])(\]\s*)(.*)$/);
-    if (match)
-      list.push({ index, group, name: match[4], ...parseTitle(match[4]), done: match[2] !== ' ' });
+    if (match) {
+      const planId = planMarker.exec(match[4])?.[1];
+      const name = match[4].replace(planMarker, '');
+      list.push({ index, group, name, ...(planId && { planId }), ...parseTitle(name), done: match[2] !== ' ' });
+    }
   });
   return list;
 }
@@ -98,7 +120,7 @@ export function editTask(text: string, index: number, change: string | boolean |
         start +
         (typeof change === 'boolean' ? (change ? 'x' : ' ') : status) +
         close +
-        (typeof change === 'string' ? (spaces || ' ') + change.trim() : spaces + rest)
+        (typeof change === 'string' ? (spaces || ' ') + change.trim() + (rest.match(planMarker)?.[0] ?? '') : spaces + rest)
     );
   }
   return lines.join('');
@@ -158,4 +180,28 @@ export function addTask(text: string, group: string, title: string, dueDate?: st
   if (!lines[groupIndex].endsWith('\n')) lines[groupIndex] += nl;
   lines.splice(groupIndex + 1, 0, task);
   return lines.join('');
+}
+
+export async function planSourceId(
+  vault: string, t: RoadmapTask, before: RoadmapTask[], after: RoadmapTask[],
+  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
+) {
+  if (!t.planId) throw new Error('计划缺少唯一标识');
+  const key = 'feishu.plan.uuid.' + JSON.stringify([vault, t.planId]);
+  let stable = storage.getItem(key);
+  if (!stable) {
+    stable = t.planId;
+    const same = (row: typeof t) => row.group === t.group && row.name === t.name;
+    const old = before.filter(same);
+    if (old.length === 1 && !old[0].planId && after.filter(same).length === 1) {
+      const seed = JSON.stringify([vault, t.group, t.name]) + '0';
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
+      const hash = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('');
+      const legacy = 'feishu.plan.' + hash;
+      stable = storage.getItem(legacy) ?? t.planId;
+      storage.removeItem(legacy);
+    }
+    storage.setItem(key, stable);
+  }
+  return stable;
 }

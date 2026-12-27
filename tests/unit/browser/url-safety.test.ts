@@ -58,12 +58,45 @@ describe('in-app browser URL safety', () => {
 });
 
 describe('webpage excerpt sanitizing', () => {
-  it('clones the DOM and removes script/style/noscript/password sources before reading text', () => {
-    expect(PAGE_CAPTURE_SCRIPT).toContain('body.cloneNode(true)');
-    expect(PAGE_CAPTURE_SCRIPT).toContain("script, style, noscript, template, input[type=\"password\"]");
-    expect(PAGE_CAPTURE_SCRIPT).toContain('clone.innerText');
-    expect(PAGE_CAPTURE_SCRIPT).not.toContain('localStorage');
-    expect(PAGE_CAPTURE_SCRIPT).not.toContain('cookie');
+  it('walks live visible nodes and stops before later subtrees', () => {
+    const run = new Function('document', 'getComputedStyle', 'return ' + PAGE_CAPTURE_SCRIPT + '(200)');
+    const root: any = { nodeType: 1, matches: () => false };
+    let previous: any;
+    function add(style: object, text: string, selector = '') {
+      const node: any = { nodeType: 1, parentNode: root, style,
+        matches: (query: string) => !!selector && query.includes(selector) };
+      node.firstChild = { nodeType: 3, data: text, parentNode: node };
+      if (previous) previous.nextSibling = node;
+      else root.firstChild = node;
+      previous = node;
+    }
+    for (const style of [{ display: 'none' }, { visibility: 'hidden' }, { opacity: '0' }])
+      add(style, 'hidden');
+    for (const selector of ['[hidden]', '[aria-hidden=', 'input', 'button', 'textarea', 'script', 'style', 'noscript', 'template'])
+      add({}, 'hidden', selector);
+    add({}, 'a'.repeat(500));
+    add({ late: true }, 'late');
+    const capture = run({ documentElement: root }, (node: any) => {
+      expect(node.style?.late).toBeUndefined();
+      return node.style ?? {};
+    });
+    expect(capture.text).toBe('a'.repeat(200));
+    expect(capture.truncated).toBe(true);
+  });
+
+  it('keeps navigation intact but strips credentials and fragments before persistence', () => {
+    const url = 'https://example.org/a?x=1&Code=private&access_token=private&sig=private#private';
+    expect(validateBrowserUrl(url)).toBe(url);
+    expect(() => validateBrowserUrl('https://user:pw@example.org')).toThrow();
+    const page = sanitizeBrowserCapture({ url, title: url, text: url });
+    expect(page.url).toBe('https://example.org/a?x=1');
+    expect(JSON.stringify(page)).not.toContain('private');
+  });
+
+  it('redacts keys even when an excerpt ends mid-block', () => {
+    const text = 'ASIA1234567890123456 -----BEGIN RSA PRIVATE KEY-----\nprivate';
+    expect(sanitizeBrowserCapture({ url: 'https://example.org', text }).excerpt)
+      .toBe('[REDACTED] [REDACTED_PRIVATE_KEY]');
   });
 
   it('normalizes whitespace, applies the 6000-char default, respects bounds, and redacts', () => {

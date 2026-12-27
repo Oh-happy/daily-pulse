@@ -83,15 +83,16 @@ async function* readLines(path: string, signal: AbortSignal) {
   if (skip || pending.length) yield skip ? null : pending.toString();
 }
 
-function jsonLines(text: string): string[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    const parsed: unknown = JSON.parse(trimmed);
-    const rows = Array.isArray(parsed) ? parsed : [parsed];
-    return rows.map((row) => JSON.stringify(row));
+function messageTime(value: unknown): number | undefined {
+  if (!value || typeof value !== 'object') return;
+  const row = value as Record<string, unknown>;
+  for (const key of ['timestamp', 'created_at', 'createdAt', 'create_time', 'time', 'startTime', 'updatedAt']) {
+    const raw = row[key];
+    const numeric = typeof raw === 'string' && /^\d{10,13}$/.test(raw) ? Number(raw) : raw;
+    const ms = typeof numeric === 'number' ? (numeric < 1e11 ? numeric * 1000 : numeric)
+      : typeof raw === 'string' ? Date.parse(raw) : NaN;
+    if (Number.isFinite(ms)) return ms;
   }
-  return trimmed.split(/\r?\n/);
 }
 
 async function parse(path: string, source: Source, modified: Date, range: CollectDateRange, signal: AbortSignal,
@@ -107,8 +108,26 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
   const desktop = desktopSources.has(source);
   if (extname(path).toLowerCase() === '.json' && (workspaceSources.has(source) || desktop || jsonSessionSources.has(source))) {
     const meta: unknown = JSON.parse(await readFile(path, { encoding: 'utf8', signal }));
-    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return;
-    const row = meta as Record<string, unknown>;
+    if (!meta || typeof meta !== 'object') return;
+    const row: Record<string, unknown> = Array.isArray(meta) ? { messages: meta } : meta as Record<string, unknown>;
+    if (basename(path) !== 'workspace.json') {
+      const fallback = messageTime(row) ?? modified.getTime();
+      const inRange = (ms: number) => ms >= start && ms <= end;
+      const list = row.messages ?? row.content;
+      if (Array.isArray(list) && list.length) {
+        const selected = list.filter(message => {
+          const ms = messageTime(message) ?? fallback;
+          if (!inRange(ms)) return false;
+          timestamp = new Date(ms).toISOString();
+          return true;
+        });
+        if (!selected.length) return;
+        row.messages = selected;
+      } else {
+        if (!inRange(fallback)) return;
+        timestamp = new Date(fallback).toISOString();
+      }
+    }
     cwd = typeof row.folder === 'string' ? row.folder : typeof row.workspace === 'string' ? row.workspace :
       typeof row.cwd === 'string' ? row.cwd : '';
     const rowTitle = row.title ?? row.name ?? cwd;
@@ -124,8 +143,7 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
     if (!title || (!desktop && !jsonSessionSources.has(source) && !cwd && !body)) return;
   } else {
     let malformed = false;
-    const content = desktop ? await readFile(path, { encoding: 'utf8', signal }) : null;
-    const lines = desktop ? jsonLines(content ?? '') : readLines(path, signal);
+    const lines = readLines(path, signal);
     for await (const line of lines) {
       signal.throwIfAborted();
       if (line === null) { malformed = true; continue; }
@@ -140,8 +158,7 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
           (row.type === 'session_meta' ? payload.id : undefined) ?? id;
         cwd ||= row.cwd ?? payload.cwd ?? row.directory ?? '';
         const role = kind === 'USER_INPUT' ? 'user' : kind === 'PLANNER_RESPONSE' ? 'assistant' : kind;
-        const time = Date.parse(row.created_at ?? row.timestamp ?? payload.timestamp);
-        const when = Number.isFinite(time) ? time : modified.getTime();
+        const when = messageTime(msg) ?? messageTime(payload) ?? messageTime(row) ?? modified.getTime();
         if (when < start || when > end) continue;
         model ||= msg.model ?? payload.model ?? row.model ?? '';
         if (typeof row.cost === 'number') cost += row.cost;
@@ -191,8 +208,10 @@ export async function readLocal(config: AiSessionsCollectorConfig, range: Collec
           if (entry.isDirectory() || isCandidateFile(entry.name, source))
             await visit(join(path, entry.name), source, depth + 1);
         }
-      } else if (info.isFile() && isCandidateFile(path, source) && info.mtimeMs >= Date.parse(range.startIso) &&
-          (!workspaceSources.has(source) || basename(path) !== 'workspace.json' || info.mtimeMs <= Date.parse(range.endIso))) {
+      } else if (info.isFile() && isCandidateFile(path, source) &&
+          (extname(path).toLowerCase() === '.json' || info.mtimeMs >= Date.parse(range.startIso)) &&
+          (basename(path) !== 'workspace.json' ||
+            (info.mtimeMs >= Date.parse(range.startIso) && info.mtimeMs <= Date.parse(range.endIso)))) {
         if (desktopSources.has(source)) {
           const handle = await open(path, 'r');
           try {

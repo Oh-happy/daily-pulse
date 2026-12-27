@@ -60,7 +60,7 @@ export function parseMarkdownTodoFile(
     if (!todoMatch) continue;
 
     const completed = todoMatch[1].toLowerCase() === 'x';
-    const rawText = sanitizeSensitiveText(todoMatch[2].trim());
+    const rawText = sanitizeSensitiveText(todoMatch[2].replace(/ <!-- plan-id:[a-f0-9-]{36} -->$/i, '').trim());
     const tags = [...rawText.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)].map((m) => m[1]);
 
     items.push({

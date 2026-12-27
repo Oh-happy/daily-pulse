@@ -64,11 +64,42 @@ body {
 }
 .shell {
   display: grid;
-  grid-template-columns: 212px 1fr;
+  position: relative;
+  --rail-width: 212px;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   height: 100vh;
 }
 .shell.mini {
-  grid-template-columns: 76px 1fr;
+  --rail-width: 76px;
+}
+.shell.rail-hidden { --rail-width: 0px; }
+.rail-hidden > aside { display: none; }
+.shell > main { grid-column: 2; min-width: 0; }
+.shell > .rail-handle {
+  position: absolute;
+  left: var(--rail-width);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  width: 22px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 2px 8px #18293818;
+  transition: color .15s, background .15s, border-color .15s;
+}
+.rail-hidden > .rail-handle {
+  transform: translateY(-50%);
+  border-radius: 0 12px 12px 0;
+}
+.shell > .rail-handle:is(:hover, :focus-visible) {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--accent);
 }
 aside {
   display: flex;
@@ -306,12 +337,15 @@ header button,
   min-width: 120px;
 }
 .browser-viewport {
+  /* Native WebContentsView paints above DOM controls. */
+  margin-left: 12px;
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
   background: var(--bg);
 }
+.rail-hidden .browser-viewport { margin-left: 24px; }
 .browser-home {
   align-items: center;
   text-align: center;
@@ -815,8 +849,8 @@ progress::-webkit-progress-value {
   flex-basis: 85px;
 }
 @media (max-width: 1100px) {
-  .shell:not(.mini) {
-    grid-template-columns: 186px 1fr;
+  .shell.full {
+    --rail-width: 186px;
   }
   .content {
     padding: 20px;

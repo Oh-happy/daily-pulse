@@ -190,3 +190,18 @@ it.each(['500', '429', 'offline'])('preserves local files and warns after %s', a
   expect(adopted.status).toBe('accepted');
   expect(f.vaultGitSync.afterSummary).toHaveBeenCalledTimes(2);
 });
+
+it('rejects a racing first milestone creation without accepting the milestone', async () => {
+  const f = await setup('hybrid');
+  await f.daily.run({ targetDate, skipCollect: true });
+  await f.monthly.run({ targetMonth });
+  const id = f.growthRepo.listAll()[0].id;
+  const write = f.vaultManager.writeRawFile.bind(f.vaultManager);
+  vi.spyOn(f.vaultManager, 'writeRawFile').mockImplementationOnce(async (...args) => {
+    await write(args[0], 'concurrent');
+    return write(...args);
+  });
+  await expect(f.monthly.adoptMilestone(id)).rejects.toMatchObject({ code: 'MARKDOWN_CONFLICT' });
+  expect((await f.vaultManager.readRawFile('Growth/milestones.md'))?.content).toBe('concurrent');
+  expect(f.growthRepo.getById(id)?.status).toBe('pending');
+});

@@ -1,4 +1,5 @@
-import { ReviewChatDrawer, type ChatTarget } from './components/ReviewChatDrawer';
+import { workspaceKey } from './lib/review-context';
+import { clearReviewSessions, ReviewChatDrawer, type ChatTarget } from './components/ReviewChatDrawer';
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
@@ -7,6 +8,7 @@ import {
   CalendarCheck2,
   ChartNoAxesCombined,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Database,
   FolderOpen,
@@ -156,8 +158,19 @@ function Desktop() {
     }
   }
   const [page, setPage] = useState(0),
-    [mini, collapse] = useState(false),
     [version, bump] = useState(0);
+  const [rail, setRail] = useState<'full' | 'mini' | 'hidden'>(() => {
+    try {
+      const saved = localStorage.getItem('dailyPulse.sidebar.mode');
+      if (saved === 'mini' || saved === 'hidden') return saved;
+    } catch { /* Storage is optional. */ }
+    return 'full';
+  });
+  const mini = rail === 'mini';
+  const hidden = rail === 'hidden';
+  useEffect(() => {
+    try { localStorage.setItem('dailyPulse.sidebar.mode', rail); } catch { /* Session only. */ }
+  }, [rail]);
   const [todoTarget, setTodoTarget] = useState<{ date?: string; index?: number; token: number }>();
   const [dailyTarget, setDailyTarget] = useState<{
     period?: string;
@@ -179,6 +192,10 @@ function Desktop() {
       pendingBrowserUrl.current = undefined;
     }
   }, [page]);
+  function showSearch() {
+    openChat(undefined);
+    setSearchOpen(true);
+  }
   function globalChat() {
     setSearchOpen(false);
     const key = today();
@@ -221,15 +238,24 @@ function Desktop() {
         globalChat();
       }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-        openChat(undefined);
         e.preventDefault();
-        setSearchOpen(true);
+        showSearch();
       }
     }
     window.addEventListener('keydown', onKey);
-    const off = api.reviewChat.onOpen(globalChat);
+    const off = api.reviewChat.onOpen(target => target === 'search' ? showSearch() : globalChat());
     return () => { off(); window.removeEventListener('keydown', onKey); };
   }, []);
+  const workspace = settings && vault ? workspaceKey(vault.vaultPath, settings['vault.config']) : undefined;
+  const lastWorkspace = useRef(workspace);
+  useEffect(() => {
+    if (!workspace) return;
+    if (lastWorkspace.current && workspace !== lastWorkspace.current) {
+      clearReviewSessions();
+      openChat(undefined);
+    }
+    lastWorkspace.current = workspace;
+  }, [workspace]);
   const ready = !!settings && !!vault;
   const next = jobs
     .filter((j) => j.enabled && j.nextRunAt)
@@ -354,13 +380,13 @@ function Desktop() {
         openMonthly,
         openGoals,
         openBrowser,
-        openChat,
+        openChat: target => { setSearchOpen(false); openChat(target); },
         choose,
         day
       }}
     >
-      <div className={'shell ' + (mini ? 'mini' : '')}>
-        <aside>
+      <div className={'shell ' + (hidden ? 'rail-hidden' : rail)}>
+        <aside aria-hidden={hidden}>
           <div className="row brand">
             <Activity />
             {!mini && 'DailyPulse'}
@@ -387,7 +413,7 @@ function Desktop() {
           <button
             className="search-side"
             title={`搜索所有记录（${mod}+K）`}
-            onClick={() => setSearchOpen(true)}
+            onClick={showSearch}
           >
             <Search />
             {!mini && (
@@ -467,9 +493,15 @@ function Desktop() {
             </section>
           )}
         </aside>
+        <button className="rail-handle" aria-expanded={!hidden}
+          aria-label={hidden ? '展开侧边栏' : '收起侧边栏'}
+          title={hidden ? '展开侧边栏' : '收起侧边栏'}
+          onClick={() => setRail(hidden ? 'full' : 'hidden')}>
+          {hidden ? <ChevronRight /> : <ChevronLeft />}
+        </button>
         <main>
           <header className="row">
-            <button title={mini ? '展开导航' : '折叠导航'} onClick={() => collapse(!mini)}>
+            <button title={rail === 'full' ? '切换为图标导航' : '展开完整导航'} aria-expanded={rail === 'full'} onClick={() => setRail(rail === 'full' ? 'mini' : 'full')}>
               <PanelLeft />
             </button>
             工作区 <ChevronRight />
@@ -479,7 +511,7 @@ function Desktop() {
             <Action
               className="search-trigger"
               title={`搜索所有记录（${mod}+K）`}
-              run={() => setSearchOpen(true)}
+              run={showSearch}
             >
               <Search />
               搜索
@@ -578,7 +610,7 @@ function Desktop() {
             </Boundary>
           </div>
         </main>
-        {chat && <ReviewChatDrawer key={JSON.stringify([storageMode,vault.vaultPath,chat.scene,chat.key])}
+        {chat && workspace === lastWorkspace.current && <ReviewChatDrawer key={JSON.stringify([workspace,chat.scene,chat.key])}
           target={chat} close={() => openChat(undefined)} />}
         {searchOpen && <GlobalSearchModal onClose={() => setSearchOpen(false)} />}
       </div>

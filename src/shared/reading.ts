@@ -1,3 +1,5 @@
+import { sanitizePersistedUrl, scrubSensitiveText } from './web-safety';
+
 export const READING_PATH = 'Growth/reading.md';
 
 export interface ReadingItem {
@@ -18,6 +20,7 @@ const splitTags = (text: string) => text.split(/[\s#,，]+/).filter(Boolean);
 function scan(raw: string) {
   const lines = [...raw.matchAll(/^([^\r\n]*)(\r?\n|$)/gm)];
   const entries = [];
+  const ids = new Map<string, number>();
   let fence = '';
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i][1];
@@ -28,6 +31,7 @@ function scan(raw: string) {
     fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? '';
     const id = /^<!-- reading-id:(read-[\w-]+) -->\s*$/.exec(line)?.[1];
     if (!id) continue;
+    ids.set(id, (ids.get(id) ?? 0) + 1);
     const title = /^### (.+)/.exec(lines[i + 1]?.[1] ?? '')?.[1];
     const url = /^- 链接：(https?:\/\/\S+)\s*$/i.exec(lines[i + 2]?.[1] ?? '')?.[1];
     const date = /^- 收藏日期：(\d{4}-\d\d-\d\d)\s*$/.exec(lines[i + 3]?.[1] ?? '')?.[1];
@@ -56,7 +60,7 @@ function scan(raw: string) {
       hasNote
     });
   }
-  return { entries, fence };
+  return { entries, fence, ids };
 }
 
 export function parseReadingMarkdown(raw: string): ReadingItem[] {
@@ -64,16 +68,17 @@ export function parseReadingMarkdown(raw: string): ReadingItem[] {
 }
 
 export function appendReadingItem(raw: string, item: ReadingItem) {
-  const { entries, fence } = scan(raw);
+  const { ids, fence } = scan(raw);
   if (fence) throw new Error('精读文件中有未闭合的代码块，请先修复。');
   if (
     !/^read-[\w-]+$/.test(item.id) ||
-    entries.some((e) => e.item.id === item.id) ||
+    ids.has(item.id) ||
     !/^https?:\/\/\S+$/i.test(item.url) ||
     !/^\d{4}-\d\d-\d\d$/.test(item.date)
   ) {
     throw new Error('精读条目无效或 ID 重复');
   }
+  const url = sanitizePersistedUrl(item.url);
   const nl = raw.includes('\r\n') ? '\r\n' : '\n';
   const prefix = raw || '# 好文收藏与精读笔记';
   return (
@@ -81,8 +86,8 @@ export function appendReadingItem(raw: string, item: ReadingItem) {
     (prefix.endsWith('\n') ? nl : nl + nl) +
     [
       '<!-- reading-id:' + item.id + ' -->',
-      '### ' + (singleLine(item.title) || item.url),
-      '- 链接：' + item.url,
+      '### ' + (singleLine(scrubSensitiveText(item.title)) || url),
+      '- 链接：' + url,
       '- 收藏日期：' + item.date,
       '- 标签：' +
         splitTags(item.tags.join(' '))
@@ -96,13 +101,19 @@ export function appendReadingItem(raw: string, item: ReadingItem) {
   );
 }
 
+function uniqueEntry(raw: string, id: string) {
+  const { entries, ids } = scan(raw);
+  if ((ids.get(id) ?? 0) > 1) throw new Error('精读条目冲突：reading-id 重复，请先修复重复 ID。');
+  return entries.find(e => e.item.id === id);
+}
+
 export function removeReadingItem(raw: string, id: string) {
-  const e = scan(raw).entries.find((e) => e.item.id === id);
+  const e = uniqueEntry(raw, id);
   return e ? raw.slice(0, e.start) + raw.slice(e.end) : raw;
 }
 
 export function updateReadingNote(raw: string, id: string, note: string) {
-  const e = scan(raw).entries.find((e) => e.item.id === id);
+  const e = uniqueEntry(raw, id);
   if (!e) return raw;
   const separator = e.hasNote ? '' : raw.includes('\r\n') ? '\r\n' : '\n';
   return (

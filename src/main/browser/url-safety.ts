@@ -1,4 +1,4 @@
-import { AppError, ERROR_CODES, sanitizeSensitiveText } from '@shared/types';
+import { AppError, ERROR_CODES } from '@shared/types';
 import {
   BROWSER_DEFAULT_CAPTURE_CHARS,
   BROWSER_MAX_CAPTURE_CHARS,
@@ -6,31 +6,13 @@ import {
   type BrowserCapture
 } from '@shared/types/browser';
 
+import { validateBrowserUrl, sanitizePersistedUrl, scrubSensitiveText } from '@shared/web-safety';
+export { validateBrowserUrl, sanitizePersistedUrl } from '@shared/web-safety';
+
 export const BROWSER_PARTITION = 'persist:inapp-browser';
 
 function invalid(message: string): never {
   throw new AppError(ERROR_CODES.INVALID_INPUT, message);
-}
-
-/** The only URL validator used by every browser navigation and popup path. */
-export function validateBrowserUrl(raw: string): string {
-  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 4096) {
-    invalid('阅读空间地址不能为空且不能超过 4096 字符。');
-  }
-  // Reject, rather than normalize, embedded ASCII/C1 controls and whitespace obfuscation.
-  if (/[\s\x00-\x1f\x7f-\x9f]/.test(raw)) {
-    invalid('阅读空间地址不能包含控制字符或空白字符。');
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    invalid('请输入完整的 http:// 或 https:// 网页地址。');
-  }
-  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-    invalid('阅读空间仅允许打开 http:// 或 https:// 网页。');
-  }
-  return parsed.href;
 }
 
 /** Complete a bare domain on the trusted renderer side, then validate it again in main. */
@@ -53,34 +35,52 @@ export function validateCaptureLength(value: unknown = BROWSER_DEFAULT_CAPTURE_C
   return value;
 }
 
-/**
- * The capture script is evaluated in the sandboxed page without any preload.
- * A cloned DOM removes active/hidden sources before only readable text is returned.
- */
-export const PAGE_CAPTURE_SCRIPT = `(() => {
-  const body = document.body;
-  if (!body) return { title: document.title || '', text: '' };
-  const clone = body.cloneNode(true);
-  clone.querySelectorAll('script, style, noscript, template, input[type="password"]').forEach((node) => node.remove());
-  return { title: document.title || '', text: clone.innerText || '' };
-})()`;
+// Walk live nodes so inherited CSS and hidden ancestors are respected.
+export const PAGE_CAPTURE_SCRIPT = String.raw`((maxChars) => {
+  const root = document.documentElement;
+  let text = '';
+  let node = root;
+  while (node && text.length <= maxChars) {
+    let descend = true;
+    if (node.nodeType === 1) {
+      const style = getComputedStyle(node);
+      descend = !node.matches('head, script, style, noscript, template, input, textarea, select, option, button, output, [hidden], [aria-hidden="true" i]') &&
+        style.display !== 'none' && style.visibility !== 'hidden' &&
+        style.visibility !== 'collapse' && Number(style.opacity) !== 0;
+      if (descend && (node.tagName === 'BR' || style.display !== 'inline') && text && !text.endsWith(' ')) text += ' ';
+    } else if (node.nodeType === 3) {
+      const data = node.data;
+      for (let i = 0; i < data.length && text.length <= maxChars; i++) {
+        if (/\s/.test(data[i])) {
+          if (text && !text.endsWith(' ')) text += ' ';
+        } else text += data[i];
+      }
+    }
+    if (descend && node.firstChild) node = node.firstChild;
+    else {
+      while (node && node !== root && !node.nextSibling) node = node.parentNode;
+      node = node && node !== root ? node.nextSibling : null;
+    }
+  }
+  return { title: (document.title || '').slice(0, 4096), text: text.slice(0, maxChars), truncated: text.length > maxChars };
+})`;
 
 export function sanitizeBrowserCapture(
-  raw: { url?: unknown; title?: unknown; text?: unknown },
+  raw: { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown },
   maxChars: number = BROWSER_DEFAULT_CAPTURE_CHARS
 ): BrowserCapture {
-  const url = validateBrowserUrl(typeof raw.url === 'string' ? raw.url : '');
+  const url = sanitizePersistedUrl(typeof raw.url === 'string' ? raw.url : '');
   const limit = validateCaptureLength(maxChars);
-  const title = sanitizeSensitiveText(
+  const title = scrubSensitiveText(
     (typeof raw.title === 'string' ? raw.title : url).replace(/\s+/g, ' ').trim()
   ).slice(0, 300);
-  const text = sanitizeSensitiveText(
+  const text = scrubSensitiveText(
     (typeof raw.text === 'string' ? raw.text : '').replace(/\s+/g, ' ').trim()
   );
   return {
     url,
     title: title || url,
     excerpt: text.slice(0, limit),
-    truncated: text.length > limit
+    truncated: raw.truncated === true || text.length > limit
   };
 }

@@ -109,3 +109,32 @@ it('limits edits and batch changes to real tasks outside fences', () => {
   }
   expect(addTask('~~~', '项目', '测试')).toBe('~~~');
 });
+
+it('persists distinct UUIDs across reorder, rename and same-index replacement', async () => {
+  const { ensurePlanIds } = await import(modulePath);
+  const raw = ensurePlanIds('- [ ] same\n- [ ] same');
+  const [a, b] = tasks(raw);
+  expect(a.planId).toBeTruthy();
+  expect(a.planId).not.toBe(b.planId);
+  expect(ensurePlanIds(raw)).toEqual(raw);
+  const edited = editTask(raw, 0, 'renamed');
+  expect(tasks(edited.split('\n').reverse().join('\n'))[1]).toMatchObject({ name: 'renamed', planId: a.planId });
+  expect(tasks(ensurePlanIds('- [ ] other\n' + raw.split('\n')[1]))[0].planId).not.toBe(a.planId);
+});
+
+it('migrates only unambiguous legacy matches and never uses the row index', async () => {
+  const { ensurePlanIds, planSourceId } = await import(modulePath);
+  const old = tasks('- [ ] legacy');
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? (key.startsWith('feishu.plan.uuid.') ? null : 'old-source'),
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key)
+  };
+  for (const text of ['- [ ] new', '- [ ] legacy\n- [ ] legacy', '- [ ] legacy']) {
+    const after = tasks(ensurePlanIds(text));
+    const source = await planSourceId('/vault', after[0], old, after, storage);
+    expect(source).toBe(text === '- [ ] legacy' ? 'old-source' : after[0].planId);
+    expect(await planSourceId('/vault', after[0], [], after, storage)).toBe(source);
+  }
+});

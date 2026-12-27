@@ -1,3 +1,5 @@
+import { newGoalSteps, workspaceKey } from '../lib/review-context';
+import { scrubSensitiveText } from '@shared/web-safety';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserCapture, StorageBackendMode } from '@shared/types';
 import type { ApplyInput, ChatMessage, Scene } from '@shared/types/review-chat';
@@ -9,11 +11,12 @@ import { collectArticle } from './ReadingLibrary';
 export type ChatTarget = { key: string; title: string } & (
   | { scene: 'daily' | 'monthly' | 'global' }
   | { scene: 'browser'; page: BrowserCapture }
-  | { scene: 'goal'; body: string; append: (text: string) => Promise<boolean> }
+  | { scene: 'goal'; steps: string[]; body: string; append: (text: string) => Promise<boolean> }
 );
 type Context = { body: string; report?: Omit<ApplyInput, 'content'> };
 type Turn = ChatMessage & { route?: string; report?: Context['report'] };
 const sessions = new Map<string, Turn[]>();
+export function clearReviewSessions() { sessions.clear(); }
 const suggestions: Record<Scene, string[]> = {
   daily: ['精简突出核心成果', '对照长期目标查偏差', '展开今日重点'],
   monthly: ['精简突出核心成果', '对照长期目标查偏差', '展开本月重点'],
@@ -31,7 +34,7 @@ async function loadContext(
   if (scene === 'goal') return { body: target.body };
   const read = async (path: string) =>
     local ? ((await ipc(api.markdown.readRawFile(path)))?.content ?? '') : '';
-  const goals = '长期目标\n' + (await read('Plans/goals.md')).slice(0, 4500);
+  const goals = '长期目标\n' + scrubSensitiveText(await read('Plans/goals.md')).slice(0, 4500);
   if (scene === 'browser')
     return { body: [target.page.url, target.page.excerpt, goals].join('\n') };
   if (scene === 'global') {
@@ -56,14 +59,14 @@ async function loadContext(
           Math.round(usage.totalActiveSec / 60) +
           ' · 随手记 ' +
           notes.length,
-        JSON.stringify(counts).slice(0, 2500),
+        JSON.stringify(counts, (_, v) => typeof v === 'string' ? scrubSensitiveText(v) : v).slice(0, 2500),
         goals,
         '今日随手记\n' +
           notes
-            .map((n) => n.content)
+            .map((n) => scrubSensitiveText(n.content))
             .join('\n')
             .slice(0, 8000),
-        '未完成待办\n' + todo.join('\n').slice(0, 8000)
+        '未完成待办\n' + todo.map(scrubSensitiveText).join('\n').slice(0, 8000)
       ].join('\n')
     };
   }
@@ -92,13 +95,13 @@ async function loadContext(
   const personal = [report?.userContent, cloud?.extraUserContent].filter(Boolean).join('\n');
   return {
     body: [
-      'AI 总结\n' + (report?.aiContent ?? '').slice(0, 9000),
-      '个人手写区\n' + personal.slice(0, 7000),
+      'AI 总结\n' + scrubSensitiveText(report?.aiContent ?? '').slice(0, 9000),
+      '个人手写区\n' + scrubSensitiveText(personal).slice(0, 7000),
       goals,
       '随手记\n' +
         notes
           .filter((n) => n.noteDate.startsWith(key))
-          .map((n) => n.content)
+          .map((n) => scrubSensitiveText(n.content))
           .join('\n')
           .slice(0, 3200)
     ].join('\n'),
@@ -106,14 +109,14 @@ async function loadContext(
       kind: scene,
       period: key,
       ...(mode !== 'feishu' && { expectedSha256: file?.sha256 ?? null }),
-      ...(cloud && { expectedRevisionId: cloud.revisionId })
+      ...(cloud && { expectedRevisionId: cloud.revisionId, expectedDocumentId: cloud.documentId })
     }
   };
 }
 
 export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close: () => void }) {
-  const { day, vault, storageMode, refresh } = useSpace();
-  const session = JSON.stringify([vault.vaultPath, storageMode, target.scene, target.key]);
+  const { day, vault, settings, storageMode, refresh } = useSpace();
+  const session = JSON.stringify([workspaceKey(vault.vaultPath, settings['vault.config']), target.scene, target.key]);
   const [turns, setTurns] = useState<Turn[]>(() => sessions.get(session) ?? []);
   const [context, setContext] = useState<Context>();
   const [error, setError] = useState('');
@@ -246,12 +249,8 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
                     {target.scene === 'goal' && (
                       <Action
                         run={async () => {
-                          const lines = turn.content
-                            .split(/\r?\n/)
-                            .map((line) =>
-                              line.trim().replace(/^(?:[-*+] |\d+[.、)] )(?:\[[ xX]\] )?/, '')
-                            )
-                            .filter(Boolean);
+                          const lines = newGoalSteps(turn.content, target.steps, target.title);
+                          if (!lines.length) notify('没有可追加的新步骤');
                           if (lines.length && (await target.append(lines.join('\n')))) close();
                         }}
                       >
@@ -261,7 +260,7 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
                     {target.scene === 'browser' && (
                       <Action
                         disabled={!vault.exists}
-                        run={() => collectArticle(target.page, day, turn.content)}
+                        run={() => collectArticle(target.page, day, vault.vaultPath, turn.content)}
                       >
                         收藏到好文精读
                       </Action>

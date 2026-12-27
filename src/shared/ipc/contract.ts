@@ -82,7 +82,7 @@ import type { ArticleInput, ArticleResult, ChatInput, ChatResult, ApplyInput } f
 export interface DailyPulseApi {
   reading: { summarizeArticle(input: ArticleInput): Promise<IpcResult<ArticleResult>> };
   reviewChat: {
-    onOpen(listener: () => void): () => void;
+    onOpen(listener: (target: 'chat' | 'search') => void): () => void;
     send(input: ChatInput): Promise<IpcResult<ChatResult>>;
     cancel(): Promise<IpcResult<void>>;
     apply(input: ApplyInput): Promise<IpcResult<{ warning?: string }>>;
@@ -223,7 +223,7 @@ export interface DailyPulseApi {
       relativePath: string,
       content: string,
       expectedSha256?: string,
-      options?: { exclusiveCreate?: boolean }
+      options?: { exclusiveCreate?: boolean; expectedVaultPath?: string }
     ) => Promise<IpcResult<{ sha256: string; mtimeMs: number }>>;
     getVaultStatus: () => Promise<IpcResult<VaultStatus>>;
     onRoadmapSaved: (listener: (before: string, after: string) => void) => () => void;

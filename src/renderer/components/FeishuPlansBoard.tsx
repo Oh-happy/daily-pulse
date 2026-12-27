@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { FeishuPlanRecord, UpsertFeishuPlanInput } from '@shared/types';
-import { tasks } from '../lib/roadmap';
+import { ensurePlanIds, planSourceId, tasks } from '../lib/roadmap';
 import { Action, api, Field, ipc, notify, Pick, useRead, useSpace } from './ui';
 import { CloudLink } from './FeishuDocEditor';
 
@@ -139,47 +139,16 @@ export function FeishuArchive() {
   );
 }
 
-// Keep identity across line shifts and inline renames without adding metadata to Markdown.
+// The Markdown UUID survives edits and reordering. A legacy title hash is
+// only a migration hint, never an identity for a newly inserted task.
 async function syncPlans(vault: string, content: string, previous?: string) {
-  const before = tasks(previous ?? ''),
-    after = tasks(content);
-  const used = new Set<number>();
-  const fingerprint = async (s: string) =>
-    Array.from(
-      new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))),
-      (b) => b.toString(16).padStart(2, '0')
-    ).join('');
-  const identities = async (list: typeof before) => {
-    const counts = new Map<string, number>();
-    return Promise.all(
-      list.map((t) => {
-        const key = JSON.stringify([vault, t.group, t.name]);
-        const n = counts.get(key) ?? 0;
-        counts.set(key, n + 1);
-        return fingerprint(key + n);
-      })
-    );
-  };
-  const old = await identities(before),
-    keys = await identities(after);
-  const oldIndices = new Map(old.map((key, i) => [key, i]));
-  const matches = keys.map((k) => {
-    const j = oldIndices.get(k) ?? -1;
-    if (j >= 0) used.add(j);
-    return j;
-  });
+  const before = tasks(previous ?? content);
+  const after = tasks(content);
   let failed = 0;
-  for (const [i, t] of after.entries()) {
-    let j = matches[i];
-    if (j < 0 && before.length === after.length && !used.has(i)) j = i;
-    const sourceId = j < 0 ? keys[i] : (localStorage.getItem('feishu.plan.' + old[j]) ?? old[j]);
-    const stable = j < 0 ? (localStorage.getItem('feishu.plan.' + keys[i]) ?? sourceId) : sourceId;
-    if (j >= 0 && old[j] !== keys[i]) {
-      // A new task may later reuse the old title and must receive a different ID.
-      localStorage.setItem('feishu.plan.' + old[j], crypto.randomUUID());
-    }
-    localStorage.setItem('feishu.plan.' + keys[i], stable);
-    if (j >= 0 && old[j] === keys[i] && before[j].done === t.done) continue;
+  for (const t of after) {
+    const stable = await planSourceId(vault, t, before, after, localStorage);
+    const old = before.find(row => row.planId === t.planId);
+    if (previous !== undefined && old && old.done === t.done && old.name === t.name && old.group === t.group) continue;
     try {
       await ipc(
         api.feishuWorkspace.upsertPlan({
@@ -231,7 +200,14 @@ export function TableToolbar({ archive }: { archive: boolean }) {
             <Action
               run={async () => {
                 const file = await ipc(api.markdown.readRawFile('Plans/roadmap.md'));
-                if (file) await enqueue(vault.vaultPath!, file.content);
+                if (!file) return;
+                const content = ensurePlanIds(file.content);
+                if (content !== file.content) {
+                  await ipc(api.markdown.saveRawFile('Plans/roadmap.md', content, file.sha256,
+                    { expectedVaultPath: vault.vaultPath! }));
+                  await pending;
+                  refresh();
+                } else await enqueue(vault.vaultPath!, content);
               }}
             >
               同步全部计划至飞书

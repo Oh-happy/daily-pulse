@@ -73,7 +73,7 @@ export function registerMarkdownIpcHandlers(deps: IpcDependencies): void {
       relativePath: string,
       content: string,
       expectedSha256?: string,
-      options?: { exclusiveCreate?: boolean }
+      options?: { exclusiveCreate?: boolean; expectedVaultPath?: string }
     ): Promise<{ sha256: string; mtimeMs: number; previous?: string }> => {
       const hybrid =
         relativePath === 'Plans/roadmap.md' &&

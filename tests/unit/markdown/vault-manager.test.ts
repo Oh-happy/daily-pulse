@@ -365,8 +365,7 @@ describe('VaultManager & VaultWatcher', () => {
       await new Promise((resolve) => setTimeout(resolve, 140));
 
       fs.writeFileSync(filePath, contentA, 'utf8');
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      expect(events).toHaveLength(1);
+      await vi.waitFor(() => expect(events).toHaveLength(1), { timeout: 1500 });
       expect(events[0].sha256).toBe(hashA);
 
       // stop() must clear lastKnownHashes and selfWriteHashes
@@ -378,8 +377,7 @@ describe('VaultManager & VaultWatcher', () => {
       watcher.start(vaultPath);
 
       fs.writeFileSync(filePath, contentA, 'utf8');
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      expect(events).toHaveLength(1);
+      await vi.waitFor(() => expect(events).toHaveLength(1), { timeout: 1500 });
       expect(events[0].sha256).toBe(hashA);
     } finally {
       watcher.stop();
@@ -464,4 +462,17 @@ it('prepares the home vault if the preferred Windows drive is unwritable', async
   expect(await initializeDefaultVault(options,prepare)).toBe('C:\\Users\\tester\\DailyPulse');
   expect(prepare.mock.calls[0][0]).toBe('D:\\DailyPulse');
   await expect(initializeDefaultVault(options,async()=>{throw new Error('EACCES')})).rejects.toThrow('EACCES');
+});
+
+it('refuses a delayed reading write after switching vaults', async () => {
+  const original = createTempDir();
+  let current = original;
+  const manager = new VaultManager(() => current);
+  const file = 'Growth/reading.md';
+  const pending = manager.writeRawFile(file, 'draft', undefined, {
+    exclusiveCreate: true, expectedVaultPath: original
+  });
+  current = createTempDir();
+  await expect(pending).rejects.toMatchObject({ code: ERROR_CODES.MARKDOWN_CONFLICT });
+  for (const dir of [original, current]) expect(fs.existsSync(path.join(dir, file))).toBe(false);
 });

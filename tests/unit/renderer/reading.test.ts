@@ -75,3 +75,11 @@ it('includes current-month titles and points only, within the monthly budget', (
   expect(ctx.dailySummaries).not.toMatch(/上月|我的批注/);
   expect(ctx.dailySummaries.length - base.dailySummaries.length).toBeLessThanOrEqual(200);
 });
+
+it('refuses ambiguous edits and strips URL credentials from saved titles', () => {
+  const duplicate = raw + raw;
+  expect(() => removeReadingItem(duplicate, item.id)).toThrow(/重复/);
+  expect(() => updateReadingNote(duplicate, item.id, 'new')).toThrow(/重复/);
+  const url = 'https://example.org/?ticket=private#private';
+  expect(appendReadingItem('', { ...item, title: url, url })).not.toContain('private');
+});

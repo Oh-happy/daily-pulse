@@ -34,5 +34,6 @@ export interface ApplyInput {
   period: string;
   content: string;
   expectedSha256?: string | null;
+  expectedDocumentId?: string | null;
   expectedRevisionId?: number | null;
 }

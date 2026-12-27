@@ -605,20 +605,33 @@ export class VaultManager {
     relativePath: string,
     content: string,
     expectedSha256?: string,
-    options?: { exclusiveCreate?: boolean }
+    options?: { exclusiveCreate?: boolean; expectedVaultPath?: string }
   ): Promise<{ sha256: string; mtimeMs: number }> {
+    const checkVault = () => {
+      const current = this.getVaultPath()?.trim();
+      if (options?.expectedVaultPath !== undefined &&
+          (!current || path.resolve(current) !== options.expectedVaultPath))
+        throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT, '知识库已切换，未保存。请切回原知识库后重试。');
+    };
+    checkVault();
     this.requireExistingVaultPath();
     const normalizedRel = normalizeSlashes(relativePath);
     const filePath = this.resolveSafePath(normalizedRel);
 
     return this.withFileLock(filePath, async () => {
+      checkVault();
       await this.ensureVaultStructure();
+      checkVault();
+      const beforeRename = (sha: string) => {
+        checkVault();
+        return this.onSelfWrite?.(normalizedRel, sha);
+      };
       if (options?.exclusiveCreate) {
         // 首次创建：排他创建，若外部已创建同名文件则报冲突，绝不覆盖
         const sha256 = computeSha256(content);
         try {
           const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
-            this.onSelfWrite?.(normalizedRel, sha256), true);
+            beforeRename(sha256), true);
           this.onCommitted?.({ relativePath: normalizedRel, sha256, mtimeMs });
           return { sha256, mtimeMs };
         } catch (error) {
@@ -653,9 +666,10 @@ export class VaultManager {
         );
       }
 
+      checkVault();
       const sha256 = computeSha256(content);
       const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
-        this.onSelfWrite?.(normalizedRel, sha256)
+        beforeRename(sha256)
       );
       this.onCommitted?.({ relativePath: normalizedRel, sha256, mtimeMs });
 

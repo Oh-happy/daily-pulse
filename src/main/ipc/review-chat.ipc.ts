@@ -1,5 +1,6 @@
+import { scrubSensitiveText } from '@shared/web-safety';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
-import { AppError, ERROR_CODES, sanitizeSensitiveText, formatSafeError } from '@shared/types';
+import { AppError, ERROR_CODES, formatSafeError } from '@shared/types';
 import type { ApplyInput, ChatInput, ChatResult, Scene } from '@shared/types/review-chat';
 import type { AiRouter } from '../ai';
 import { requireWorkspace } from '../feishu/workspace.service';
@@ -22,7 +23,7 @@ function invalid(): never {
 }
 function clean(value: unknown, limit: number) {
   if (typeof value !== 'string' || !value.trim()) invalid();
-  return sanitizeSensitiveText(value).slice(0, limit);
+  return scrubSensitiveText(value).slice(0, limit);
 }
 
 export async function sendChat(
@@ -59,7 +60,7 @@ export async function sendChat(
   signal.throwIfAborted();
   if (!result.content.trim()) throw new AppError(ERROR_CODES.AI_GENERATION_FAILED, 'AI 未返回内容');
   return {
-    reply: sanitizeSensitiveText(result.content.trim()),
+    reply: scrubSensitiveText(result.content.trim()),
     providerUsed: result.providerUsed ?? result.provider,
     modelUsed: result.modelUsed ?? result.model,
     fallbackUsed: !!result.fallbackUsed
@@ -75,7 +76,7 @@ export async function applyChat(deps: IpcDependencies, input: ApplyInput) {
     /DAILYPULSE:(AI|USER):/i.test(input.content)
   )
     invalid();
-  const { kind, period, content, expectedSha256, expectedRevisionId } = input;
+  const { kind, period, content, expectedSha256, expectedDocumentId, expectedRevisionId } = input;
   if (
     !(kind === 'daily'
       ? isValidDailyPeriodKey(period)
@@ -88,8 +89,9 @@ export async function applyChat(deps: IpcDependencies, input: ApplyInput) {
   if (
     mode !== 'local' &&
     !localOnly &&
-    expectedRevisionId !== null &&
-    !(Number.isSafeInteger(expectedRevisionId) && expectedRevisionId! > 0)
+    !(expectedRevisionId === null && expectedDocumentId === null) &&
+    !(Number.isSafeInteger(expectedRevisionId) && expectedRevisionId! > 0 &&
+      typeof expectedDocumentId === 'string' && expectedDocumentId.trim())
   )
     invalid();
   if (mode !== 'feishu') {
@@ -105,8 +107,8 @@ export async function applyChat(deps: IpcDependencies, input: ApplyInput) {
     try {
       const workspace = requireWorkspace(deps.feishuWorkspaceService);
       if (kind === 'daily')
-        await workspace.writeDailyAiZone(period, content, undefined, expectedRevisionId);
-      else await workspace.writeMonthlyAiZone(period, content, undefined, expectedRevisionId);
+        await workspace.writeDailyAiZone(period, content, undefined, expectedRevisionId, expectedDocumentId);
+      else await workspace.writeMonthlyAiZone(period, content, undefined, expectedRevisionId, expectedDocumentId);
     } catch (e) {
       if (mode === 'feishu') throw e;
       return { warning: '本地已更新，飞书同步失败：' + formatSafeError(e) };

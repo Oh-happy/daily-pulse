@@ -442,7 +442,8 @@ export class MonthlyPipeline {
         await this.deps.vaultManager.writeRawFile(
           'Growth/milestones.md',
           `${baseContent}${separator}${entry}`,
-          existing?.sha256
+          existing?.sha256,
+          { exclusiveCreate: !existing }
         );
       }
     }

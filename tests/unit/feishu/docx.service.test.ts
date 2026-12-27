@@ -271,3 +271,11 @@ it.each(['mention_user','mention_doc','equation'])('protects inline %s in handwr
   await expect(f.service.writeUserZone('daily',day,'new')).rejects.toThrow(/飞书编辑/);
   expect(f.deletes).toHaveLength(0);
 });
+
+it('rejects a different document even with identical revision', async () => {
+  const f = await fixture();
+  const r = await f.service.writeAiZone('daily', day, 'original');
+  await expect(f.service.writeAiZone('daily', day, 'wrong', r.revisionId, 'other'))
+    .rejects.toMatchObject({ code: 'FEISHU_DOC_CONFLICT' });
+  expect(f.deletes).toHaveLength(0);
+});

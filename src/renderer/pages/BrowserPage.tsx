@@ -15,8 +15,9 @@ import {
   X
 } from 'lucide-react';
 import type { BrowserState } from '@shared/types';
+import { sanitizePersistedUrl, scrubSensitiveText } from '@shared/web-safety';
 import { normalizeUserUrl } from '../lib/browser-url';
-import { Action, api, ipc, notify, report, useSpace } from '../components/ui';
+import { Action, api, failure, ipc, notify, report, useSpace } from '../components/ui';
 
 const emptyState: BrowserState = { tabs: [], activeTabId: null };
 const shortcuts = [
@@ -129,8 +130,9 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
 
   async function saveLink() {
     if (!active?.url) return;
+    const url = sanitizePersistedUrl(active.url);
     await ipc(api.notes.create({
-      content: `[${active.title || active.url}](${active.url})`,
+      content: `[${scrubSensitiveText(active.title) || url}](${url})`,
       category: 'memo',
       tags: ['网页链接'],
       noteDate: day
@@ -213,25 +215,25 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
           spellCheck={false}
         />
         <button type="submit" className="primary">打开</button>
-        <Action disabled={!active?.url || newTabDraft || !vault.exists} title={vault.exists ? undefined : '请先连接本地知识库'} run={async () => {
+        <Action disabled={!active?.url || active.loading || newTabDraft || !vault.exists} title={vault.exists ? undefined : '请先连接本地知识库'} run={async () => {
           const page = await ipc(api.browser.capturePage(active!.id, 12000));
           setNotice('正在生成摘要…');
           try {
-            await collectArticle(page, day);
+            await collectArticle(page, day, vault.vaultPath);
             setNotice('已收藏并生成 AI 摘要');
           } catch (error) {
-            setNotice('收藏失败，请检查 AI 引擎或知识库');
+            setNotice(failure(error));
             throw error;
           }
         }}>收藏并 AI 总结</Action>
-        <Action disabled={!active?.url || newTabDraft} run={async () => {
+        <Action disabled={!active?.url || active.loading || newTabDraft} run={async () => {
           const page = await ipc(api.browser.capturePage(active!.id, 12000));
           openChat({scene:'browser', key:page.url, title:page.title || page.url, page});
         }}>问 AI（伴读）</Action>
-        <Action disabled={!active?.url || newTabDraft} run={capturePage}><BookOpenText />读正文入总结</Action>
-        <Action disabled={!active?.url || newTabDraft} run={saveLink}><Save />仅存链接</Action>
+        <Action disabled={!active?.url || active.loading || newTabDraft} run={capturePage}><BookOpenText />读正文入总结</Action>
+        <Action disabled={!active?.url || active.loading || newTabDraft} run={saveLink}><Save />仅存链接</Action>
         <Action
-          disabled={!active?.url || newTabDraft}
+          disabled={!active?.url || active.loading || newTabDraft}
           title="在系统默认浏览器打开当前网页"
           run={() => active && ipc(api.system.openExternal(active.url))}
         ><ExternalLink />系统浏览器打开</Action>
