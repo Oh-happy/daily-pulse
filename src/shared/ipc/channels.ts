@@ -35,6 +35,7 @@ export const IPC_CHANNELS = {
   FEISHU_WORKSPACE_UPSERT_PLAN: 'feishuWorkspace:upsertPlan',
   FEISHU_WORKSPACE_DELETE_PLAN: 'feishuWorkspace:deletePlan',
   FEISHU_WORKSPACE_LIST_MILESTONES: 'feishuWorkspace:listMilestones',
+  COLLECTORS_DETECT_AI_LOCAL_PATHS: 'collectors:detectAiLocalPaths',
   COLLECTORS_GET_CATALOG: 'collectors:getCatalog',
   COLLECTORS_RUN_ONE: 'collectors:runOne',
   COLLECTORS_RUN_ALL: 'collectors:runAll',

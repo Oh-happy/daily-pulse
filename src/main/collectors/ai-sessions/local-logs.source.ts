@@ -1,12 +1,16 @@
 import { homedir } from 'node:os';
 import { basename, dirname, extname, join } from 'node:path';
 import { readdir, readFile, lstat, open } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync, statSync } from 'node:fs';
 import { AI_SESSION_LOCAL_SOURCES } from '@shared/constants/ai-local-sources';
-import type { AiSessionsCollectorConfig, CollectedItem, CollectDateRange } from '@shared/types/collector';
+import type { AiLocalPaths, AiLocalSourceKey as Source, AiSessionsCollectorConfig, CollectedItem, CollectDateRange } from '@shared/types/collector';
 import { extractText } from './magpie.source';
 
-type Source = keyof AiSessionsCollectorConfig['localSources'];
+function localRoots() {
+  const home = homedir();
+  const support = process.env.APPDATA || join(home, 'Library', 'Application Support');
+  return (source: Source) => rootsFor(source, home, support);
+}
 
 const maxFileBytes = 64 * 1024 * 1024;
 const maxLineBytes = 1024 * 1024;
@@ -34,6 +38,23 @@ function rootsFor(source: Source, home: string, support: string): string[] {
     claudeDesktop: [join(support, 'Claude')]
   };
   return roots[source];
+}
+
+export function detectLocalAiPaths(): AiLocalPaths {
+  const pathsFor = localRoots();
+  const result = {} as AiLocalPaths;
+  for (const source of Object.keys(AI_SESSION_LOCAL_SOURCES) as Source[]) {
+    const defaultPaths = pathsFor(source);
+    const detectedPath = defaultPaths.find((path) => {
+      try {
+        return existsSync(path) && statSync(path).isDirectory();
+      } catch {
+        return false;
+      }
+    }) ?? null;
+    result[source] = { detectedPath, defaultPaths };
+  }
+  return result;
 }
 
 function isPlainText(buffer: Buffer): boolean {
@@ -158,8 +179,7 @@ function isCandidateFile(path: string, source: Source): boolean {
 
 export async function readLocal(config: AiSessionsCollectorConfig, range: CollectDateRange,
   signal: AbortSignal, warnings: string[], items: Map<string, CollectedItem>) {
-  const home = homedir();
-  const support = process.env.APPDATA || join(home, 'Library', 'Application Support');
+  const pathsFor = localRoots();
   const enabled = { ...AI_SESSION_LOCAL_SOURCES, ...config.localSources };
   async function visit(path: string, source: Source, depth = 0) {
     signal.throwIfAborted();
@@ -202,6 +222,6 @@ export async function readLocal(config: AiSessionsCollectorConfig, range: Collec
   for (const source of Object.keys(AI_SESSION_LOCAL_SOURCES) as Source[]) {
     if (!enabled[source]) continue;
     const custom = config.customLogPaths?.[source]?.trim();
-    for (const root of custom ? [custom] : rootsFor(source, home, support)) await visit(root, source);
+    for (const root of custom ? [custom] : pathsFor(source)) await visit(root, source);
   }
 }

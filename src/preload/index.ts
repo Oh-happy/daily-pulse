@@ -87,6 +87,7 @@ const api: DailyPulseApi = {
     listMilestones: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_LIST_MILESTONES, ...args),
   },
   collectors: {
+    detectAiLocalPaths: () => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_DETECT_AI_LOCAL_PATHS),
     getCatalog: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_GET_CATALOG, ...args),
     runOne: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_RUN_ONE, ...args),
     runAll: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_RUN_ALL, ...args),

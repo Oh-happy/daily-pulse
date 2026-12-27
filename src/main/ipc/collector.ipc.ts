@@ -5,6 +5,7 @@ import { AppError, ERROR_CODES, type CollectorsConfig } from '@shared/types';
 import type { CollectorId } from '@shared/types/collector';
 import type { AppTrackerConfig } from '@shared/types/app-tracker';
 import type { SettingsRepository } from '../storage';
+import { detectLocalAiPaths } from '../collectors/ai-sessions/local-logs.source';
 import { validPattern } from '../collectors/app-tracker/sanitizer';
 import type { CollectorRegistry } from '../collectors/registry';
 import { trackRegisteredChannel, wrapIpc } from './index';
@@ -222,6 +223,7 @@ export function bind<T extends unknown[], R>(channel: string, handler: (...args:
 }
 
 export function registerCollectorIpcHandlers(registry: CollectorRegistry) {
+  bind(C.COLLECTORS_DETECT_AI_LOCAL_PATHS, detectLocalAiPaths);
   bind(C.COLLECTORS_GET_CATALOG, () => registry.getCatalog());
   bind(C.COLLECTORS_RUN_ONE, (id: CollectorId, day: string) => registry.runOne(id, day));
   bind(C.COLLECTORS_RUN_ALL, (day: string) => registry.runAll(day));

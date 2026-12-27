@@ -8,6 +8,7 @@ import type {
   VaultSyncTestResult
 } from '@shared/types';
 import type {
+  AiLocalPaths,
   CollectorId,
   CollectorResult,
   CollectorTestResult,
@@ -144,6 +145,7 @@ export interface DailyPulseApi {
     ) => Promise<IpcResult<FeishuMilestoneRecord[]>>;
   };
   collectors: {
+    detectAiLocalPaths: () => Promise<IpcResult<AiLocalPaths>>;
     getCatalog: () => Promise<IpcResult<CollectorCatalogItem[]>>;
     runOne: (id: CollectorId, date: string) => Promise<IpcResult<CollectorResult>>;
     runAll: (date: string) => Promise<IpcResult<CollectorResult[]>>;

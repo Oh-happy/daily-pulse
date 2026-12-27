@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, mkdirSync, writeFileSync, utimesSync, truncateSync
 import { join, resolve } from 'node:path';
 import { it, expect, vi } from 'vitest';
 import { AiSessionsCollector } from '@main/collectors/ai-sessions';
+import { detectLocalAiPaths } from '@main/collectors/ai-sessions/local-logs.source';
 import { MagpieSource } from '@main/collectors/ai-sessions/magpie.source';
 import { dateRange } from '@main/collectors/registry';
 import { DEFAULT_AI_SESSIONS_CONFIG } from '@shared/constants/defaults';
@@ -193,4 +194,25 @@ it('omits local message bodies from titles, summaries and model context when sni
     const context = buildDailyContext({targetDate:range.targetDate,snapshots:[out],quickNotes:[],roadmap:null});
     expect(context.collectedContext).not.toContain('private-');
   } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it('detects all local tools in candidate order and retains defaults on misses', () => {
+  const support = mkdtempSync(resolve('tests/session-'));
+  vi.stubEnv('APPDATA', support);
+  try {
+    const defaultPaths = ['Qianwen', 'Tongyi', '通义'].map((name) => join(support, name));
+    const paths = detectLocalAiPaths();
+    expect(Object.keys(paths).sort()).toEqual(Object.keys(AI_SESSION_LOCAL_SOURCES).sort());
+    expect(paths.qianwen).toEqual({ detectedPath: null, defaultPaths });
+    mkdirSync(defaultPaths[2]);
+    mkdirSync(defaultPaths[1]);
+    writeFileSync(defaultPaths[0], 'not a directory');
+    expect(detectLocalAiPaths().qianwen).toEqual({ detectedPath: defaultPaths[1], defaultPaths });
+    rmSync(defaultPaths[0]);
+    mkdirSync(defaultPaths[0]);
+    expect(detectLocalAiPaths().qianwen).toEqual({ detectedPath: defaultPaths[0], defaultPaths });
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(support, { recursive: true, force: true });
+  }
 });

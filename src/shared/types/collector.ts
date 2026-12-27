@@ -87,12 +87,18 @@ export interface AiSessionsCollectorConfig {
     chatgpt: boolean;
     claudeDesktop: boolean;
   };
-  customLogPaths?: Partial<Record<keyof AiSessionsCollectorConfig['localSources'], string>>;
+  customLogPaths?: Partial<Record<AiLocalSourceKey, string>>;
   /** 可选：是否只读采集 ~/.cc-switch/cc-switch.db 的 usage_daily_rollups 当日用量，默认 false */
   ccSwitchUsageEnabled?: boolean;
   /** 可选：自定义 cc-switch.db 或 .cc-switch 目录路径，留空使用默认路径 */
   ccSwitchDbPath?: string;
 }
+
+export type AiLocalSourceKey = keyof AiSessionsCollectorConfig['localSources'];
+export type AiLocalPaths = Record<AiLocalSourceKey, {
+  detectedPath: string | null;
+  defaultPaths: string[];
+}>;
 
 export interface QuickNotesCollectorConfig {
   enabled: boolean;
