@@ -133,12 +133,13 @@ const api: DailyPulseApi = {
       ),
     readRawFile: (relativePath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_READ_RAW_FILE, relativePath),
-    saveRawFile: (relativePath: string, content: string, expectedSha256?: string) =>
+    saveRawFile: (relativePath: string, content: string, expectedSha256?: string, options?: { exclusiveCreate?: boolean }) =>
       ipcRenderer.invoke(
         IPC_CHANNELS.MARKDOWN_SAVE_RAW_FILE,
         relativePath,
         content,
-        expectedSha256
+        expectedSha256,
+        options
       ),
     getVaultStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_GET_VAULT_STATUS),
     onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => {

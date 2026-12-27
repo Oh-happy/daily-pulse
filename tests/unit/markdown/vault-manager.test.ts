@@ -385,3 +385,47 @@ describe('VaultManager & VaultWatcher', () => {
     }
   });
 });
+
+it('publishes goals exclusively across two managers and rejects stale edits and deletion', async () => {
+  const root = createTempDir();
+  const pathName = 'Plans/goals.md';
+  const managers = [new VaultManager(() => root), new VaultManager(() => root)];
+  const results = await Promise.allSettled(managers.map((m, i) =>
+    m.writeRawFile(pathName, 'goal-' + i, undefined, { exclusiveCreate: true })));
+  expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+  expect(results.find(r => r.status === 'rejected')).toMatchObject({
+    reason: { code: ERROR_CODES.MARKDOWN_CONFLICT }
+  });
+  const manager = managers[0];
+  const saved = await manager.readRawFile(pathName);
+  expect(saved?.content).toBe('goal-' + results.findIndex(r => r.status === 'fulfilled'));
+  const file = path.join(root, pathName);
+  fs.writeFileSync(file, 'external');
+  await expect(manager.writeRawFile(pathName, 'draft', saved!.sha256)).rejects.toMatchObject({ code: ERROR_CODES.MARKDOWN_CONFLICT });
+  expect(fs.readFileSync(file, 'utf8')).toBe('external');
+  fs.unlinkSync(file);
+  await expect(manager.writeRawFile(pathName, 'draft', saved!.sha256)).rejects.toMatchObject({ code: ERROR_CODES.MARKDOWN_CONFLICT });
+  expect(fs.existsSync(file)).toBe(false);
+});
+
+it('falls back to exclusive creation on ENOTSUP and cleans temp files on success and conflict', async () => {
+  const root = createTempDir();
+  const manager = new VaultManager(() => root);
+  const dir = path.join(root, 'Plans');
+  const create = (text: string) =>
+    manager.writeRawFile('Plans/goals.md', text, undefined, { exclusiveCreate: true });
+  const link = vi.spyOn(fs.promises, 'link').mockRejectedValue(
+    Object.assign(new Error('Hard links unavailable'), { code: 'ENOTSUP' })
+  );
+  try {
+    const saved = await create('最初内容');
+    expect(saved.sha256).toBe(computeSha256('最初内容'));
+    expect(fs.readdirSync(dir).filter(name => name.endsWith('.tmp'))).toEqual([]);
+    await expect(create('不要覆盖')).rejects.toMatchObject({ code: ERROR_CODES.MARKDOWN_CONFLICT });
+    expect(fs.readFileSync(path.join(dir, 'goals.md'), 'utf8')).toBe('最初内容');
+    expect(fs.readdirSync(dir).filter(name => name.endsWith('.tmp'))).toEqual([]);
+    expect(link).toHaveBeenCalledTimes(2);
+  } finally {
+    link.mockRestore();
+  }
+});

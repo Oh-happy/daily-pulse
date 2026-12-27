@@ -114,7 +114,8 @@ function resolveRealPathOrDeepest(targetPath: string): string {
 async function atomicWriteFile(
   filePath: string,
   content: string,
-  beforeRename?: () => (() => void) | void
+  beforeRename?: () => (() => void) | void,
+  exclusive = false
 ): Promise<{ mtimeMs: number }> {
   const dir = path.dirname(filePath);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -128,7 +129,21 @@ async function atomicWriteFile(
   try {
     await fs.promises.writeFile(tmpPath, content, 'utf8');
     rollback = beforeRename?.();
-    await fs.promises.rename(tmpPath, filePath);
+    if (exclusive) {
+      try {
+        await fs.promises.link(tmpPath, filePath);
+      } catch (error) {
+        const code = getFsErrorCode(error);
+        if (!code || !['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'].includes(code)) {
+          throw error;
+        }
+        // Without hard links, wx still prevents overwriting a concurrent creator.
+        await fs.promises.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
+      }
+      await fs.promises.unlink(tmpPath).catch(() => undefined);
+    } else {
+      await fs.promises.rename(tmpPath, filePath);
+    }
     renamed = true;
     const stat = await fs.promises.stat(filePath);
     return { mtimeMs: stat.mtimeMs };
@@ -556,7 +571,8 @@ export class VaultManager {
   async writeRawFile(
     relativePath: string,
     content: string,
-    expectedSha256?: string
+    expectedSha256?: string,
+    options?: { exclusiveCreate?: boolean }
   ): Promise<{ sha256: string; mtimeMs: number }> {
     this.requireExistingVaultPath();
     const normalizedRel = normalizeSlashes(relativePath);
@@ -564,6 +580,19 @@ export class VaultManager {
 
     return this.withFileLock(filePath, async () => {
       await this.ensureVaultStructure();
+      if (options?.exclusiveCreate) {
+        // 首次创建：排他创建，若外部已创建同名文件则报冲突，绝不覆盖
+        const sha256 = computeSha256(content);
+        try {
+          const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
+            this.onSelfWrite?.(normalizedRel, sha256), true);
+          return { sha256, mtimeMs };
+        } catch (error) {
+          if (getFsErrorCode(error) !== 'EEXIST') throw error;
+          throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT,
+            'Markdown file already exists: ' + normalizedRel, { relativePath: normalizedRel });
+        }
+      }
       if (fs.existsSync(filePath)) {
         const existingRaw = await fs.promises.readFile(filePath, 'utf8');
         const currentSha256 = computeSha256(existingRaw);

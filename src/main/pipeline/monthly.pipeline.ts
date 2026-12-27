@@ -188,12 +188,11 @@ export class MonthlyPipeline {
       const { startDate, endDate } = getMonthDateBounds(targetMonth);
       const monthNotes = this.deps.notesRepo.listByRange(startDate, endDate);
 
-      const roadmapFile = await this.deps.vaultManager
-        .readRawFile('Plans/roadmap.md')
-        .catch(() => null);
-      const milestonesFile = await this.deps.vaultManager
-        .readRawFile('Growth/milestones.md')
-        .catch(() => null);
+      const [roadmapFile, goalsFile, milestonesFile] = await Promise.all([
+        this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
+        this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
+        this.deps.vaultManager.readRawFile('Growth/milestones.md').catch(() => null)
+      ]);
       const existingMilestones = this.deps.growthRepo.listAll();
 
       emit('building_context', '正在聚合整月反思、上月对比与成长档案...', 45, {
@@ -206,6 +205,7 @@ export class MonthlyPipeline {
         monthlyAppStats,
         previousMonthAppStats,
         roadmap: roadmapFile?.content ?? null,
+        goals: goalsFile?.content ?? null,
         existingMilestones,
         existingMilestonesMarkdown: milestonesFile?.content ?? null,
         quickNotesCount: monthNotes.length

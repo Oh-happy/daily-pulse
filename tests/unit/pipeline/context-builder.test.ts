@@ -151,4 +151,121 @@ describe('ContextBuilder & Prompt Template Helpers', () => {
     });
     expect(rendered).toBe('日期=2026-12-27，笔记=原样保留 {{date}} 文本');
   });
+
+  it('injects scrubbed long-term goals alongside roadmap for daily and monthly contexts while preserving legacy behavior when omitted', () => {
+    const roadmap = '## 本周待办\n- [ ] 完成任务 11';
+    const goals = [
+      '## 长期愿景',
+      '### 打造稳定本地知识复盘系统',
+      '- 状态：进行中',
+      '- 备注：token=supersecretgoalvalue'
+    ].join('\n');
+
+    const dailyWithoutGoals = buildDailyContext({
+      targetDate: '2026-12-27',
+      snapshots: [],
+      quickNotes: [],
+      roadmap
+    });
+    expect(dailyWithoutGoals.existingRoadmap).toBe(roadmap);
+    expect(dailyWithoutGoals.existingRoadmap).not.toContain('Plans/goals.md');
+
+    const dailyWhitespaceGoals = buildDailyContext({
+      targetDate: '2026-12-27',
+      snapshots: [],
+      quickNotes: [],
+      roadmap: null,
+      goals: '   \n\t '
+    });
+    expect(dailyWhitespaceGoals.existingRoadmap).toBe('暂无 Plans/roadmap.md 路线图。');
+
+    const dailyWithBoth = buildDailyContext({
+      targetDate: '2026-12-27',
+      snapshots: [],
+      quickNotes: [],
+      roadmap,
+      goals
+    });
+    expect(dailyWithBoth.existingRoadmap).toContain('点评今日工作是否真正推进了长期目标');
+    expect(dailyWithBoth.existingRoadmap).toContain('### 长期目标与计划（Plans/goals.md）');
+    expect(dailyWithBoth.existingRoadmap).toContain('打造稳定本地知识复盘系统');
+    expect(dailyWithBoth.existingRoadmap).toContain('### 待办与路线图（Plans/roadmap.md）');
+    expect(dailyWithBoth.existingRoadmap).toContain('完成任务 11');
+    expect(dailyWithBoth.existingRoadmap).not.toContain('supersecretgoalvalue');
+
+    const dailyGoalsOnly = buildDailyContext({
+      targetDate: '2026-12-27',
+      snapshots: [],
+      quickNotes: [],
+      roadmap: null,
+      goals,
+      budgetChars: 3_000
+    });
+    expect(dailyGoalsOnly.existingRoadmap).toContain('### 长期目标与计划（Plans/goals.md）');
+    expect(dailyGoalsOnly.existingRoadmap).not.toContain('### 待办与路线图（Plans/roadmap.md）');
+    expect(dailyGoalsOnly.existingRoadmap.length).toBeLessThanOrEqual(450);
+
+    const monthlyWithoutGoals = buildMonthlyContext({
+      targetMonth: '2026-12',
+      dailyEntries: [],
+      previousMonthSummary: null,
+      monthlyAppStats: { periodKey: '2026-12', totalActiveSec: 0, apps: [] },
+      previousMonthAppStats: null,
+      roadmap,
+      existingMilestones: [],
+      existingMilestonesMarkdown: null,
+      quickNotesCount: 0
+    });
+    expect(monthlyWithoutGoals.roadmap).toBe(roadmap);
+    expect(monthlyWithoutGoals.roadmap).not.toContain('Plans/goals.md');
+
+    const monthlyWithBoth = buildMonthlyContext({
+      targetMonth: '2026-12',
+      dailyEntries: [],
+      previousMonthSummary: null,
+      monthlyAppStats: { periodKey: '2026-12', totalActiveSec: 0, apps: [] },
+      previousMonthAppStats: null,
+      roadmap,
+      goals,
+      existingMilestones: [],
+      existingMilestonesMarkdown: null,
+      quickNotesCount: 0
+    });
+    expect(monthlyWithBoth.roadmap).toContain('复盘本月工作对长期目标的实际推进度');
+    expect(monthlyWithBoth.roadmap).toContain('### 长期目标与计划（Plans/goals.md）');
+    expect(monthlyWithBoth.roadmap).toContain('打造稳定本地知识复盘系统');
+    expect(monthlyWithBoth.roadmap).toContain('### 待办与路线图（Plans/roadmap.md）');
+    expect(monthlyWithBoth.roadmap).toContain('完成任务 11');
+    expect(monthlyWithBoth.roadmap).not.toContain('supersecretgoalvalue');
+
+    const monthlyOversized = buildMonthlyContext({
+      targetMonth: '2026-12',
+      dailyEntries: [],
+      previousMonthSummary: null,
+      monthlyAppStats: { periodKey: '2026-12', totalActiveSec: 0, apps: [] },
+      previousMonthAppStats: null,
+      roadmap: '路线图内容'.repeat(200),
+      goals: '长期目标内容'.repeat(200),
+      existingMilestones: [],
+      existingMilestonesMarkdown: null,
+      quickNotesCount: 0,
+      budgetChars: 6_000
+    });
+    expect(monthlyOversized.roadmap).toContain('### 长期目标与计划（Plans/goals.md）');
+    expect(monthlyOversized.roadmap).toContain('### 待办与路线图（Plans/roadmap.md）');
+    expect(monthlyOversized.roadmap.length).toBeLessThanOrEqual(600);
+  });
+});
+
+it('skips the empty goals template and includes the suffix in tiny roadmap budgets', async () => {
+  const modulePath = '../../../src/renderer/lib/goals';
+  const { serializeGoalsMarkdown } = await import(modulePath);
+  const base = { targetDate: '2026-12-27', snapshots: [], quickNotes: [], roadmap: '路线图' };
+  expect(buildDailyContext({ ...base, goals: serializeGoalsMarkdown([]) }).existingRoadmap).toBe('路线图');
+  for (const budgetChars of [0, 7, 40, 125, 800]) {
+    for (const goals of [null, '一'.repeat(200)]) {
+      const { existingRoadmap } = buildDailyContext({ ...base, roadmap: '工作'.repeat(300), budgetChars, goals });
+      expect(existingRoadmap.length).toBeLessThanOrEqual(Math.floor(budgetChars * 0.15));
+    }
+  }
 });

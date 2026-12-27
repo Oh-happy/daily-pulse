@@ -82,7 +82,7 @@ export function useTick(ms: number) {
   }, [ms]);
   return time;
 }
-export const Workspace = createContext<{
+export interface WorkspaceValue {
   settings: AppSettingsMap;
   vault: VaultStatus;
   tracker?: TrackerStatus;
@@ -90,10 +90,14 @@ export const Workspace = createContext<{
   version: number;
   refresh: () => void;
   go: (page: number) => void;
-  openTodo?: (date?: string) => void;
+  openTodo?: (date?: string, index?: number) => void;
+  openDaily?: (date: string, query?: string) => void;
+  openMonthly?: (month?: string, query?: string, section?: string) => void;
+  openGoals?: (goalId?: string) => void;
   choose: () => Promise<void>;
   day: string;
-}>(null!);
+}
+export const Workspace = createContext<WorkspaceValue>(null!);
 export const useSpace = () => useContext(Workspace);
 export function Action({
   run,

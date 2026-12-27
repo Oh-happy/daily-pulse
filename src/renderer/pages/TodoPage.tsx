@@ -46,7 +46,7 @@ function TodoRow({
     edit(false);
   }
   return (
-    <div className="entry todo-item" data-dirty={editing && title !== displayName}>
+    <div data-todo-index={index} className="entry todo-item" data-dirty={editing && title !== displayName}>
       <div className="row">
         <input
           type="checkbox"
@@ -130,11 +130,13 @@ function TodoBoard({
   text,
   save,
   initialDate,
+  focusIndex,
   focusToken
 }: {
   text: string;
   save: Save;
   initialDate?: string;
+  focusIndex?: number;
   focusToken?: number;
 }) {
   const { day } = useSpace();
@@ -147,7 +149,7 @@ function TodoBoard({
   const [group, setGroup] = useState('今日待办');
   const [title, setTitle] = useState('');
   const [due, setDue] = useState(() => validInitial);
-  const appliedToken = useRef<number | undefined>(focusToken);
+  const appliedToken = useRef<number>();
 
   useEffect(() => {
     if (focusToken === undefined || focusToken === appliedToken.current) return;
@@ -157,10 +159,14 @@ function TodoBoard({
       select(initialDate);
       setDue(initialDate);
       setFilter('date');
-    }
-  }, [initialDate, focusToken]);
+    } else if (focusIndex !== undefined) setFilter('all');
+  }, [initialDate, focusToken, focusIndex]);
   const items = tasks(text);
   const visible = filterTasks(items, filter, day, date);
+  const focused = visible.some(item => item.index === focusIndex);
+  useEffect(() => {
+    if (focused) document.querySelector('[data-todo-index="' + focusIndex + '"]')?.scrollIntoView({ block: 'center' });
+  }, [focused, focusToken, focusIndex]);
   const options = [...new Set(['今日待办', '本周待办', '本月重点', '长期目标', ...groups(text)])];
   const selectedGroup = options.includes(group) ? group : options[0];
   function chooseDate(value: string) {
@@ -340,9 +346,11 @@ function TodoBoard({
 
 export default function TodoPage({
   initialDate,
+  focusIndex,
   focusToken
 }: {
   initialDate?: string;
+  focusIndex?: number;
   focusToken?: number;
 } = {}) {
   const { vault, choose } = useSpace();
@@ -356,7 +364,7 @@ export default function TodoPage({
     <MarkdownDualEditor
       kind="roadmap"
       renderTasks={(text, save) => (
-        <TodoBoard text={text} save={save} initialDate={initialDate} focusToken={focusToken} />
+        <TodoBoard text={text} save={save} initialDate={initialDate} focusIndex={focusIndex} focusToken={focusToken} />
       )}
     />
   );

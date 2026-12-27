@@ -151,7 +151,8 @@ export interface DailyPulseApi {
     saveRawFile: (
       relativePath: string,
       content: string,
-      expectedSha256?: string
+      expectedSha256?: string,
+      options?: { exclusiveCreate?: boolean }
     ) => Promise<IpcResult<{ sha256: string; mtimeMs: number }>>;
     getVaultStatus: () => Promise<IpcResult<VaultStatus>>;
     onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => () => void;

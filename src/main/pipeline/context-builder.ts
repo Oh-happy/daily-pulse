@@ -64,8 +64,59 @@ function truncateText(text: string, maxChars: number): string {
   if (maxChars <= 0) return '';
   if (text.length <= maxChars) return text;
   const suffix = `\n...（已按预算裁剪，省略 ${text.length - maxChars} 字符）`;
-  const keep = Math.max(0, maxChars - suffix.length);
+  if (maxChars <= suffix.length) return text.slice(0, maxChars - 1) + "…";
+  const keep = maxChars - suffix.length;
   return `${text.slice(0, keep)}${suffix}`;
+}
+
+function formatRoadmapAndGoals(
+  roadmap: string | null,
+  goals: string | null | undefined,
+  budget: number,
+  scope: 'daily' | 'monthly'
+): string {
+  const cleanRoadmap = roadmap?.trim() ? scrubContextText(roadmap.trim()) : '';
+  const hasContent = goals?.split(/\r?\n/).some(line => {
+    const value = line.trim();
+    return value && !/^(?:# 未来目标与长期计划|## (?:长期愿景|季度目标|本月重点)|> 本文件由 DailyPulse 与 Obsidian 双向同步，并自动纳入每日总结与月度成长的 AI 上下文。)$/.test(value);
+  });
+  const cleanGoals = goals && hasContent ? scrubContextText(goals.trim()) : '';
+
+  if (!cleanGoals) {
+    return cleanRoadmap
+      ? truncateText(cleanRoadmap, budget)
+      : truncateText('暂无 Plans/roadmap.md 路线图。', budget);
+  }
+
+  const guidance =
+    scope === 'daily'
+      ? '> 请对照以下长期目标与待办路线图，点评今日工作是否真正推进了长期目标，指出推进度、关键进展与潜在偏差。'
+      : '> 请对照以下长期目标与待办路线图，复盘本月工作对长期目标的实际推进度、成长贡献与偏差原因，并据此给出下月聚焦建议。';
+  const goalsHeader = '### 长期目标与计划（Plans/goals.md）';
+  const roadmapHeader = '### 待办与路线图（Plans/roadmap.md）';
+
+  if (!cleanRoadmap) {
+    const overhead = guidance.length + goalsHeader.length + 3;
+    const goalsBody = truncateText(cleanGoals, Math.max(0, budget - overhead));
+    return truncateText(`${guidance}\n\n${goalsHeader}\n${goalsBody}`, budget);
+  }
+
+  const overhead = guidance.length + goalsHeader.length + roadmapHeader.length + 6;
+  const contentBudget = Math.max(0, budget - overhead);
+  let goalsBudget = Math.floor(contentBudget * 0.55);
+  let roadmapBodyBudget = contentBudget - goalsBudget;
+
+  if (cleanGoals.length < goalsBudget) {
+    roadmapBodyBudget += goalsBudget - cleanGoals.length;
+    goalsBudget = cleanGoals.length;
+  } else if (cleanRoadmap.length < roadmapBodyBudget) {
+    goalsBudget += roadmapBodyBudget - cleanRoadmap.length;
+    roadmapBodyBudget = cleanRoadmap.length;
+  }
+
+  const goalsSection = `${goalsHeader}\n${truncateText(cleanGoals, goalsBudget)}`;
+  const roadmapSection = `${roadmapHeader}\n${truncateText(cleanRoadmap, roadmapBodyBudget)}`;
+  return truncateText(`${guidance}\n\n${goalsSection}\n\n${roadmapSection}`, budget);
 }
 
 function formatDuration(seconds: number): string {
@@ -126,6 +177,7 @@ export interface BuildDailyContextInput {
   snapshots: CollectorResult[];
   quickNotes: QuickNote[];
   roadmap: string | null;
+  goals?: string | null;
   budgetChars?: number;
 }
 
@@ -177,9 +229,12 @@ export function buildDailyContext(input: BuildDailyContextInput): DailyContextOu
         )
       : '当日暂无随手记。';
 
-  const existingRoadmap = input.roadmap?.trim()
-    ? truncateText(scrubContextText(input.roadmap.trim()), roadmapBudget)
-    : '暂无 Plans/roadmap.md 路线图。';
+  const existingRoadmap = formatRoadmapAndGoals(
+    input.roadmap,
+    input.goals,
+    roadmapBudget,
+    'daily'
+  );
 
   return {
     weekday: getWeekdayLabel(input.targetDate),
@@ -203,6 +258,7 @@ export interface BuildMonthlyContextInput {
   monthlyAppStats: AppUsageReport;
   previousMonthAppStats: AppUsageReport | null;
   roadmap: string | null;
+  goals?: string | null;
   existingMilestones: GrowthMilestone[];
   existingMilestonesMarkdown: string | null;
   quickNotesCount: number;
@@ -345,9 +401,12 @@ export function buildMonthlyContext(input: BuildMonthlyContextInput): MonthlyCon
     appStatsBudget
   );
 
-  const roadmap = input.roadmap?.trim()
-    ? truncateText(scrubContextText(input.roadmap.trim()), roadmapBudget)
-    : '暂无 Plans/roadmap.md 路线图。';
+  const roadmap = formatRoadmapAndGoals(
+    input.roadmap,
+    input.goals,
+    roadmapBudget,
+    'monthly'
+  );
 
   const milestoneLines: string[] = [];
   for (const m of input.existingMilestones.filter((item) => item.status === 'accepted')) {

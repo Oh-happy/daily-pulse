@@ -11,7 +11,9 @@ import {
   LayoutGrid,
   PanelLeft,
   PenLine,
+  Search,
   Settings,
+  Target,
   WifiOff
 } from 'lucide-react';
 import {
@@ -35,7 +37,9 @@ import { Daily, Monthly } from './pages/Reviews';
 import Automations from './pages/AutomationsPage';
 import Collectors from './pages/CollectorsPage';
 import Preferences from './pages/SettingsPage';
+import GoalsPage from './pages/GoalsPage';
 import { QuickNoteModal } from './components/Notes';
+import { GlobalSearchModal } from './components/GlobalSearch';
 import { validDate } from './lib/roadmap';
 
 class Boundary extends Component<{ children: ReactNode }> {
@@ -88,8 +92,11 @@ function formatCountdown(ms: number): string {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
 }
-const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage];
+const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage, GoalsPage];
+const DAILY_PAGE_INDEX = pages.indexOf(Daily);
+const MONTHLY_PAGE_INDEX = pages.indexOf(Monthly);
 const TODO_PAGE_INDEX = pages.indexOf(TodoPage);
+const GOALS_PAGE_INDEX = pages.indexOf(GoalsPage);
 const names = [
   '今日概览',
   '每日总结',
@@ -97,7 +104,8 @@ const names = [
   '定时任务',
   '采集与追踪',
   '系统设置',
-  '待办事项'
+  '待办事项',
+  '目标与计划'
 ];
 const icons = [
   LayoutGrid,
@@ -106,14 +114,31 @@ const icons = [
   CalendarClock,
   Database,
   Settings,
-  CalendarCheck2
+  CalendarCheck2,
+  Target
 ];
 function Desktop() {
   const [page, setPage] = useState(0),
     [mini, collapse] = useState(false),
     [version, bump] = useState(0);
-  const [todoTarget, setTodoTarget] = useState<{ date?: string; token: number }>();
+  const [todoTarget, setTodoTarget] = useState<{ date?: string; index?: number; token: number }>();
+  const [dailyTarget, setDailyTarget] = useState<{
+    period?: string;
+    query?: string;
+    token: number;
+  }>();
+  const [monthlyTarget, setMonthlyTarget] = useState<{
+    section?: string;
+    period?: string;
+    query?: string;
+    token: number;
+  }>();
+  const [goalsTarget, setGoalsTarget] = useState<{ goalId?: string; token: number }>();
+  const [searchOpen, setSearchOpen] = useState(false);
   const todoTokenRef = useRef(0);
+  const dailyTokenRef = useRef(0);
+  const monthlyTokenRef = useRef(0);
+  const goalsTokenRef = useRef(0);
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const time = useTick(30000),
     day = today();
@@ -138,33 +163,76 @@ function Desktop() {
       window.removeEventListener('focus', refresh);
     };
   }, []);
-  if (!settings || !vault)
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+  const ready = !!settings && !!vault;
+  const next = jobs
+    .filter((j) => j.enabled && j.nextRunAt)
+    .map((j) => Date.parse(j.nextRunAt!))
+    .sort((a, b) => a - b)[0];
+  if (!ready || !settings || !vault)
     return (
       <section>
         正在连接本地工作区… <button onClick={refresh}>重试</button>
       </section>
     );
-  const sys = settings['system.config'],
-    ai = settings['ai.config'];
-  const next = jobs
-    .filter((j) => j.enabled && j.nextRunAt)
-    .map((j) => Date.parse(j.nextRunAt!))
-    .sort((a, b) => a - b)[0];
+  const sys = settings['system.config'];
+  const ai = settings['ai.config'];
   const Page = pages[page];
   function go(i: number) {
     if (i !== page && canLeave()) {
       setTodoTarget(undefined);
+      setDailyTarget(undefined);
+      setMonthlyTarget(undefined);
+      setGoalsTarget(undefined);
       setPage(i);
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
-  function openTodo(date?: string) {
+  function openTodo(date?: string, index?: number) {
     if (page !== TODO_PAGE_INDEX && !canLeave()) return;
     const targetDate = date && validDate(date) ? date : undefined;
     todoTokenRef.current += 1;
-    setTodoTarget({ date: targetDate, token: todoTokenRef.current });
+    setTodoTarget({ date: targetDate, index, token: todoTokenRef.current });
     if (page !== TODO_PAGE_INDEX) {
       setPage(TODO_PAGE_INDEX);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+  }
+  function openDaily(date?: string, query?: string) {
+    const targetDate = date && validDate(date) ? date : undefined;
+    if (page !== DAILY_PAGE_INDEX && !canLeave()) return;
+    dailyTokenRef.current += 1;
+    setDailyTarget({ period: targetDate, query, token: dailyTokenRef.current });
+    if (page !== DAILY_PAGE_INDEX) {
+      setPage(DAILY_PAGE_INDEX);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+  }
+  function openMonthly(month?: string, query?: string, section?: string) {
+    const targetMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : undefined;
+    if (page !== MONTHLY_PAGE_INDEX && !canLeave()) return;
+    monthlyTokenRef.current += 1;
+    setMonthlyTarget({ period: targetMonth, query, section, token: monthlyTokenRef.current });
+    if (page !== MONTHLY_PAGE_INDEX) {
+      setPage(MONTHLY_PAGE_INDEX);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+  }
+  function openGoals(goalId?: string) {
+    if (page !== GOALS_PAGE_INDEX && !canLeave()) return;
+    goalsTokenRef.current += 1;
+    setGoalsTarget({ goalId, token: goalsTokenRef.current });
+    if (page !== GOALS_PAGE_INDEX) {
+      setPage(GOALS_PAGE_INDEX);
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
@@ -178,13 +246,30 @@ function Desktop() {
         api.settings.updateSection('vault.config', { ...settings!['vault.config'], vaultPath })
       );
       setTodoTarget(undefined);
+      setDailyTarget(undefined);
+      setMonthlyTarget(undefined);
+      setGoalsTarget(undefined);
       refresh();
       notify('知识库已连接');
     }
   }
   return (
     <Workspace.Provider
-      value={{ settings, vault, jobs, tracker, version, refresh, go, openTodo, choose, day }}
+      value={{
+        settings,
+        vault,
+        jobs,
+        tracker,
+        version,
+        refresh,
+        go,
+        openTodo,
+        openDaily,
+        openMonthly,
+        openGoals,
+        choose,
+        day
+      }}
     >
       <div className={'shell ' + (mini ? 'mini' : '')}>
         <aside>
@@ -208,6 +293,19 @@ function Desktop() {
                     .replace('CommandOrControl', mod)
                     .replace('Shift', mod === '⌘' ? '⇧' : 'Shift')}
                 </small>
+              </>
+            )}
+          </button>
+          <button
+            className="search-side"
+            title={`搜索所有记录（${mod}+K）`}
+            onClick={() => setSearchOpen(true)}
+          >
+            <Search />
+            {!mini && (
+              <>
+                搜索
+                <small>{mod}+K</small>
               </>
             )}
           </button>
@@ -282,6 +380,15 @@ function Desktop() {
             工作区 <ChevronRight />
             <b>{names[page]}</b>
             <span className="grow" />
+            <Action
+              className="search-trigger"
+              title={`搜索所有记录（${mod}+K）`}
+              run={() => setSearchOpen(true)}
+            >
+              <Search />
+              搜索
+              <small className="search-kbd">{mod}+K</small>
+            </Action>
             {syncEnabled && sync && (
               <Action
                 className={warning ? 'notice warn' : ''}
@@ -330,7 +437,29 @@ function Desktop() {
                 <TodoPage
                   key={vault.vaultPath}
                   initialDate={todoTarget?.date}
+                  focusIndex={todoTarget?.index}
                   focusToken={todoTarget?.token}
+                />
+              ) : page === DAILY_PAGE_INDEX ? (
+                <Daily
+                  key={vault.vaultPath}
+                  focusPeriod={dailyTarget?.period}
+                  focusQuery={dailyTarget?.query}
+                  focusToken={dailyTarget?.token}
+                />
+              ) : page === MONTHLY_PAGE_INDEX ? (
+                <Monthly
+                  key={vault.vaultPath}
+                  focusPeriod={monthlyTarget?.period}
+                  focusSection={monthlyTarget?.section}
+                  focusQuery={monthlyTarget?.query}
+                  focusToken={monthlyTarget?.token}
+                />
+              ) : page === GOALS_PAGE_INDEX ? (
+                <GoalsPage
+                  key={vault.vaultPath}
+                  focusGoalId={goalsTarget?.goalId}
+                  focusToken={goalsTarget?.token}
                 />
               ) : (
                 <Page key={vault.vaultPath} />
@@ -338,6 +467,7 @@ function Desktop() {
             </Boundary>
           </div>
         </main>
+        {searchOpen && <GlobalSearchModal onClose={() => setSearchOpen(false)} />}
       </div>
     </Workspace.Provider>
   );

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { GrowthMilestoneStatus } from '@shared/types';
 import {
@@ -28,13 +28,17 @@ const milestoneStatusLabels: Record<GrowthMilestoneStatus, string> = {
   dismissed: '已忽略'
 };
 type MilestoneFilter = 'all' | GrowthMilestoneStatus;
-function Milestones({ month }: { month?: string }) {
+function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
   const { version, refresh } = useSpace();
-  const [filter, setFilter] = useState<MilestoneFilter>('pending');
+  const [filter, setFilter] = useState<MilestoneFilter>(focusId ? 'all' : 'pending');
   const list = useRead(
     () => api.pipeline.listMilestones(month ? { periodKey: month } : { status: 'accepted' }),
     [month, version]
   );
+  const targetRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    targetRef.current?.scrollIntoView({ block: 'center' });
+  }, [focusId, list]);
   const all = list ?? [];
   const counts = {
     pending: all.filter((m) => m.status === 'pending').length,
@@ -76,7 +80,7 @@ function Milestones({ month }: { month?: string }) {
         </small>
       )}
       {visible.map((item) => (
-        <div className="entry timeline" key={item.id}>
+        <div className="entry timeline" key={item.id} ref={item.id === focusId ? targetRef : undefined}>
           <div className="row">
             <small>{item.periodKey}</small>
             <em>{categories[item.category]}</em>
@@ -139,10 +143,37 @@ function readShowHistory(): boolean {
     return true;
   }
 }
-function Review({ monthly = false }: { monthly?: boolean }) {
+function Review({
+  monthly = false,
+  focusPeriod,
+  focusSection,
+  focusQuery,
+  focusToken
+}: {
+  monthly?: boolean;
+  focusPeriod?: string;
+  focusSection?: string;
+  focusQuery?: string;
+  focusToken?: number;
+}) {
   const { day, version, vault } = useSpace();
-  const [period, change] = useState(monthly ? day.slice(0, 7) : day),
-    [tab, select] = useState(0);
+  const [period, change] = useState(focusPeriod ?? (monthly ? day.slice(0, 7) : day)),
+    [tab, select] = useState(focusSection === 'roadmap' ? 2 : focusSection === 'archive' ? 1 : 0);
+  const [focus, setFocus] = useState<{ query?: string; section?: string; token?: number }>({
+    query: focusQuery, section: focusSection, token: focusToken
+  });
+  const handled = useRef(focusToken);
+  useEffect(() => {
+    if (focusToken === undefined || handled.current === focusToken) return;
+    handled.current = focusToken;
+    const nextTab = focusSection === 'roadmap' ? 2 : focusSection === 'archive' ? 1 : 0;
+    const nextPeriod = focusPeriod ?? period;
+    if ((nextTab !== tab || nextPeriod !== period) && !canLeave()) return;
+    change(nextPeriod);
+    select(nextTab);
+    setFocus({ query: focusQuery, section: focusSection, token: focusToken });
+  }, [focusPeriod, focusToken, focusSection, focusQuery, period, tab]);
+  const milestoneId = focus.section?.startsWith('milestone:') ? focus.section.slice(10) : undefined;
   const [showHistory, setShowHistory] = useState<boolean>(() =>
     monthly ? true : readShowHistory()
   );
@@ -183,7 +214,7 @@ function Review({ monthly = false }: { monthly?: boolean }) {
     []
   );
   function choose(value: string) {
-    if (value && value !== period && canLeave()) change(value);
+    if (value && value !== period && canLeave()) { setFocus({}); change(value); }
   }
   return (
     <>
@@ -235,7 +266,7 @@ function Review({ monthly = false }: { monthly?: boolean }) {
           items={['月度大总结', '成长里程碑档案', '未来计划路线图']}
           index={tab}
           set={(n) => {
-            if (n !== tab && canLeave()) select(n);
+            if (n !== tab && canLeave()) { setFocus({}); select(n); }
           }}
         />
       )}
@@ -282,13 +313,15 @@ function Review({ monthly = false }: { monthly?: boolean }) {
             kind={kind}
             period={period}
             meta={record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
+            focusQuery={milestoneId ? undefined : focus.query}
+            focusToken={focus.token}
           />
-          {monthly && <Milestones key={period} month={period} />}
+          {monthly && <Milestones key={period + ':' + focus.token} month={period} focusId={milestoneId} />}
         </div>
       ) : (
         <>
           {tab === 1 && <Milestones />}
-          <MarkdownDualEditor key={tab} kind={tab === 1 ? 'milestones' : 'roadmap'} />
+          <MarkdownDualEditor key={tab} focusQuery={focus.query} focusToken={focus.token} kind={tab === 1 ? 'milestones' : 'roadmap'} />
         </>
       )}
     </>
@@ -299,9 +332,31 @@ function MonthStats({ month, count }: { month: string; count: number }) {
   const stats = useRead(() => api.appTracker.getMonthlyStats(month), [month, version]);
   return <Usage data={stats} title={'日报覆盖 ' + count + ' 天 · 专注应用 Top 10'} />;
 }
-export function Daily() {
-  return <Review />;
+export function Daily({
+  focusPeriod,
+  focusSection,
+  focusQuery,
+  focusToken
+}: {
+  focusPeriod?: string;
+  focusSection?: string;
+  focusQuery?: string;
+  focusToken?: number;
+}) {
+  return <Review focusPeriod={focusPeriod} focusSection={focusSection} focusQuery={focusQuery} focusToken={focusToken} />;
 }
-export function Monthly() {
-  return <Review monthly />;
+export function Monthly({
+  focusPeriod,
+  focusSection,
+  focusQuery,
+  focusToken
+}: {
+  focusPeriod?: string;
+  focusSection?: string;
+  focusQuery?: string;
+  focusToken?: number;
+}) {
+  return (
+    <Review monthly focusPeriod={focusPeriod} focusSection={focusSection} focusQuery={focusQuery} focusToken={focusToken} />
+  );
 }

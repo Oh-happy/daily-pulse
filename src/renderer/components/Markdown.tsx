@@ -11,15 +11,24 @@ import {
   type EditorDraft,
   type EditorSnapshot
 } from '../lib/editor-state';
+import { buildSnippet, highlightedSegments, locateHighlights, tokenizeQuery } from '../lib/global-search';
 import { IpcClientError } from '../lib/ipc-client';
 import { parseMarkdownBlocks, type InlineToken } from '../lib/markdown-safe';
 import { addTask, editTask, groups, tasks, validDate } from '../lib/roadmap';
 import { Action, api, failure, ipc, mod, notify, report, useSpace } from './ui';
 
-function renderInline(tokens: InlineToken[]) {
+function highlightText(text: string, terms: string[]): ReactNode {
+  if (!terms.length) return text;
+  const highlights = locateHighlights(text, terms);
+  return highlightedSegments({ text, highlights }).map((part, i) =>
+    part.match ? <mark key={i} className="search-match">{part.text}</mark> : part.text
+  );
+}
+
+function renderInline(tokens: InlineToken[], terms: string[]) {
   return tokens.map((token, idx) => {
-    if (token.type === 'bold') return <b key={idx}>{token.text}</b>;
-    if (token.type === 'code') return <code key={idx}>{token.text}</code>;
+    if (token.type === 'bold') return <b key={idx}>{highlightText(token.text, terms)}</b>;
+    if (token.type === 'code') return <code key={idx}>{highlightText(token.text, terms)}</code>;
     if (token.type === 'link') {
       return (
         <a
@@ -31,11 +40,11 @@ function renderInline(tokens: InlineToken[]) {
             void ipc(api.system.openExternal(token.href)).catch(report);
           }}
         >
-          {token.text}
+          {highlightText(token.text, terms)}
         </a>
       );
     }
-    return token.text;
+    return highlightText(token.text, terms);
   });
 }
 
@@ -56,13 +65,13 @@ function renderHeading(level: number, key: number, children: ReactNode) {
   }
 }
 
-// Only React text nodes and fixed elements. Zero dangerouslySetInnerHTML; unsafe URLs stay inert text.
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, focusQuery }: { text: string; focusQuery?: string }) {
+  const terms = tokenizeQuery(focusQuery ?? '');
   const blocks = parseMarkdownBlocks(text);
   return (
     <article>
       {blocks.map((block, i) => {
-        if (block.type === 'code') return <pre key={i}>{block.content}</pre>;
+        if (block.type === 'code') return <pre key={i}>{highlightText(block.content, terms)}</pre>;
         if (block.type === 'hr') return <hr key={i} />;
         if (block.type === 'table') {
           return (
@@ -76,7 +85,7 @@ export function Markdown({ text }: { text: string }) {
                         scope="col"
                         style={{ textAlign: block.alignments[col] ?? 'left' }}
                       >
-                        {renderInline(tokens)}
+                        {renderInline(tokens, terms)}
                       </th>
                     ))}
                   </tr>
@@ -86,7 +95,7 @@ export function Markdown({ text }: { text: string }) {
                     <tr key={index}>
                       {row.map((tokens, col) => (
                         <td key={col} style={{ textAlign: block.alignments[col] ?? 'left' }}>
-                          {renderInline(tokens)}
+                          {renderInline(tokens, terms)}
                         </td>
                       ))}
                     </tr>
@@ -97,14 +106,14 @@ export function Markdown({ text }: { text: string }) {
           );
         }
         if (block.type === 'heading') {
-          return renderHeading(block.level, i, renderInline(block.tokens));
+          return renderHeading(block.level, i, renderInline(block.tokens, terms));
         }
         if (block.type === 'quote')
-          return <blockquote key={i}>{renderInline(block.tokens)}</blockquote>;
+          return <blockquote key={i}>{renderInline(block.tokens, terms)}</blockquote>;
         return (
           <p key={i}>
             {block.prefix}
-            {renderInline(block.tokens)}
+            {renderInline(block.tokens, terms)}
           </p>
         );
       })}
@@ -481,11 +490,15 @@ export function MarkdownDualEditor({
   kind,
   period = '',
   meta,
+  focusQuery,
+  focusToken,
   renderTasks
 }: {
   kind: MarkdownDocKind;
   period?: string;
   meta?: string;
+  focusQuery?: string;
+  focusToken?: number;
   renderTasks?: (value: string, save: (text: string) => Promise<boolean>) => ReactNode;
 }) {
   const { vault, version, refresh } = useSpace();
@@ -504,6 +517,12 @@ export function MarkdownDualEditor({
     [raw, toggle] = useState(false);
   const [showAi, setShowAi] = useState(true),
     [showPersonal, setShowPersonal] = useState(true);
+  const [queryHit, setQueryHit] = useState<{ index: number; total: number; label: string } | null>(
+    null
+  );
+  const rootRef = useRef<HTMLDivElement>(null);
+  const sourceText = useRef('');
+  const [sourceMatch, setSourceMatch] = useState<string>();
   const seq = useRef(0),
     saving = useRef(false),
     mounted = useRef(true),
@@ -528,11 +547,12 @@ export function MarkdownDualEditor({
     });
   }
 
-  async function read(): Promise<EditorSnapshot> {
+  async function read(): Promise<EditorSnapshot & { raw?: string }> {
     if (dual) {
       const d = await ipc(api.markdown.readDocument(kind, period));
       return {
         sha: d?.sha256,
+        raw: d?.raw,
         body:
           d?.userContent ??
           (kind === 'daily'
@@ -554,6 +574,7 @@ export function MarkdownDualEditor({
         force
       });
       setLoadError('');
+      sourceText.current = incoming.raw ?? incoming.body;
       draftRef.current = nextDraft;
       setDraft(nextDraft);
       if (external && outcome === 'synced') notify('已同步外部修改');
@@ -646,6 +667,53 @@ export function MarkdownDualEditor({
     return () => window.removeEventListener('keydown', shortcut);
   }, [path, kind, period]);
 
+  // 从全局搜索跳转而来时：自动预览 Markdown 并统计/滚动到第一个关键词命中。
+  useEffect(() => {
+    const q = focusQuery?.trim();
+    if (!q) {
+      setQueryHit(null);
+      return;
+    }
+    if (!draft) return;
+    show(true);
+    setShowAi(true);
+    setShowPersonal(true);
+    toggle(false);
+  }, [focusQuery, focusToken, draft?.base.sha]);
+
+  useEffect(() => {
+    const q = focusQuery?.trim();
+    if (!q) {
+      setQueryHit(null);
+      return;
+    }
+    if (!draft) return;
+    const root = rootRef.current;
+    if (!root) return;
+    const articles = Array.from(root.querySelectorAll('article'));
+    let total = 0;
+    let label = '';
+    for (const article of articles) {
+      const marks = article.querySelectorAll('mark.search-match');
+      total += marks.length;
+      if (!label && marks.length > 0) {
+        const section = article.closest('section');
+        label = section?.querySelector('h2')?.textContent?.trim() ?? '';
+      }
+    }
+    if (total === 0) {
+      // Frontmatter, link destinations and other hidden Markdown syntax have no preview node.
+      const snippet = buildSnippet(sourceText.current, tokenizeQuery(q));
+      setSourceMatch(snippet.highlights.length ? snippet.text : undefined);
+      setQueryHit(null);
+      return;
+    }
+    setSourceMatch(undefined);
+    setQueryHit({ index: 1, total, label });
+    const target = root.querySelector('mark.search-match');
+    target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focusQuery, focusToken, draft?.text, draft?.base.ai, preview, raw, showAi, showPersonal]);
+
   const aiContent = draft?.base.ai ?? '';
   const suggestedActions = useMemo(
     () => (dual && kind === 'daily' ? extractSuggestedActions(aiContent) : []),
@@ -668,7 +736,32 @@ export function MarkdownDualEditor({
   const { text, base, conflict } = draft;
   const canOpen = vault.exists && !!full && !!base.sha;
   return (
-    <div className="stack" data-dirty={dirty || conflict}>
+    <div className="stack" data-dirty={dirty || conflict} ref={rootRef}>
+      {focusQuery?.trim() && sourceMatch && !queryHit && (
+        <div className="notice">原文匹配片段　{highlightText(sourceMatch, tokenizeQuery(focusQuery))}</div>
+      )}
+      {focusQuery?.trim() && queryHit && (
+        <div className="notice row search-jump-notice">
+          <span className="grow">
+            搜索定位：「{focusQuery.trim()}」命中 {queryHit.total} 处
+            {queryHit.label ? ` · 位于「${queryHit.label}」` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const root = rootRef.current;
+              const marks = root ? Array.from(root.querySelectorAll('mark.search-match')) : [];
+              const next = marks[(queryHit.index % Math.max(1, marks.length))] as HTMLElement | undefined;
+              if (next) {
+                next.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                setQueryHit({ ...queryHit, index: queryHit.index + 1 });
+              }
+            }}
+          >
+            下一处
+          </button>
+        </div>
+      )}
       {loadError && (
         <div className="notice warn row" role="alert">
           <span className="grow">{loadError}</span>
@@ -767,7 +860,10 @@ export function MarkdownDualEditor({
               {raw ? (
                 <pre>{base.ai}</pre>
               ) : (
-                <Markdown text={base.ai || '暂无总结，点击生成开始复盘。'} />
+                <Markdown
+                  text={base.ai || '暂无总结，点击生成开始复盘。'}
+                  focusQuery={focusQuery}
+                />
               )}
               {dual && kind === 'daily' && suggestedActions.length > 0 && (
                 <SuggestedActionsCard actions={suggestedActions} period={period} />
@@ -791,7 +887,7 @@ export function MarkdownDualEditor({
                 </Action>
               </div>
               {preview ? (
-                <Markdown text={text} />
+                <Markdown text={text} focusQuery={focusQuery} />
               ) : (
                 <>
                   <textarea

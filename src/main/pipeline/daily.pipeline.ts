@@ -134,15 +134,17 @@ export class DailyPipeline {
             itemCount: s.items.length
           }))
       });
-      const roadmapFile = await this.deps.vaultManager
-        .readRawFile('Plans/roadmap.md')
-        .catch(() => null);
+      const [roadmapFile, goalsFile] = await Promise.all([
+        this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
+        this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
+      ]);
       const quickNotes = this.deps.notesRepo.listByDate(targetDate);
       const context = buildDailyContext({
         targetDate,
         snapshots: snapshots.filter((s) => s.collectorId !== 'quick_notes'),
         quickNotes,
-        roadmap: roadmapFile?.content ?? null
+        roadmap: roadmapFile?.content ?? null,
+        goals: goalsFile?.content ?? null
       });
 
       const prompts = this.deps.aiRouter.getPrompts();
