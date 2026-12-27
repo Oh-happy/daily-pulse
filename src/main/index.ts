@@ -1,3 +1,7 @@
+import { MobileBridgeServer, safeRun } from './mobile-bridge';
+import { MobileDevicesRepository } from './storage';
+import { FeishuWorkspaceService } from './feishu';
+import { FeishuDocMappingsRepository } from './storage';
 import { AiRouter } from './ai';
 import { AppTrackerService } from './collectors/app-tracker';
 import { MacOSPlatform } from './collectors/app-tracker/platform-macos';
@@ -69,6 +73,7 @@ import {
   positionQuickNoteWindow
 } from './windows';
 
+let mobileBridge: MobileBridgeServer | undefined;
 let mainWindow: BrowserWindow | null = null;
 let quickNoteWindow: BrowserWindow | null = null;
 let database: DailyPulseDatabase | null = null;
@@ -180,6 +185,7 @@ function toggleQuickNoteWindow(): void {
 }
 
 function broadcastNotesChanged(event: NotesChangedEvent): void {
+  mobileBridge?.broadcast({ type: 'notes:changed', payload: event });
   const targets = new Set<BrowserWindow>();
   for (const win of BrowserWindow.getAllWindows()) {
     targets.add(win);
@@ -206,6 +212,7 @@ function cleanupResources(): void {
   if (schedulerEngine) {
     void schedulerEngine.stop();
   }
+  void mobileBridge?.stop();
   appTracker?.stop();
   powerMonitorService?.stop();
   shortcutManager?.unregisterAll();
@@ -413,11 +420,13 @@ if (!startupAborted && !smokeFinished) {
 
         const vaultGitSync = new VaultGitSyncService(settingsRepo, secretStore, {
           onStatusChanged(status) {
+            mobileBridge?.broadcast({ type: 'vaultSync:statusChanged', payload: { state: status.state, lastSyncAt: status.lastSyncAt } });
             if (mainWindow && !mainWindow.isDestroyed())
               mainWindow.webContents.send(IPC_CHANNELS.VAULT_SYNC_STATUS_CHANGED, status);
           }
         });
         const watcher = new VaultWatcher((event) => {
+          mobileBridge?.broadcast({ type: 'markdown:fileChanged', payload: event });
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(IPC_CHANNELS.MARKDOWN_FILE_CHANGED, event);
           }
@@ -427,14 +436,20 @@ if (!startupAborted && !smokeFinished) {
         const vaultManager = new VaultManager(
           () =>
             settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']).vaultPath,
-          (relativePath, sha256) => watcher.recordSelfWrite(relativePath, sha256)
+          (relativePath, sha256) => watcher.recordSelfWrite(relativePath, sha256),
+          (event) => {
+            mobileBridge?.broadcast({ type: 'markdown:fileChanged', payload: event });
+            if (mobileBridge?.status().running && mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send(IPC_CHANNELS.MARKDOWN_FILE_CHANGED, event);
+            }
+          }
         );
 
         let initialVaultConfig = settingsRepo.getSection(
           'vault.config',
           DEFAULT_APP_SETTINGS['vault.config']
         );
-        if (!isSmokeTest && !initialVaultConfig.vaultPath?.trim()) {
+        if (!isSmokeTest && (initialVaultConfig.storageMode ?? 'local') === 'local' && !initialVaultConfig.vaultPath?.trim()) {
           try {
             const defaultVaultPath = resolveDefaultVaultPath();
             fs.mkdirSync(defaultVaultPath, { recursive: true });
@@ -442,7 +457,7 @@ if (!startupAborted && !smokeFinished) {
               ...initialVaultConfig,
               vaultPath: defaultVaultPath
             };
-            settingsRepo.setSection('vault.config', initialVaultConfig);
+            await settingsRepo.setSection('vault.config', initialVaultConfig);
             await vaultManager.ensureVaultStructure();
           } catch (error) {
             console.warn(
@@ -453,13 +468,14 @@ if (!startupAborted && !smokeFinished) {
         }
         if (
           !isSmokeTest &&
+          initialVaultConfig.storageMode !== 'feishu' &&
           initialVaultConfig.gitSync?.enabled &&
           initialVaultConfig.gitSync.autoPullOnStart &&
           vaultManager.getVaultStatus().exists
         ) {
           void vaultGitSync.syncNow({ direction: 'pull', reason: 'startup' }).catch(() => {});
         }
-        if (!isSmokeTest && initialVaultConfig.autoWatch && initialVaultConfig.vaultPath) {
+        if (!isSmokeTest && initialVaultConfig.storageMode !== 'feishu' && initialVaultConfig.autoWatch && initialVaultConfig.vaultPath) {
           if (vaultManager.getVaultStatus().exists) {
             await vaultManager.ensureVaultStructure();
             watcher.start(initialVaultConfig.vaultPath);
@@ -469,6 +485,7 @@ if (!startupAborted && !smokeFinished) {
         const runnerRegistry = new RunnerRegistry();
         const engine = new SchedulerEngine(schedulerRepo, runnerRegistry, {
           onRunUpdated: (run) => {
+            mobileBridge?.broadcast({ type: 'scheduler:runUpdated', payload: safeRun(run) });
             if (mainWindow && !mainWindow.isDestroyed()) {
               mainWindow.webContents.send(IPC_CHANNELS.SCHEDULER_RUN_UPDATED, run);
             }
@@ -527,7 +544,9 @@ if (!startupAborted && !smokeFinished) {
           .register(todoCollector);
 
         const aiRouter = new AiRouter(settingsRepo, secretStore);
-        const emitPipelineProgress = (event: unknown) => {
+        const emitPipelineProgress = (event: import('@shared/types').PipelineProgressEvent) => {
+          const { kind, periodKey, stage, progress, message } = event;
+          mobileBridge?.broadcast({ type: 'pipeline:progress', payload: { kind, periodKey, stage, progress, percent: progress, message } });
           if (mainWindow && !mainWindow.isDestroyed()) {
             mainWindow.webContents.send(IPC_CHANNELS.PIPELINE_PROGRESS, event);
           }
@@ -542,6 +561,8 @@ if (!startupAborted && !smokeFinished) {
             ? `${res.profileNameUsed} (${res.providerUsed}/${res.modelUsed})`
             : `${res.providerUsed}/${res.modelUsed}`;
           return (
+            (res.feishuDoc ? '（飞书云文档 ' + res.feishuDoc.documentUrl + '）' : '') +
+            (res.feishuSyncWarning ? '（双写异常 ' + res.feishuSyncWarning + '）' : '') +
             (res.fallbackUsed
               ? '（主引擎失败，已兜底切换至 ' + fallbackLabel + '）'
               : '') +
@@ -550,7 +571,11 @@ if (!startupAborted && !smokeFinished) {
               : '')
           );
         }
+        const feishuWorkspace = new FeishuWorkspaceService(
+          settingsRepo, secretStore, new FeishuDocMappingsRepository(database), vaultManager
+        );
         const dailyPipeline = new DailyPipeline({
+          feishuWorkspace,
           vaultGitSync,
           collectorRegistry,
           aiRouter,
@@ -565,6 +590,7 @@ if (!startupAborted && !smokeFinished) {
         });
 
         const monthlyPipeline = new MonthlyPipeline({
+          feishuWorkspace,
           vaultGitSync,
           aiRouter,
           vaultManager,
@@ -674,7 +700,21 @@ if (!startupAborted && !smokeFinished) {
           tracker.start();
         }
 
+        mobileBridge = new MobileBridgeServer(new MobileDevicesRepository(database), {
+          notesRepo, growthRepo, summaryRepo, appUsageRepo, schedulerEngine: engine,
+          dailyPipeline, monthlyPipeline, vaultManager, vaultGitSync, collectorRegistry,
+          cloud: () => settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']).storageMode === 'feishu'
+            ? feishuWorkspace : undefined,
+          onNotesChanged: broadcastNotesChanged
+        }, app.getVersion());
+        if (!isSmokeTest) {
+          await mobileBridge.configure(settingsRepo.getSection('mobileBridge.config', DEFAULT_APP_SETTINGS['mobileBridge.config']))
+            .catch(error => console.warn('[DailyPulse] Mobile bridge:', formatSafeError(error)));
+        }
+
         registerIpcHandlers({
+          mobileBridge,
+          feishuWorkspaceService: feishuWorkspace,
           collectorRegistry,
           appTracker: tracker,
           aiRouter,

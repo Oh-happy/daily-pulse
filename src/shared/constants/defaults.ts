@@ -1,3 +1,4 @@
+import type { FeishuWorkspaceConfig } from '../types/feishu-workspace';
 import type { AppSettingsMap } from '../types/settings';
 import type { AppTrackerConfig } from '../types/app-tracker';
 import type {
@@ -11,6 +12,7 @@ import type {
   WeComCollectorConfig
 } from '../types/collector';
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from './markers';
+import { AI_SESSION_LOCAL_SOURCES } from './ai-local-sources';
 
 export const PRIVATE_WINDOW_PATTERN = 'InPrivate|Incognito|无痕|私密浏览';
 
@@ -36,7 +38,7 @@ export const DEFAULT_GIT_CONFIG = {
 export const DEFAULT_AI_SESSIONS_CONFIG = {
   enabled: false, useMagpie: true, fetchTranscriptSnippets: true, maxSnippetSessions: 10,
   maxSnippetChars: 1200, enableLocalLogFallback: true,
-  localSources: { orca: true, claudeCode: true, codex: true, cursor: true },
+  localSources: { ...AI_SESSION_LOCAL_SOURCES },
   ccSwitchUsageEnabled: false
 } satisfies AiSessionsCollectorConfig;
 
@@ -182,13 +184,34 @@ export const DEFAULT_VAULT_GIT_SYNC_CONFIG: VaultGitSyncConfig = {
   commitAuthorEmail: 'dailypulse@local'
 };
 
+export const DEFAULT_FEISHU_WORKSPACE_CONFIG: FeishuWorkspaceConfig = {
+  credentialSource: 'reuse_collector',
+  baseUrl: 'https://open.feishu.cn',
+  authMode: 'app_credentials',
+  appId: '',
+  appSecretRef: 'feishuWorkspace.appSecret',
+  userTokenRef: 'feishuWorkspace.userToken',
+  docContainerMode: 'folder',
+  folderToken: '',
+  wikiSpaceId: '',
+  wikiParentNodeToken: '',
+  docTitlePrefix: 'DailyPulse',
+  bitableAppToken: '',
+  plansTableId: '',
+  milestonesTableId: '',
+  timeoutMs: 15_000
+};
+
 export const DEFAULT_APP_SETTINGS: AppSettingsMap = {
   'vault.config': {
+    storageMode: 'local',
+    feishuBase: DEFAULT_FEISHU_WORKSPACE_CONFIG,
     gitSync: DEFAULT_VAULT_GIT_SYNC_CONFIG,
     vaultPath: null,
     autoWatch: true,
     backupBeforeRepair: true
   },
+  'mobileBridge.config': { enabled: false, port: 38420, bindMode: 'loopback' },
   'system.config': {
     minimizeToTray: true,
     autoStart: false,

@@ -1,3 +1,6 @@
+import { MobileBridgeSettings } from '../components/MobileBridgeSettings';
+import { FeishuWorkspaceSettings } from '../components/FeishuWorkspaceSettings';
+import { AiServicePresetPicker } from '../components/AiServicePresetPicker';
 import { useEffect, useRef, useState } from 'react';
 import {
   CLI_TOOL_NAMES,
@@ -15,6 +18,7 @@ import {
   type PromptsConfig,
   type SystemConfig
 } from '@shared/types';
+import { AI_SERVICE_PRESETS } from '@shared/constants/ai-presets';
 import { DEFAULT_APP_SETTINGS, DEFAULT_VAULT_GIT_SYNC_CONFIG } from '@shared/constants/defaults';
 import {
   Action,
@@ -949,6 +953,14 @@ function Engine() {
 
           {draft.provider === 'api' && (
             <>
+              <AiServicePresetPicker
+                draft={draft}
+                onChange={(next) => {
+                  setDraft(next);
+                  setModels([]);
+                  setMessage('已填入服务商预设，可按需修改后保存档案');
+                }}
+              />
               <div className="row end">
                 <Pick
                   label="服务商"
@@ -978,6 +990,7 @@ function Engine() {
                 <Field
                   label="模型 ID"
                   value={draft.api.model}
+                  hint={AI_SERVICE_PRESETS.find((preset) => preset.baseUrl === draft.api.baseUrl)?.modelHint ?? '输入模型 ID 或服务商接入点 ID'}
                   set={(model) => setDraft({ ...draft, api: { ...draft.api, model } })}
                 />
                 {!!models.length && (
@@ -1544,6 +1557,7 @@ function Desktop() {
   }
   return (
     <>
+      <FeishuWorkspaceSettings>
       <section>
         <h2>Markdown 知识库</h2>
         <p>{vault.vaultPath || '未配置'}</p>
@@ -1572,6 +1586,8 @@ function Desktop() {
         </div>
         <GitSettings />
       </section>
+      </FeishuWorkspaceSettings>
+      <MobileBridgeSettings />
       <DataLocationCard />
       <section>
         <h2>桌面偏好</h2>

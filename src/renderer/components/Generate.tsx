@@ -64,7 +64,7 @@ export function Generate(props: Props) {
 }
 
 function Generation({ kind, period, label }: Props) {
-  const { vault, refresh } = useSpace();
+  const { storageReady, refresh } = useSpace();
   const [state, setState] = useState<PipelineProgress>();
   const [hidden, setHidden] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -138,7 +138,8 @@ function Generation({ kind, period, label }: Props) {
           : await ipc(api.pipeline.generateMonthly({ targetMonth: period }));
       if (!mounted.current || id !== request.current) return;
       const errors = (result.externalPushResults ?? []).filter((r) => !r.ok);
-      const success = kind === 'daily' ? '日报已生成' : '月度复盘已生成';
+      const success = (kind === 'daily' ? '日报已生成' : '月度复盘已生成') +
+        (result.feishuSyncWarning ? '，飞书同步失败 · ' + result.feishuSyncWarning : '');
       finish('completed', success);
       notify(
         errors.length
@@ -161,7 +162,7 @@ function Generation({ kind, period, label }: Props) {
   const ai = state?.ai;
   return (
     <>
-      <Action className="primary" disabled={!vault.exists || running} run={run}>
+      <Action className="primary" disabled={!storageReady || running} run={run}>
         <Sparkles />
         {label}
       </Action>
@@ -174,7 +175,7 @@ function Generation({ kind, period, label }: Props) {
             </strong>
             <span className="grow">总耗时 {elapsed(state, now)}</span>
             {state.status === 'failed' && (
-              <Action disabled={!vault.exists} run={run}>
+              <Action disabled={!storageReady} run={run}>
                 重试
               </Action>
             )}

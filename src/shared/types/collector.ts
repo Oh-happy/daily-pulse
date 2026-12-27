@@ -76,8 +76,18 @@ export interface AiSessionsCollectorConfig {
     claudeCode: boolean;
     codex: boolean;
     cursor: boolean;
+    workbuddy: boolean;
+    trae: boolean;
+    windsurf: boolean;
+    qwenCode: boolean;
+    geminiCli: boolean;
+    opencode: boolean;
+    doubao: boolean;
+    qianwen: boolean;
+    chatgpt: boolean;
+    claudeDesktop: boolean;
   };
-  customLogPaths?: Partial<Record<'orca' | 'claudeCode' | 'codex' | 'cursor', string>>;
+  customLogPaths?: Partial<Record<keyof AiSessionsCollectorConfig['localSources'], string>>;
   /** 可选：是否只读采集 ~/.cc-switch/cc-switch.db 的 usage_daily_rollups 当日用量，默认 false */
   ccSwitchUsageEnabled?: boolean;
   /** 可选：自定义 cc-switch.db 或 .cc-switch 目录路径，留空使用默认路径 */

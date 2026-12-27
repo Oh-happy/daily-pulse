@@ -1,3 +1,8 @@
+import {
+  requireWorkspace,
+  writeSummary,
+  type FeishuWorkspaceService
+} from '../feishu/workspace.service';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import {
   AppError,
@@ -34,6 +39,7 @@ const collectorLabels: Record<CollectorId, string> = {
 export interface DailyPipelineDeps {
   collectorRegistry: CollectorRegistry;
   aiRouter: AiRouter;
+  feishuWorkspace?: FeishuWorkspaceService;
   vaultManager: VaultManager;
   settingsRepo: SettingsRepository;
   notesRepo: NotesRepository;
@@ -62,15 +68,23 @@ export class DailyPipeline {
       );
     }
 
-    const vaultStatus = this.deps.vaultManager.getVaultStatus();
-    if (!vaultStatus.configured) {
-      throw new AppError(ERROR_CODES.VAULT_NOT_CONFIGURED, '请先配置本地 Markdown Vault 目录');
-    }
-    if (!vaultStatus.exists) {
-      throw new AppError(
-        ERROR_CODES.VAULT_NOT_FOUND,
-        `Markdown Vault 目录不存在：${vaultStatus.vaultPath ?? ''}`
-      );
+    const mode =
+      this.deps.settingsRepo?.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
+        ?.storageMode ?? 'local';
+    const cloud = mode === 'feishu' ? requireWorkspace(this.deps.feishuWorkspace) : undefined;
+    if (cloud) {
+      await cloud.requireReady();
+    } else {
+      const vaultStatus = this.deps.vaultManager.getVaultStatus();
+      if (!vaultStatus.configured) {
+        throw new AppError(ERROR_CODES.VAULT_NOT_CONFIGURED, '请先配置本地 Markdown Vault 目录');
+      }
+      if (!vaultStatus.exists) {
+        throw new AppError(
+          ERROR_CODES.VAULT_NOT_FOUND,
+          `Markdown Vault 目录不存在：${vaultStatus.vaultPath ?? ''}`
+        );
+      }
     }
 
     if (this.runningDates.has(targetDate)) {
@@ -135,8 +149,10 @@ export class DailyPipeline {
           }))
       });
       const [roadmapFile, goalsFile] = await Promise.all([
-        this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
-        this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
+        cloud
+          ? cloud.context('plans', options.signal)
+          : this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
+        cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
       ]);
       const quickNotes = this.deps.notesRepo.listByDate(targetDate);
       const context = buildDailyContext({
@@ -174,11 +190,15 @@ export class DailyPipeline {
       });
       options.signal?.throwIfAborted();
 
-      emit('writing', '正在以双区保护模式写入本地日报...', 82);
-      const writeRes = await this.deps.vaultManager.writeAiZone(
+      emit('writing', '正在以双区保护模式写入日报...', 82);
+      const writeRes = await writeSummary(
+        mode,
+        this.deps.vaultManager,
+        this.deps.feishuWorkspace,
         'daily',
         targetDate,
-        generated.content
+        generated.content,
+        options.signal
       );
 
       const collectorStats: Record<string, { status: string; itemCount: number }> = {};
@@ -211,6 +231,7 @@ export class DailyPipeline {
         ...aiRouting,
         tokenUsage: generated.usage ?? null,
         sourceStats: {
+          ...writeRes.cloud,
           aiRouting,
           collectors: collectorStats,
           quickNoteCount: quickNotes.length,
@@ -253,7 +274,15 @@ export class DailyPipeline {
               `${targetDate} 每日总结`,
               generated.content,
               feishuConfig,
-              options.signal
+              options.signal,
+              ...(writeRes.cloud.feishuDoc
+                ? [
+                    {
+                      docUrl: writeRes.cloud.feishuDoc.documentUrl,
+                      docTitle: targetDate + ' 每日总结'
+                    }
+                  ]
+                : [])
             );
             externalPushResults.push(pushRes);
           } catch (error) {
@@ -303,10 +332,13 @@ export class DailyPipeline {
         }
       }
 
-      const vaultSyncResult = await this.deps.vaultGitSync?.afterSummary('daily:' + targetDate);
+      const vaultSyncResult = cloud
+        ? undefined
+        : await this.deps.vaultGitSync?.afterSummary('daily:' + targetDate);
       emit('completed', `${targetDate} 每日总结已生成`, 100);
       return {
         targetDate,
+        ...writeRes.cloud,
         filePath: writeRes.filePath,
         relativePath: writeRes.relativePath,
         ...aiRouting,

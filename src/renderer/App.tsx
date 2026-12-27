@@ -37,6 +37,7 @@ import { Daily, Monthly } from './pages/Reviews';
 import Automations from './pages/AutomationsPage';
 import Collectors from './pages/CollectorsPage';
 import Preferences from './pages/SettingsPage';
+import { HybridPlanSync, FeishuPlansBoard, TableToolbar } from './components/FeishuPlansBoard';
 import GoalsPage from './pages/GoalsPage';
 import { QuickNoteModal } from './components/Notes';
 import { GlobalSearchModal } from './components/GlobalSearch';
@@ -146,7 +147,8 @@ function Desktop() {
     vault = useRead(api.markdown.getVaultStatus, [version]);
   const jobs = useRead(api.scheduler.listJobs, [version, time]) ?? [],
     tracker = useRead(api.appTracker.getStatus, [version, time]);
-  const syncEnabled = !!vault?.exists && !!settings?.['vault.config'].gitSync?.enabled;
+  const storageMode = vault?.storageMode ?? 'local';
+  const syncEnabled = storageMode !== 'feishu' && !!vault?.exists && !!settings?.['vault.config'].gitSync?.enabled;
   const sync = useSyncStatus(version, syncEnabled);
   const warning = sync?.state === 'conflict' || sync?.state === 'error';
   const theme = settings?.['system.config'].theme;
@@ -187,6 +189,13 @@ function Desktop() {
   const sys = settings['system.config'];
   const ai = settings['ai.config'];
   const Page = pages[page];
+  function storageSettings() {
+    if (page === 5) window.dispatchEvent(new Event('vault-settings'));
+    else if (canLeave()) {
+      sessionStorage.setItem('vault-settings', '1');
+      setPage(5);
+    }
+  }
   function go(i: number) {
     if (i !== page && canLeave()) {
       setTodoTarget(undefined);
@@ -258,6 +267,8 @@ function Desktop() {
       value={{
         settings,
         vault,
+        storageMode,
+        storageReady: vault.effectiveReady ?? vault.exists,
         jobs,
         tracker,
         version,
@@ -409,7 +420,13 @@ function Desktop() {
                 {syncLabels[sync.state]}
               </Action>
             )}
-            <Action
+            {storageMode === 'hybrid' && <>
+              <HybridPlanSync />
+              <em title={vault.feishuErrorMessage}>飞书双写 · {vault.feishuReady ? '就绪' : '待配置'}</em>
+            </>}
+            {storageMode === 'feishu' ? (
+              <Action run={storageSettings}>飞书基底 · {vault.feishuReady ? '已就绪' : '待配置'}</Action>
+            ) : <Action
               title={vault.vaultPath ?? '选择目录'}
               run={() =>
                 vault.exists && vault.vaultPath
@@ -419,10 +436,15 @@ function Desktop() {
             >
               <FolderOpen />
               {vault.exists ? '打开 Vault' : '未连接'}
-            </Action>
+            </Action>}
           </header>
           <div className="content">
-            {!vault.exists && (
+            {storageMode === 'feishu' && !vault.feishuReady && (
+              <div className="notice row">纯飞书基底尚未配置完成，请前往系统设置完成知识库与存储基底配置。
+                <Action run={storageSettings}>前往设置</Action>
+              </div>
+            )}
+            {storageMode !== 'feishu' && !vault.exists && (
               <div className="notice row">
                 <span className="grow">
                   选择本地 Markdown 目录开始复盘，也可使用现有 Obsidian Vault。
@@ -432,8 +454,10 @@ function Desktop() {
                 </Action>
               </div>
             )}
-            <Boundary key={page}>
-              {page === TODO_PAGE_INDEX ? (
+            <Boundary key={page === 5 ? page : storageMode + page}>
+              {page === TODO_PAGE_INDEX && storageMode === 'feishu' ? (
+                <><h1>未来计划</h1><TableToolbar archive={false} /><FeishuPlansBoard /></>
+              ) : page === TODO_PAGE_INDEX ? (
                 <TodoPage
                   key={vault.vaultPath}
                   initialDate={todoTarget?.date}

@@ -1,3 +1,4 @@
+import type { FeishuBitableInitResult, FeishuDocListItem, FeishuDualZoneDoc, FeishuMilestoneRecord, FeishuPlanRecord, FeishuWorkspaceConfig, FeishuWorkspaceStatus, FeishuWorkspaceTestResult, ListFeishuMilestonesFilter, ListFeishuPlansFilter, UpsertFeishuPlanInput } from '../types/feishu-workspace';
 import type {
   VaultGitSyncConfig,
   VaultSyncStatus,
@@ -73,7 +74,44 @@ import type {
   WeChatImportSaveResult
 } from '../types';
 
+import type { MobileBridgeStatus, MobileBridgeConfig, MobileDeviceRecord, MobilePairingPayload } from '../types/mobile';
+
 export interface DailyPulseApi {
+  mobileBridge: {
+    getStatus: () => Promise<IpcResult<MobileBridgeStatus>>;
+    start: (config: MobileBridgeConfig) => Promise<IpcResult<MobileBridgeStatus>>;
+    stop: () => Promise<IpcResult<MobileBridgeStatus>>;
+    createPairingCode: (url?: string) => Promise<IpcResult<MobilePairingPayload>>;
+    listDevices: () => Promise<IpcResult<MobileDeviceRecord[]>>;
+    revokeDevice: (id: string) => Promise<IpcResult<void>>;
+    revokeAllDevices: () => Promise<IpcResult<void>>;
+  };
+  feishuWorkspace: {
+    getStatus: () => Promise<IpcResult<FeishuWorkspaceStatus>>;
+    testConnection: (
+      override?: Partial<FeishuWorkspaceConfig>
+    ) => Promise<IpcResult<FeishuWorkspaceTestResult>>;
+    initBitableTables: (
+      override?: Partial<FeishuWorkspaceConfig>
+    ) => Promise<IpcResult<FeishuBitableInitResult>>;
+    listDocs: (kind: 'daily' | 'monthly') => Promise<IpcResult<FeishuDocListItem[]>>;
+    readDoc: (
+      kind: 'daily' | 'monthly',
+      periodKey: string
+    ) => Promise<IpcResult<FeishuDualZoneDoc>>;
+    saveUserZone: (
+      kind: 'daily' | 'monthly',
+      periodKey: string,
+      userMarkdown: string,
+      expectedRevisionId?: number
+    ) => Promise<IpcResult<{ documentId: string; documentUrl: string; revisionId: number }>>;
+    listPlans: (filter?: ListFeishuPlansFilter) => Promise<IpcResult<FeishuPlanRecord[]>>;
+    upsertPlan: (input: UpsertFeishuPlanInput) => Promise<IpcResult<FeishuPlanRecord>>;
+    deletePlan: (recordId: string) => Promise<IpcResult<boolean>>;
+    listMilestones: (
+      filter?: ListFeishuMilestonesFilter
+    ) => Promise<IpcResult<FeishuMilestoneRecord[]>>;
+  };
   collectors: {
     getCatalog: () => Promise<IpcResult<CollectorCatalogItem[]>>;
     runOne: (id: CollectorId, date: string) => Promise<IpcResult<CollectorResult>>;
@@ -155,6 +193,7 @@ export interface DailyPulseApi {
       options?: { exclusiveCreate?: boolean }
     ) => Promise<IpcResult<{ sha256: string; mtimeMs: number }>>;
     getVaultStatus: () => Promise<IpcResult<VaultStatus>>;
+    onRoadmapSaved: (listener: (before: string, after: string) => void) => () => void;
     onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => () => void;
   };
   scheduler: {
@@ -197,7 +236,7 @@ export interface DailyPulseApi {
     generateMonthly: (request: MonthlyPipelineRequest) => Promise<IpcResult<MonthlyPipelineResult>>;
     listSummaries: (filter?: ListSummariesFilter) => Promise<IpcResult<SummaryRecord[]>>;
     listMilestones: (filter?: ListMilestonesFilter) => Promise<IpcResult<GrowthMilestone[]>>;
-    adoptMilestone: (id: string) => Promise<IpcResult<GrowthMilestone>>;
+    adoptMilestone: (id: string) => Promise<IpcResult<GrowthMilestone & { feishuSyncWarning?: string }>>;
     dismissMilestone: (id: string) => Promise<IpcResult<GrowthMilestone>>;
     onProgress: (listener: (event: PipelineProgressEvent) => void) => () => void;
   };

@@ -1,0 +1,192 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { it, expect, vi, afterEach } from 'vitest';
+import {
+  DEFAULT_APP_SETTINGS as defaults,
+  DEFAULT_FEISHU_CONFIG
+} from '@shared/constants/defaults';
+import { MILESTONES_BLOCK_START, MILESTONES_BLOCK_END } from '@shared/constants/markers';
+import type { AiRouter } from '@main/ai';
+import { FeishuCollector } from '@main/collectors/external';
+import { CollectorRegistry } from '@main/collectors/registry';
+import { VaultManager } from '@main/markdown';
+import type { FeishuWorkspaceService } from '@main/feishu';
+import { DailyPipeline, MonthlyPipeline } from '@main/pipeline';
+import {
+  AppUsageRepository,
+  CollectorRepository,
+  DailyPulseDatabase,
+  GrowthRepository,
+  NotesRepository,
+  SettingsRepository,
+  SummaryRepository,
+  type SecretStore
+} from '@main/storage';
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const close of cleanup.splice(0)) await close();
+});
+const targetDate = '2026-12-27',
+  targetMonth = '2026-12';
+const remote = {
+  documentId: 'doc',
+  documentUrl: 'https://feishu.cn/docx/doc',
+  created: true,
+  revisionId: 3
+};
+async function setup(mode: 'feishu' | 'hybrid', failure?: string) {
+  const vaultPath = mode === 'hybrid' ? fs.mkdtempSync(path.join(os.tmpdir(), 'dp-hybrid-')) : null;
+  const db = await DailyPulseDatabase.open({ filePath: ':memory:' });
+  cleanup.push(async () => {
+    await db.close();
+    if (vaultPath) fs.rmSync(vaultPath, { recursive: true, force: true });
+  });
+  const settingsRepo = new SettingsRepository(db),
+    summaryRepo = new SummaryRepository(db),
+    growthRepo = new GrowthRepository(db);
+  await settingsRepo.setSection('vault.config', {
+    ...defaults['vault.config'],
+    storageMode: mode,
+    vaultPath
+  });
+  await settingsRepo.setSection('collectors.config', {
+    ...defaults['collectors.config'],
+    feishu: {
+      ...DEFAULT_FEISHU_CONFIG,
+      enabled: true,
+      pushDailyDigest: true,
+      webhookUrl: 'https://open.feishu.cn/mock'
+    }
+  });
+  const vaultManager = new VaultManager(() => vaultPath);
+  if (vaultPath) await vaultManager.ensureVaultStructure();
+  const prompts: string[] = [];
+  const aiRouter = {
+    getPrompts: () => defaults['prompts.config'],
+    generate: async ({ userPrompt }: { userPrompt: string }) => {
+      prompts.push(userPrompt);
+      return {
+        provider: 'magpie',
+        model: 'mock',
+        content:
+          prompts.length === 1
+            ? 'daily-result'
+            : [
+                'monthly-result',
+                MILESTONES_BLOCK_START,
+                JSON.stringify([
+                  {
+                    title: 'new-growth',
+                    category: 'skill',
+                    description: 'detail',
+                    evidence: 'proof'
+                  }
+                ]),
+                MILESTONES_BLOCK_END
+              ].join('\n')
+      };
+    }
+  } as unknown as AiRouter;
+  const sync = async () => {
+    if (failure) throw new Error(failure);
+    return remote;
+  };
+  const workspace = {
+    requireReady: vi.fn(),
+    context: async (kind: string) => ({ content: 'remote-' + kind }),
+    listDailyByMonth: () => [{ periodKey: targetDate }],
+    readDoc: async (kind: string) => ({
+      exists: true,
+      aiContent: 'summary-' + kind,
+      userContent: 'reflection',
+      extraUserContent: 'outside'
+    }),
+    writeDailyAiZone: vi.fn(sync),
+    writeMonthlyAiZone: vi.fn(sync),
+    upsertMilestone: vi.fn(sync)
+  };
+  const fetch = vi.fn(async (_url: unknown, _options?: RequestInit) => Response.json({ code: 0 }));
+  const feishuCollector = new FeishuCollector(
+    { getSecret: async () => null } as unknown as SecretStore,
+    {
+      fetch: fetch as typeof globalThis.fetch,
+      dnsLookup: async () => [{ address: '8.8.8.8', family: 4 }]
+    }
+  );
+  const common = {
+    aiRouter,
+    vaultManager,
+    settingsRepo,
+    summaryRepo,
+    notesRepo: new NotesRepository(db),
+    feishuWorkspace: workspace as unknown as FeishuWorkspaceService,
+    vaultGitSync: { afterSummary: vi.fn() }
+  };
+  const daily = new DailyPipeline({
+    ...common,
+    collectorRegistry: new CollectorRegistry(new CollectorRepository(db), () => ({})),
+    feishuCollector
+  });
+  const monthly = new MonthlyPipeline({
+    ...common,
+    growthRepo,
+    appUsageRepo: new AppUsageRepository(db)
+  });
+  return { daily, monthly, workspace, growthRepo, fetch, prompts, ...common };
+}
+it('runs both pipelines, pushes a linked card and adopts without any local directory', async () => {
+  const f = await setup('feishu');
+  const local = vi.spyOn(f.vaultManager, 'getVaultStatus');
+  const d = await f.daily.run({ targetDate, skipCollect: true });
+  expect(d.feishuDoc).toEqual(remote);
+  expect(f.prompts[0]).toContain('remote-plans');
+  expect(f.summaryRepo.getByKey('daily', targetDate)).toMatchObject({
+    filePath: 'feishu://docx/doc',
+    sourceStats: { feishuDoc: remote }
+  });
+  expect(
+    JSON.parse(String(f.fetch.mock.calls[0][1]?.body)).card.elements.at(-1).actions[0].url
+  ).toBe(remote.documentUrl);
+  const m = await f.monthly.run({ targetMonth });
+  expect(m.candidateMilestonesCount).toBe(1);
+  expect(m.filePath).toBe('feishu://docx/doc');
+  for (const marker of [
+    'remote-plans',
+    'remote-milestones',
+    'summary-daily',
+    'reflection',
+    'outside',
+    'summary-monthly'
+  ])
+    expect(f.prompts[1]).toContain(marker);
+  const id = f.growthRepo.listAll()[0].id;
+  await f.monthly.adoptMilestone(id);
+  expect(f.workspace.upsertMilestone).toHaveBeenCalledOnce();
+  expect(f.growthRepo.getById(id)?.status).toBe('accepted');
+  expect(f.vaultGitSync.afterSummary).not.toHaveBeenCalled();
+  expect(local).not.toHaveBeenCalled();
+});
+it('keeps milestones pending when remote adoption fails', async () => {
+  const f = await setup('feishu');
+  await f.daily.run({ targetDate, skipCollect: true });
+  await f.monthly.run({ targetMonth });
+  const id = f.growthRepo.listAll()[0].id;
+  f.workspace.upsertMilestone.mockRejectedValueOnce(new Error('403'));
+  await expect(f.monthly.adoptMilestone(id)).rejects.toThrow('403');
+  expect(f.growthRepo.getById(id)?.status).toBe('pending');
+});
+it.each(['500', '429', 'offline'])('preserves local files and warns after %s', async (failure) => {
+  const f = await setup('hybrid', failure);
+  const d = await f.daily.run({ targetDate, skipCollect: true });
+  const m = await f.monthly.run({ targetMonth });
+  const adopted = await f.monthly.adoptMilestone(f.growthRepo.listAll()[0].id);
+  for (const result of [d, m, adopted]) expect(result.feishuSyncWarning).toBe(failure);
+  expect(fs.readFileSync(d.filePath, 'utf8')).toContain('daily-result');
+  expect(fs.readFileSync(m.filePath, 'utf8')).toContain('monthly-result');
+  expect((await f.vaultManager.readRawFile('Growth/milestones.md'))?.content).toContain(
+    'new-growth'
+  );
+  expect(adopted.status).toBe('accepted');
+  expect(f.vaultGitSync.afterSummary).toHaveBeenCalledTimes(2);
+});

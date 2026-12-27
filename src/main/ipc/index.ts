@@ -1,3 +1,5 @@
+import { registerMobileBridgeIpcHandlers } from './mobile-bridge.ipc';
+import { registerFeishuWorkspaceIpcHandlers } from './feishu-workspace.ipc';
 import { registerVaultSyncIpcHandlers } from './vault-sync.ipc';
 import type { CollectorRegistry } from '../collectors/registry';
 import type { AppTrackerService } from '../collectors/app-tracker';
@@ -92,6 +94,8 @@ export function wrapIpc<TArgs extends unknown[], TResult>(
 }
 
 export interface IpcDependencies {
+  mobileBridge?: import('../mobile-bridge').MobileBridgeServer;
+  feishuWorkspaceService?: import('../feishu').FeishuWorkspaceService;
   collectorRegistry?: CollectorRegistry;
   onCollectorsUpdated?: () => void;
   appTracker?: AppTrackerService;
@@ -136,6 +140,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   if (deps.vaultGitSync) registerVaultSyncIpcHandlers(deps);
   if (deps.collectorRegistry) registerCollectorIpcHandlers(deps.collectorRegistry);
   if (deps.appTracker) registerAppTrackerIpcHandlers(deps.settingsRepo, deps.appTracker, deps.onCollectorsUpdated);
+  if (deps.mobileBridge) registerMobileBridgeIpcHandlers(deps);
   registerSystemIpcHandlers(deps);
   registerSettingsIpcHandlers(deps);
   registerNotesIpcHandlers(deps);
@@ -143,6 +148,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     registerWeChatIpcHandlers(deps);
   }
   registerMarkdownIpcHandlers(deps);
+  if (deps.feishuWorkspaceService) registerFeishuWorkspaceIpcHandlers(deps.feishuWorkspaceService);
   if (deps.schedulerEngine) {
     registerSchedulerIpcHandlers(deps);
   }

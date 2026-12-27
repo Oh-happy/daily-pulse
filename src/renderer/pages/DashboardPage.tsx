@@ -11,11 +11,12 @@ import {
 } from 'lucide-react';
 import { Action, api, ipc, notify, stamp, useRead, useSpace, useTick } from '../components/ui';
 import { Notes, useNotes } from '../components/Notes';
+import { CloudLink } from '../components/FeishuDocEditor';
 import { Generate } from '../components/Generate';
 import { Markdown } from '../components/Markdown';
 import { WeChatImportPanel } from '../components/WeChatImportPanel';
 export default function Dashboard() {
-  const { day, version, vault, go, refresh } = useSpace();
+  const { day, version, vault, storageMode, go, refresh } = useSpace();
   const [wechatOpen, setWechatOpen] = useState(false);
   const tick = useTick(30000);
   const notes = useNotes(),
@@ -23,12 +24,13 @@ export default function Dashboard() {
   const wechatImports = useRead(() => api.wechat.listImports({ date: day }), [day, version]) ?? [];
   const data = useRead(() => api.collectors.getSnapshots(day), [day, version]) ?? [];
   const usage = useRead(() => api.appTracker.getDailyStats(day), [day, version, tick]);
-  const doc = useRead(
+  const doc = useRead<{ aiContent: string; documentUrl?: string | null } | null>(
     () =>
-      vault.exists
+      storageMode === 'feishu' && vault.feishuReady ? api.feishuWorkspace.readDoc('daily', day) :
+      storageMode !== 'feishu' && vault.exists
         ? api.markdown.readDocument('daily', day)
         : Promise.resolve({ ok: true, data: null } as const),
-    [day, version, vault.exists]
+    [day, version, vault.exists, storageMode, vault.feishuReady]
   );
   useEffect(
     () =>
@@ -74,7 +76,8 @@ export default function Dashboard() {
         <div className="grow">
           <div className="row" style={{ gap: 8 }}>
             <small>{new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}</small>
-            <em>{vault.exists ? 'Vault 已连接' : 'Vault 未配置'}</em>
+            <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
+              storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? 'Vault 已连接' : 'Vault 未配置'}</em>
           </div>
           <h1>今日概览</h1>
         </div>
@@ -135,6 +138,7 @@ export default function Dashboard() {
         <section>
           <div className="row">
             <h2>日报预览</h2>
+            <CloudLink url={doc?.documentUrl} />
             <button onClick={() => go(1)}>
               每日总结 <ArrowUpRight />
             </button>

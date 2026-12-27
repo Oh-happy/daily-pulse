@@ -31,7 +31,29 @@ import type {
   WeChatImportInput
 } from '@shared/types';
 
+const roadmapListeners = new Set<(before: string, after: string) => void>();
 const api: DailyPulseApi = {
+  mobileBridge: {
+    getStatus: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_GET_STATUS, ...args),
+    start: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_START, ...args),
+    stop: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_STOP, ...args),
+    createPairingCode: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_CREATE_PAIRING_CODE, ...args),
+    listDevices: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_LIST_DEVICES, ...args),
+    revokeDevice: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_REVOKE_DEVICE, ...args),
+    revokeAllDevices: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_REVOKE_ALL_DEVICES, ...args),
+  },
+  feishuWorkspace: {
+    getStatus: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_GET_STATUS, ...args),
+    testConnection: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_TEST_CONNECTION, ...args),
+    initBitableTables: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_INIT_BITABLE_TABLES, ...args),
+    listDocs: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_LIST_DOCS, ...args),
+    readDoc: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_READ_DOC, ...args),
+    saveUserZone: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_SAVE_USER_ZONE, ...args),
+    listPlans: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_LIST_PLANS, ...args),
+    upsertPlan: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_UPSERT_PLAN, ...args),
+    deletePlan: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_DELETE_PLAN, ...args),
+    listMilestones: (...args) => ipcRenderer.invoke(IPC_CHANNELS.FEISHU_WORKSPACE_LIST_MILESTONES, ...args),
+  },
   collectors: {
     getCatalog: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_GET_CATALOG, ...args),
     runOne: (...args) => ipcRenderer.invoke(IPC_CHANNELS.COLLECTORS_RUN_ONE, ...args),
@@ -140,7 +162,19 @@ const api: DailyPulseApi = {
         content,
         expectedSha256,
         options
-      ),
+      ).then(result => {
+        if (result.ok && typeof result.data.previous === 'string') {
+          for (const listener of roadmapListeners) {
+            try { listener(result.data.previous, content); } catch { /* Local save already succeeded. */ }
+          }
+          delete result.data.previous;
+        }
+        return result;
+      }),
+    onRoadmapSaved: listener => {
+      roadmapListeners.add(listener);
+      return () => { roadmapListeners.delete(listener); };
+    },
     getVaultStatus: () => ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_GET_VAULT_STATUS),
     onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => {
       const wrapped = (_ipcEvent: IpcRendererEvent, payload: MarkdownFileChangedEvent) => {

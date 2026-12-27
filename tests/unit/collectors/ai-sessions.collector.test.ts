@@ -5,6 +5,8 @@ import { AiSessionsCollector } from '@main/collectors/ai-sessions';
 import { MagpieSource } from '@main/collectors/ai-sessions/magpie.source';
 import { dateRange } from '@main/collectors/registry';
 import { DEFAULT_AI_SESSIONS_CONFIG } from '@shared/constants/defaults';
+import { AI_SESSION_LOCAL_SOURCES } from '@shared/constants/ai-local-sources';
+import type { AiSessionsCollectorConfig } from '@shared/types/collector';
 
 const range = dateRange('2025-02-02');
 const config = { ...DEFAULT_AI_SESSIONS_CONFIG, enabled: true, enableLocalLogFallback: false };
@@ -81,6 +83,66 @@ it('uses inclusive history days, ignores pagination notes and derives distinct d
   } finally { vi.useRealTimers(); }
 });
 
+it('scans mainstream local sources, prefers custom roots and silently skips absent or binary desktop data', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  try {
+    const localSources = { ...AI_SESSION_LOCAL_SOURCES, ...Object.fromEntries(Object.keys(AI_SESSION_LOCAL_SOURCES).map((key) => [key, false])) };
+    const customLogPaths: Record<string, string> = {};
+    const sources = ['workbuddy', 'trae', 'windsurf', 'qwenCode', 'geminiCli', 'opencode', 'doubao', 'qianwen', 'chatgpt', 'claudeDesktop'] as const;
+    for (const source of sources) {
+      const dir = join(root, source);
+      mkdirSync(dir, { recursive: true });
+      const workspace = ['workbuddy', 'trae', 'windsurf'].includes(source);
+      const path = join(dir, workspace ? 'workspace.json' : 'session.jsonl');
+      const data = workspace
+        ? JSON.stringify({ folder: '/workspace/' + source, title: source + ' workspace' })
+        : JSON.stringify({ sessionId: source + '-id', role: 'user', content: source + ' task', timestamp: range.startIso }) + '\n';
+      writeFileSync(path, data);
+      utimesSync(path, new Date(range.startIso), new Date(range.startIso));
+      customLogPaths[source] = dir;
+      localSources[source] = true;
+    }
+    writeFileSync(join(root, 'doubao', 'state.ldb'), Buffer.from([0, 1, 2, 3]));
+    writeFileSync(join(root, 'doubao', 'encrypted.json'), Buffer.from([0, 159, 146, 150]));
+    writeFileSync(join(root, 'qianwen', 'malformed.jsonl'), '{not-json}\n');
+    writeFileSync(join(root, 'qianwen', 'notes.txt'), 'not a supported export');
+    const jsonPath = join(root, 'qwenCode', 'session.json');
+    writeFileSync(jsonPath, JSON.stringify({ title: 'Qwen JSON session', messages: [{ role: 'user', content: 'JSON task' }] }));
+    utimesSync(jsonPath, new Date(range.startIso), new Date(range.startIso));
+    const out = await new AiSessionsCollector().collect(range, {
+      ...config, useMagpie: false, enableLocalLogFallback: true,
+      localSources, customLogPaths
+    }, signal);
+    expect(new Set(out.items.map((item) => item.metrics?.agent))).toEqual(new Set(sources));
+    expect(out.warnings).toEqual([]);
+    expect(out.items.some((item) => item.title === 'Qwen JSON session')).toBe(true);
+
+    const absent = Object.fromEntries(sources.map((source) => [source, join(root, 'absent', source)]));
+    const skipped = await new AiSessionsCollector().collect(range, {
+      ...config, useMagpie: false, enableLocalLogFallback: true,
+      localSources, customLogPaths: absent
+    }, signal);
+    expect(skipped.items).toEqual([]);
+    expect(skipped.warnings).toEqual([]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it('merges default switches for legacy four-source configurations', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  try {
+    mkdirSync(root, { recursive: true });
+    const path = join(root, 'session.jsonl');
+    writeFileSync(path, JSON.stringify({ role: 'user', content: 'default enabled', timestamp: range.startIso }));
+    utimesSync(path, new Date(range.startIso), new Date(range.startIso));
+    const legacy = { ...config, useMagpie: false, enableLocalLogFallback: true,
+      localSources: { orca: false, claudeCode: false, codex: false, cursor: false } as AiSessionsCollectorConfig['localSources'],
+      customLogPaths: { qwenCode: root } };
+    const out = await new AiSessionsCollector().collect(range, legacy, signal);
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0].metrics?.agent).toBe('qwenCode');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 it('bounds Orca traversal and rows, retains target-day replies across later writes and skips unrelated Cursor JSON', async () => {
   const root = mkdtempSync(resolve('tests/session-'));
   try {
@@ -103,7 +165,7 @@ it('bounds Orca traversal and rows, retains target-day replies across later writ
     writeFileSync(json,'{"folder":"ignored"}');
     utimesSync(json,new Date(range.startIso),new Date(range.startIso));
     const out = await new AiSessionsCollector().collect(range,{...config,useMagpie:false,
-      enableLocalLogFallback:true,localSources:{orca:true,cursor:true,codex:false,claudeCode:false},
+      enableLocalLogFallback:true,localSources:{...AI_SESSION_LOCAL_SOURCES,...Object.fromEntries(Object.keys(AI_SESSION_LOCAL_SOURCES).map((key) => [key,false])),orca:true,cursor:true},
       customLogPaths:{orca:root,cursor:root}},signal);
     expect(out.items.map(i=>i.id).sort()).toEqual(['first','flat','second']);
     for (const item of out.items)

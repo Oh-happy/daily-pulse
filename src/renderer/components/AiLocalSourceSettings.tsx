@@ -1,0 +1,54 @@
+import type { AiSessionsCollectorConfig } from '@shared/types/collector';
+import { AI_SESSION_LOCAL_SOURCES } from '@shared/constants/ai-local-sources';
+import { Field, Toggle } from './ui';
+
+type Source = keyof AiSessionsCollectorConfig['localSources'];
+type Patch = (config: Partial<AiSessionsCollectorConfig>) => void;
+
+export const AI_CODING_SOURCES: Partial<Record<Source, string>> = {
+  orca: 'Orca', claudeCode: 'Claude Code', codex: 'Codex', cursor: 'Cursor',
+  workbuddy: 'WorkBuddy / CodeBuddy', trae: 'Trae', windsurf: 'Windsurf',
+  qwenCode: 'Qwen Code', geminiCli: 'Gemini CLI', opencode: 'OpenCode'
+};
+export const AI_DESKTOP_SOURCES: Partial<Record<Source, string>> = {
+  doubao: '豆包', qianwen: '千问办公 / 通义', chatgpt: 'ChatGPT', claudeDesktop: 'Claude Desktop'
+};
+
+function SourceGroup({ title, labels, config, patch }: {
+  title: string;
+  labels: Partial<Record<Source, string>>;
+  config: AiSessionsCollectorConfig;
+  patch: Patch;
+}) {
+  const enabled = { ...AI_SESSION_LOCAL_SOURCES, ...config.localSources };
+  return (
+    <div>
+      <h4>{title}</h4>
+      {(Object.keys(labels) as Source[]).map((source) => (
+        <div className="row end" key={source}>
+          <Toggle
+            label={labels[source]!}
+            value={enabled[source]}
+            set={(checked) => patch({ localSources: { ...enabled, [source]: checked } })}
+          />
+          <Field
+            label="日志路径"
+            hint="留空自动发现"
+            value={config.customLogPaths?.[source]}
+            set={(path) => patch({ customLogPaths: { ...config.customLogPaths, [source]: path } })}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function AiLocalSourceSettings({ config, patch }: { config: AiSessionsCollectorConfig; patch: Patch }) {
+  return (
+    <>
+      <SourceGroup title="编程与 Agent 工具" labels={AI_CODING_SOURCES} config={config} patch={patch} />
+      <SourceGroup title="桌面 AI 办公助手" labels={AI_DESKTOP_SOURCES} config={config} patch={patch} />
+      <small>纯云端加密会话的桌面端（如豆包、千问办公）若本地无明文日志，会自动通过『App 活动追踪』统计使用时长与窗口任务。</small>
+    </>
+  );
+}

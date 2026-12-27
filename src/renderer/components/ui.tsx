@@ -34,6 +34,11 @@ export const notify = (message: string) =>
   window.dispatchEvent(new CustomEvent('notice', { detail: message }));
 export function failure(e: unknown) {
   const messages: Record<string, string> = {
+    FEISHU_WORKSPACE_NOT_CONFIGURED: '请在知识库与桌面中配置飞书基底',
+    FEISHU_AUTH_FAILED: '飞书认证失败，请检查凭据',
+    FEISHU_PERMISSION_DENIED: '请检查飞书应用权限与协作者设置',
+    FEISHU_DOC_CONFLICT: '飞书文档已更新，请刷新后合并修改',
+    FEISHU_API_ERROR: '飞书请求失败，请检查网络或稍后重试',
     VAULT_SYNC_UNAVAILABLE: 'Git 同步尚未就绪',
     VAULT_SYNC_IN_PROGRESS: '正在同步，请稍候',
     VAULT_SYNC_CONFLICT: '同步冲突，请查看知识库设置',
@@ -49,6 +54,7 @@ export function failure(e: unknown) {
     INVALID_CRON_EXPRESSION: 'Cron 表达式无效',
     JOB_ALREADY_RUNNING: '任务正在执行'
   };
+  if (e instanceof IpcClientError && e.code === 'DUAL_ZONE_INTEGRITY_ERROR' && e.message.includes('飞书')) return e.message;
   return (
     (e instanceof IpcClientError && messages[e.code]) ||
     '操作失败 · ' + (e instanceof Error ? e.message : String(e))
@@ -85,6 +91,8 @@ export function useTick(ms: number) {
 export interface WorkspaceValue {
   settings: AppSettingsMap;
   vault: VaultStatus;
+  storageMode: import('@shared/types').StorageBackendMode;
+  storageReady: boolean;
   tracker?: TrackerStatus;
   jobs: ScheduledJob[];
   version: number;

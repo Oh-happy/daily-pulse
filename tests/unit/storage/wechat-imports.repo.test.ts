@@ -67,7 +67,9 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
       );
       expect(migrations).toEqual([
         { version: 1, name: 'v1_initial_schema' },
-        { version: 2, name: 'v2_wechat_imports' }
+        { version: 2, name: 'v2_wechat_imports' },
+        { version: 3, name: 'v3_feishu_doc_mappings' },
+        { version: 4, name: 'v4_mobile_devices' }
       ]);
 
       const note = db.get<{ content: string }>('SELECT content FROM quick_notes WHERE id = ?', [
@@ -105,7 +107,7 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
     const reopened = await DailyPulseDatabase.open({ filePath: dbPath });
     try {
       const migrations = reopened.all<{ version: number }>('SELECT version FROM schema_migrations');
-      expect(migrations).toHaveLength(2);
+      expect(migrations).toHaveLength(4);
       const repo = new WeChatImportsRepository(reopened);
       const list = repo.listByDate('2026-12-27');
       expect(list).toHaveLength(1);

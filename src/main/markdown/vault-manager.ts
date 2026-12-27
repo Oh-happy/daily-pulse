@@ -194,7 +194,11 @@ export class VaultManager {
   private readonly fileLocks = new Map<string, Promise<void>>();
   private onSelfWrite?: SelfWriteHandler;
 
-  constructor(getVaultPath: () => string | null, onSelfWrite?: SelfWriteHandler) {
+  constructor(
+    getVaultPath: () => string | null,
+    onSelfWrite?: SelfWriteHandler,
+    private readonly onCommitted?: (event: import('@shared/types').MarkdownFileChangedEvent) => void
+  ) {
     this.getVaultPath = getVaultPath;
     this.onSelfWrite = onSelfWrite;
   }
@@ -505,9 +509,10 @@ export class VaultManager {
       }
 
       const sha256 = computeSha256(result.content);
-      await atomicWriteFile(filePath, result.content, () =>
+      const { mtimeMs } = await atomicWriteFile(filePath, result.content, () =>
         this.onSelfWrite?.(relativePath, sha256)
       );
+      this.onCommitted?.({ relativePath, sha256, mtimeMs });
 
       return {
         filePath,
@@ -562,9 +567,10 @@ export class VaultManager {
 
       const nextContent = replaceUserZone(existingRaw, userMarkdown);
       const sha256 = computeSha256(nextContent);
-      await atomicWriteFile(filePath, nextContent, () =>
+      const { mtimeMs } = await atomicWriteFile(filePath, nextContent, () =>
         this.onSelfWrite?.(relativePath, sha256)
       );
+      this.onCommitted?.({ relativePath, sha256, mtimeMs });
 
       return { filePath, sha256 };
     });
@@ -605,6 +611,7 @@ export class VaultManager {
         try {
           const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
             this.onSelfWrite?.(normalizedRel, sha256), true);
+          this.onCommitted?.({ relativePath: normalizedRel, sha256, mtimeMs });
           return { sha256, mtimeMs };
         } catch (error) {
           if (getFsErrorCode(error) !== 'EEXIST') throw error;
@@ -642,6 +649,7 @@ export class VaultManager {
       const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
         this.onSelfWrite?.(normalizedRel, sha256)
       );
+      this.onCommitted?.({ relativePath: normalizedRel, sha256, mtimeMs });
 
       return { sha256, mtimeMs };
     });

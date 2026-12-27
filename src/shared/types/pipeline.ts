@@ -1,3 +1,4 @@
+import type { StorageBackendMode, FeishuWriteResult } from './feishu-workspace';
 import type { VaultSyncResult } from './vault-sync';
 import type { AiProviderKind, AiRouting, PipelineAiProgress } from './ai';
 import type { CollectorId, ExternalPushResult } from './collector';
@@ -45,6 +46,9 @@ export interface DailyPipelineRequest {
 }
 
 export interface DailyPipelineResult extends AiRouting {
+  storageMode?: StorageBackendMode;
+  feishuDoc?: FeishuWriteResult;
+  feishuSyncWarning?: string;
   vaultSyncResult?: Pick<VaultSyncResult, 'ok' | 'message' | 'outcome'>;
   targetDate: LocalDateString;
   filePath: string;
@@ -67,6 +71,9 @@ export interface MonthlyPipelineRequest {
 }
 
 export interface MonthlyPipelineResult extends AiRouting {
+  storageMode?: StorageBackendMode;
+  feishuDoc?: FeishuWriteResult;
+  feishuSyncWarning?: string;
   vaultSyncResult?: Pick<VaultSyncResult, 'ok' | 'message' | 'outcome'>;
   targetMonth: LocalMonthString;
   filePath: string;

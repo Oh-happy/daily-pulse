@@ -1,3 +1,4 @@
+import { isSecureLink } from '@shared/types';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseIcsEvents, expandEventsForRange } from './ics.collector';
@@ -872,16 +873,18 @@ export class FeishuCollector implements CollectorPlugin<FeishuCollectorConfig> {
     title: string,
     digestMarkdown: string,
     config: FeishuCollectorConfig,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    options?: { docUrl?: string; docTitle?: string }
   ): Promise<ExternalPushResult> {
     const targets = webhookTargets(config);
     if (!targets.length) {
       return { target: 'feishu', ok: false, message: '未配置飞书群机器人 Webhook URL' };
     }
 
+    const url = isSecureLink(options?.docUrl) ? options.docUrl : undefined;
     const truncated =
       digestMarkdown.length > MAX_DIGEST_CHARS
-        ? `${digestMarkdown.slice(0, MAX_DIGEST_CHARS)}\n\n...（已截断，完整内容请查看本地日报）`
+        ? `${digestMarkdown.slice(0, MAX_DIGEST_CHARS)}\n\n...（已截断，完整内容请查看${url ? '飞书云文档' : '本地日报'}）`
         : digestMarkdown;
 
     const body: Record<string, unknown> = {
@@ -895,7 +898,12 @@ export class FeishuCollector implements CollectorPlugin<FeishuCollectorConfig> {
           {
             tag: 'markdown',
             content: truncated
-          }
+          },
+          ...(url ? [{
+            tag: 'action',
+            actions: [{ tag: 'button', type: 'primary', url,
+              text: { tag: 'plain_text', content: '📄 在飞书中打开完整文档' } }]
+          }] : [])
         ]
       }
     };

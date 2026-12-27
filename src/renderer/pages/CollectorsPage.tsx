@@ -14,6 +14,7 @@ import {
 } from '../components/ui';
 import { Source } from '../components/Source';
 import { WeChatImportPanel } from '../components/WeChatImportPanel';
+import { AiLocalSourceSettings } from '../components/AiLocalSourceSettings';
 import Tracker from './Tracker';
 function Paths({
   label,
@@ -86,7 +87,6 @@ function List({
     </label>
   );
 }
-const logs = { orca: 'Orca', claudeCode: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
 function Local() {
   const { day, refresh } = useSpace();
   return (
@@ -149,7 +149,7 @@ function Local() {
                   <strong>CC-Switch 每日用量统计</strong>：仅以只读方式查询 <code>~/.cc-switch/cc-switch.db</code>（或自定义目录），绝不修改原数据库。
                 </li>
                 <li>
-                  <strong>补充本地日志</strong>：下方各工具的「日志路径」留空即可自动扫描 Orca、Claude Code、Codex、Cursor 默认目录，仅在自定义日志位置时需填写。
+                  <strong>补充本地日志</strong>：下方各工具的「日志路径」留空即可自动扫描 Orca、Claude Code、Codex、Cursor、WorkBuddy / CodeBuddy、Trae、Windsurf、Qwen Code、Gemini CLI、OpenCode 及桌面 AI 助手的默认目录，仅在自定义日志位置时需填写。
                 </li>
               </ul>
             </details>
@@ -213,21 +213,7 @@ function Local() {
               value={c.enableLocalLogFallback}
               set={(enableLocalLogFallback) => p({ enableLocalLogFallback })}
             />
-            {(Object.keys(logs) as (keyof typeof logs)[]).map((k) => (
-              <div className="row end" key={k}>
-                <Toggle
-                  label={logs[k]}
-                  value={c.localSources[k]}
-                  set={(b) => p({ localSources: { ...c.localSources, [k]: b } })}
-                />
-                <Field
-                  label="日志路径"
-                  hint="留空自动发现"
-                  value={c.customLogPaths?.[k]}
-                  set={(s) => p({ customLogPaths: { ...c.customLogPaths, [k]: s } })}
-                />
-              </div>
-            ))}
+            <AiLocalSourceSettings config={c} patch={p} />
           </>
         )}
       </Source>

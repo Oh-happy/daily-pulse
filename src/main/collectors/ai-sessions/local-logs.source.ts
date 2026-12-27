@@ -1,7 +1,8 @@
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
-import { readdir, readFile, lstat } from 'node:fs/promises';
+import { basename, dirname, extname, join } from 'node:path';
+import { readdir, readFile, lstat, open } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
+import { AI_SESSION_LOCAL_SOURCES } from '@shared/constants/ai-local-sources';
 import type { AiSessionsCollectorConfig, CollectedItem, CollectDateRange } from '@shared/types/collector';
 import { extractText } from './magpie.source';
 
@@ -9,6 +10,36 @@ type Source = keyof AiSessionsCollectorConfig['localSources'];
 
 const maxFileBytes = 64 * 1024 * 1024;
 const maxLineBytes = 1024 * 1024;
+const maxDepth = 10;
+const workspaceSources = new Set<Source>(['cursor', 'workbuddy', 'trae', 'windsurf']);
+const desktopSources = new Set<Source>(['doubao', 'qianwen', 'chatgpt', 'claudeDesktop']);
+const jsonSessionSources = new Set<Source>(['qwenCode', 'geminiCli', 'opencode']);
+
+function rootsFor(source: Source, home: string, support: string): string[] {
+  const workspace = (name: string) => join(support, name, 'User', 'workspaceStorage');
+  const roots: Record<Source, string[]> = {
+    orca: [join(support, 'orca')],
+    claudeCode: [join(home, '.claude', 'projects')],
+    codex: [join(home, '.codex', 'sessions')],
+    cursor: [workspace('Cursor')],
+    workbuddy: [workspace('WorkBuddy'), workspace('CodeBuddy'), join(home, '.workbuddy'), join(home, '.codebuddy')],
+    trae: [workspace('Trae')],
+    windsurf: [workspace('Windsurf')],
+    qwenCode: [join(home, '.qwen', 'projects'), join(home, '.qwen', 'sessions')],
+    geminiCli: [join(home, '.gemini', 'tmp')],
+    opencode: [join(home, '.local', 'share', 'opencode')],
+    doubao: [join(support, 'Doubao'), join(support, '豆包')],
+    qianwen: [join(support, 'Qianwen'), join(support, 'Tongyi'), join(support, '通义')],
+    chatgpt: [join(support, 'com.openai.chat'), join(support, 'ChatGPT')],
+    claudeDesktop: [join(support, 'Claude')]
+  };
+  return roots[source];
+}
+
+function isPlainText(buffer: Buffer): boolean {
+  if (buffer.includes(0) || buffer.toString('utf8').includes('\uFFFD')) return false;
+  return !buffer.some((byte) => byte < 32 && byte !== 9 && byte !== 10 && byte !== 13);
+}
 
 // Split on LF before decoding so even an unterminated oversized row stays bounded.
 async function* readLines(path: string, signal: AbortSignal) {
@@ -31,30 +62,55 @@ async function* readLines(path: string, signal: AbortSignal) {
   if (skip || pending.length) yield skip ? null : pending.toString();
 }
 
+function jsonLines(text: string): string[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    const parsed: unknown = JSON.parse(trimmed);
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    return rows.map((row) => JSON.stringify(row));
+  }
+  return trimmed.split(/\r?\n/);
+}
+
 async function parse(path: string, source: Source, modified: Date, range: CollectDateRange, signal: AbortSignal,
   warnings: string[], maxChars: number): Promise<CollectedItem | undefined> {
   const parent = dirname(path);
   const sessionDir = basename(parent) === 'logs' && basename(dirname(parent)) === '.system_generated'
     ? dirname(dirname(parent)) : parent;
-  let id = source === 'orca' ? basename(sessionDir) : basename(path, '.jsonl');
+  let id = source === 'orca' ? basename(sessionDir) : basename(path, extname(path));
   const start = Date.parse(range.startIso), end = Date.parse(range.endIso);
   let title = '', model = '', cwd = '', summary = '', messages = 0, cost = 0;
   let timestamp = modified.toISOString();
-  if (source === 'cursor') {
-    const meta = JSON.parse(await readFile(path, { encoding: 'utf8', signal }));
-    cwd = meta.folder ?? meta.workspace ?? meta.cwd ?? '';
-    title = meta.title ?? meta.name ?? cwd;
-    id = meta.sessionId ?? meta.id ?? basename(dirname(path));
-    model = meta.model ?? '';
-    if (typeof title !== 'string' || !title) return;
+  const desktop = desktopSources.has(source);
+  if (extname(path).toLowerCase() === '.json' && (workspaceSources.has(source) || desktop || jsonSessionSources.has(source))) {
+    const meta: unknown = JSON.parse(await readFile(path, { encoding: 'utf8', signal }));
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return;
+    const row = meta as Record<string, unknown>;
+    cwd = typeof row.folder === 'string' ? row.folder : typeof row.workspace === 'string' ? row.workspace :
+      typeof row.cwd === 'string' ? row.cwd : '';
+    const rowTitle = row.title ?? row.name ?? cwd;
+    title = typeof rowTitle === 'string' ? rowTitle : '';
+    id = typeof row.sessionId === 'string' ? row.sessionId : typeof row.id === 'string' ? row.id : id;
+    model = typeof row.model === 'string' ? row.model : '';
+    const body = extractText(row.messages ?? row.content ?? row.text ?? row.summary);
+    if (!title && body) title = body.slice(0, 200);
+    if (body) {
+      messages = Array.isArray(row.messages) ? row.messages.length : 1;
+      summary = body.slice(0, maxChars);
+    }
+    if (!title || (!desktop && !jsonSessionSources.has(source) && !cwd && !body)) return;
   } else {
     let malformed = false;
-    for await (const line of readLines(path, signal)) {
+    const content = desktop ? await readFile(path, { encoding: 'utf8', signal }) : null;
+    const lines = desktop ? jsonLines(content ?? '') : readLines(path, signal);
+    for await (const line of lines) {
       signal.throwIfAborted();
       if (line === null) { malformed = true; continue; }
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line);
+        if (!row || typeof row !== 'object' || Array.isArray(row)) { malformed = true; continue; }
         const payload = row.payload ?? row;
         const msg = payload.message ?? payload;
         const kind = msg.role ?? payload.role ?? payload.type ?? row.type;
@@ -72,53 +128,79 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
           const body = extractText(msg.body) || extractText(msg) || extractText(payload.prompt) || extractText(row.text);
           if (role === 'assistant') {
             if (maxChars && body.trim()) summary = body.slice(0, maxChars);
-          }
-          else if (!title && body) {
+          } else if (!title && body) {
             title = body.slice(0, 200);
             timestamp = new Date(when).toISOString();
           }
+        } else if (desktop && !title) {
+          const body = extractText(row);
+          if (body) title = body.slice(0, 200);
         }
       } catch { malformed = true; }
     }
-    if (malformed) warnings.push(source + ' 日志含无效行');
+    if (malformed && !desktop) warnings.push(source + ' 日志含无效行');
+    if (desktop && (!title || malformed)) return;
   }
   if (!title || typeof id !== 'string') return;
   return { id, source: 'ai_sessions', category: 'ai_session', title, summary: summary || title,
     timestamp, projectOrContext: String(cwd), metrics: { agent: source, messages, model: String(model), cost } };
 }
 
+function isCandidateFile(path: string, source: Source): boolean {
+  const name = basename(path).toLowerCase();
+  if (source === 'orca') return name === 'transcript.jsonl';
+  if (desktopSources.has(source)) return ['.json', '.jsonl', '.log'].includes(extname(name));
+  return (name.endsWith('.jsonl') && (source !== 'cursor' || name === 'workspace.json')) ||
+    (name === 'workspace.json' && workspaceSources.has(source)) ||
+    (name.endsWith('.json') && jsonSessionSources.has(source));
+}
+
 export async function readLocal(config: AiSessionsCollectorConfig, range: CollectDateRange,
   signal: AbortSignal, warnings: string[], items: Map<string, CollectedItem>) {
   const home = homedir();
   const support = process.env.APPDATA || join(home, 'Library', 'Application Support');
-  const roots = { orca: join(support, 'orca'), claudeCode: join(home, '.claude', 'projects'),
-    codex: join(home, '.codex', 'sessions'), cursor: join(support, 'Cursor', 'User', 'workspaceStorage') };
+  const enabled = { ...AI_SESSION_LOCAL_SOURCES, ...config.localSources };
   async function visit(path: string, source: Source, depth = 0) {
     signal.throwIfAborted();
     try {
       const info = await lstat(path);
       if (info.isDirectory()) {
-        if (depth > 10) return;
+        if (depth >= maxDepth) return;
         for (const entry of await readdir(path, { withFileTypes: true })) {
-          if (entry.isDirectory() || (source === 'orca' ? entry.name === 'transcript.jsonl' :
-            source === 'cursor' ? entry.name === 'workspace.json' : entry.name.endsWith('.jsonl')))
+          if (entry.isDirectory() || isCandidateFile(entry.name, source))
             await visit(join(path, entry.name), source, depth + 1);
         }
-      } else if (info.isFile() && info.mtimeMs >= Date.parse(range.startIso) &&
-          (source !== 'cursor' || (basename(path) === 'workspace.json' && info.mtimeMs <= Date.parse(range.endIso)))) {
-        if (info.size > (source === 'cursor' ? maxLineBytes : maxFileBytes)) {
-          warnings.push(source + ' 日志文件过大，已跳过');
+      } else if (info.isFile() && isCandidateFile(path, source) && info.mtimeMs >= Date.parse(range.startIso) &&
+          (!workspaceSources.has(source) || basename(path) !== 'workspace.json' || info.mtimeMs <= Date.parse(range.endIso))) {
+        if (desktopSources.has(source)) {
+          const handle = await open(path, 'r');
+          try {
+            const head = Buffer.alloc(Math.min(info.size, 4096));
+            await handle.read(head, 0, head.length, 0);
+            if (!isPlainText(head)) return;
+          } finally {
+            await handle.close();
+          }
+        }
+        if (info.size > (basename(path) === 'workspace.json' ? maxLineBytes : maxFileBytes)) {
+          if (!desktopSources.has(source)) warnings.push(source + ' 日志文件过大，已跳过');
           return;
         }
         const item = await parse(path, source, info.mtime, range, signal, warnings, config.fetchTranscriptSnippets ? config.maxSnippetChars : 0);
-        if (item && !items.has(item.id)) items.set(item.id, item);
+        if (item) {
+          const key = workspaceSources.has(source) && basename(path) === 'workspace.json'
+            ? `local:${source}:${item.id}` : item.id;
+          if (!items.has(item.id) && !items.has(key)) items.set(key, item);
+        }
       }
     } catch (e) {
       signal.throwIfAborted();
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') warnings.push(source + ' 日志读取失败');
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' && !desktopSources.has(source)) warnings.push(source + ' 日志读取失败');
     }
   }
-  for (const source of Object.keys(roots) as Source[]) {
-    if (config.localSources[source]) await visit(config.customLogPaths?.[source] || roots[source], source);
+  for (const source of Object.keys(AI_SESSION_LOCAL_SOURCES) as Source[]) {
+    if (!enabled[source]) continue;
+    const custom = config.customLogPaths?.[source]?.trim();
+    for (const root of custom ? [custom] : rootsFor(source, home, support)) await visit(root, source);
   }
 }

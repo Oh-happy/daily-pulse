@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from '@shared/constants/markers';
+import { detectAiProduct } from '@shared/constants/ai-products';
 import { renderTemplate } from '@main/ai';
 import {
   buildDailyContext,
@@ -142,6 +143,49 @@ describe('ContextBuilder & Prompt Template Helpers', () => {
       expect(ctx.userReflections).toContain(`2026-12-${day}`);
     }
     expect(ctx.dailySummaries).toContain('本月随手记总数：42 条');
+  });
+
+  it('detects mainstream AI products and aggregates daily and monthly AI collaboration duration', () => {
+    expect(detectAiProduct('WorkBuddy')).toMatchObject({ id: 'workbuddy', category: 'coding' });
+    expect(detectAiProduct('CodeBuddy')).toMatchObject({ id: 'workbuddy' });
+    expect(detectAiProduct('豆包')).toMatchObject({ id: 'doubao' });
+    expect(detectAiProduct('千问办公')).toMatchObject({ id: 'qianwen' });
+    expect(detectAiProduct('腾讯元宝')).toMatchObject({ id: 'yuanbao' });
+    expect(detectAiProduct('Kimi')).toMatchObject({ id: 'kimi' });
+    expect(detectAiProduct('DeepSeek')).toMatchObject({ id: 'deepseek' });
+    expect(detectAiProduct('Trae')).toMatchObject({ id: 'trae' });
+    expect(detectAiProduct('Cursor')).toMatchObject({ id: 'cursor' });
+    expect(detectAiProduct('浏览器', 'Kimi - 工作助手')).toMatchObject({ id: 'kimi' });
+    expect(detectAiProduct('文本编辑器', '普通需求评审')).toBeNull();
+
+    const apps = [
+      { appId: 'workbuddy', appName: 'WorkBuddy', totalDurationSec: 2700 },
+      { appId: 'doubao', appName: '豆包', totalDurationSec: 1200 },
+      { appId: 'qwen', appName: '千问办公', totalDurationSec: 900 },
+      { appId: 'kimi', appName: 'Kimi', totalDurationSec: 600 },
+      { appId: 'editor', appName: '文本编辑器', totalDurationSec: 3000 }
+    ].map((app) => ({ ...app, percentage: 1, topWindowTitles: [], hourlyDistribution: [] }));
+    const daily = buildDailyContext({
+      targetDate: '2026-12-27',
+      snapshots: [{
+        collectorId: 'app_tracker', targetDate: '2026-12-27', status: 'success',
+        items: apps.map((app) => ({
+          id: app.appId, source: 'app_tracker', category: 'app_usage', title: app.appName,
+          summary: '已脱敏', metrics: { totalDurationSec: app.totalDurationSec, percentage: 1 }
+        })),
+        stats: { totalActiveSec: 8400 }, warnings: [], collectedAt: '2026-12-27T12:00:00Z'
+      }],
+      quickNotes: [], roadmap: null
+    });
+    expect(daily.collectedContext).toContain('AI 工具协作：WorkBuddy / CodeBuddy 45分钟、豆包 20分钟、千问办公 / 通义千问 15分钟、Kimi 10分钟');
+
+    const monthly = buildMonthlyContext({
+      targetMonth: '2026-12', dailyEntries: [], previousMonthSummary: null,
+      monthlyAppStats: { periodKey: '2026-12', totalActiveSec: 8400, apps },
+      previousMonthAppStats: null, roadmap: null, existingMilestones: [],
+      existingMilestonesMarkdown: null, quickNotesCount: 0
+    });
+    expect(monthly.monthlyAppStats).toContain('AI 工具协作：WorkBuddy / CodeBuddy 45分钟、豆包 20分钟、千问办公 / 通义千问 15分钟、Kimi 10分钟');
   });
 
   it('performs single-pass template rendering without double-interpolating user text', () => {

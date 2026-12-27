@@ -13,6 +13,8 @@ import {
   useRead,
   useSpace
 } from '../components/ui';
+import { CloudLink, FeishuDocEditor } from '../components/FeishuDocEditor';
+import { FeishuPlansBoard, FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
 import { Generate } from '../components/Generate';
 import { MarkdownDualEditor } from '../components/Markdown';
 const categories = {
@@ -29,7 +31,7 @@ const milestoneStatusLabels: Record<GrowthMilestoneStatus, string> = {
 };
 type MilestoneFilter = 'all' | GrowthMilestoneStatus;
 function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
-  const { version, refresh } = useSpace();
+  const { version, refresh, storageMode } = useSpace();
   const [filter, setFilter] = useState<MilestoneFilter>(focusId ? 'all' : 'pending');
   const list = useRead(
     () => api.pipeline.listMilestones(month ? { periodKey: month } : { status: 'accepted' }),
@@ -76,7 +78,7 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
             ? filter === 'pending'
               ? '当前月份暂无待审核的候选里程碑，可点击上方生成月度大总结提炼。'
               : '该筛选状态下暂无里程碑记录。'
-            : '暂无已采纳的成长里程碑，采纳后会同步归档至 Growth/milestones.md。'}
+            : '暂无已采纳的成长里程碑。'}
         </small>
       )}
       {visible.map((item) => (
@@ -94,9 +96,9 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
               <Action
                 className="primary"
                 run={async () => {
-                  await ipc(api.pipeline.adoptMilestone(item.id));
+                  const adopted = await ipc(api.pipeline.adoptMilestone(item.id));
                   refresh();
-                  notify('已采纳并写入成长档案');
+                  notify(adopted.feishuSyncWarning || '已采纳并写入成长档案');
                 }}
               >
                 采纳写入成长档案
@@ -116,9 +118,9 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
             <div className="row">
               <Action
                 run={async () => {
-                  await ipc(api.pipeline.adoptMilestone(item.id));
+                  const adopted = await ipc(api.pipeline.adoptMilestone(item.id));
                   refresh();
-                  notify('已重新采纳并写入成长档案');
+                  notify(adopted.feishuSyncWarning || '已重新采纳并写入成长档案');
                 }}
               >
                 重新采纳
@@ -127,7 +129,7 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
           )}
           {month && item.status === 'accepted' && (
             <small>
-              已归档至 Growth/milestones.md{item.adoptedAt ? ` · ${stamp(item.adoptedAt)}` : ''}
+              已归档至 {storageMode === 'feishu' ? '飞书多维表格' : 'Growth/milestones.md'}{item.adoptedAt ? ` · ${stamp(item.adoptedAt)}` : ''}
             </small>
           )}
         </div>
@@ -156,7 +158,9 @@ function Review({
   focusQuery?: string;
   focusToken?: number;
 }) {
-  const { day, version, vault } = useSpace();
+  const { day, version, vault, storageMode, storageReady } = useSpace();
+  const cloud = storageMode === 'feishu';
+  const hybrid = storageMode === 'hybrid';
   const [period, change] = useState(focusPeriod ?? (monthly ? day.slice(0, 7) : day)),
     [tab, select] = useState(focusSection === 'roadmap' ? 2 : focusSection === 'archive' ? 1 : 0);
   const [focus, setFocus] = useState<{ query?: string; section?: string; token?: number }>({
@@ -187,19 +191,21 @@ function Review({
   }
   const kind = monthly ? 'monthly' : 'daily';
   const [fileVersion, refreshFiles] = useState(0);
-  const dailyFiles = useRead(
+  const links = useRead(() => hybrid ? api.feishuWorkspace.listDocs(kind) :
+    Promise.resolve({ ok: true as const, data: [] }), [version, kind, hybrid]);
+  const dailyFiles = useRead<{ periodKey: string }[]>(
     () =>
-      vault.exists
+      cloud ? api.feishuWorkspace.listDocs('daily') : vault.exists
         ? api.markdown.listFiles('daily')
         : Promise.resolve({ ok: true as const, data: [] }),
-    [version, vault.exists, fileVersion]
+    [version, vault.exists, fileVersion, cloud]
   );
-  const monthlyFiles = useRead(
+  const monthlyFiles = useRead<{ periodKey: string }[]>(
     () =>
-      monthly && vault.exists
+      monthly && cloud ? api.feishuWorkspace.listDocs('monthly') : monthly && vault.exists
         ? api.markdown.listFiles('monthly')
         : Promise.resolve({ ok: true as const, data: [] }),
-    [monthly, version, vault.exists, fileVersion]
+    [monthly, version, vault.exists, fileVersion, cloud]
   );
   const records = useRead(() => api.pipeline.listSummaries({ kind, limit: 5000 }), [kind, version]);
   const record = records?.find((r) => r.periodKey === period);
@@ -270,7 +276,7 @@ function Review({
           }}
         />
       )}
-      {!vault.exists ? (
+      {!storageReady && tab === 0 ? (
         <small>连接知识库后可编辑。</small>
       ) : tab === 0 ? (
         <div className={monthly || !showHistory ? 'stack' : 'review'}>
@@ -308,6 +314,9 @@ function Review({
               </section>
             )
           )}
+          {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={focus.query} /> :
+          <div className="stack">
+          {hybrid && <div className="row"><small>本地编辑 · 生成时同步飞书 AI 区</small><CloudLink url={links?.find(x => x.periodKey === period)?.documentUrl} /></div>}
           <MarkdownDualEditor
             key={period}
             kind={kind}
@@ -316,12 +325,15 @@ function Review({
             focusQuery={milestoneId ? undefined : focus.query}
             focusToken={focus.token}
           />
+          </div>}
           {monthly && <Milestones key={period + ':' + focus.token} month={period} focusId={milestoneId} />}
         </div>
       ) : (
         <>
           {tab === 1 && <Milestones />}
-          <MarkdownDualEditor key={tab} focusQuery={focus.query} focusToken={focus.token} kind={tab === 1 ? 'milestones' : 'roadmap'} />
+          {(hybrid || cloud) && <TableToolbar archive={tab === 1} />}
+          {cloud ? (tab === 1 ? <FeishuArchive /> : <FeishuPlansBoard />) :
+          vault.exists && <MarkdownDualEditor key={tab} focusQuery={focus.query} focusToken={focus.token} kind={tab === 1 ? 'milestones' : 'roadmap'} />}
         </>
       )}
     </>

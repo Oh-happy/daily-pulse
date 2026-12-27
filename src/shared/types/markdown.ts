@@ -1,3 +1,4 @@
+import type { StorageBackendMode } from './feishu-workspace';
 export type MarkdownDocKind = 'daily' | 'monthly' | 'roadmap' | 'milestones';
 
 export type DualZoneIntegrityErrorCode =
@@ -41,6 +42,10 @@ export interface RawMarkdownFile {
 }
 
 export interface VaultStatus {
+  storageMode?: StorageBackendMode;
+  feishuReady?: boolean;
+  effectiveReady?: boolean;
+  feishuErrorMessage?: string;
   configured: boolean;
   exists: boolean;
   vaultPath: string | null;

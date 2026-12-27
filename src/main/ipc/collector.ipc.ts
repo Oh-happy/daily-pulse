@@ -74,7 +74,7 @@ export function validateCollectors(raw: unknown, previous = defaults): Collector
       } else if (key === 'aiSessions' && (field === 'customLogPaths' || field === 'localSources')) {
         object(value);
         for (const [source, option] of Object.entries(value)) {
-          requireInput(['orca','claudeCode','cursor','codex'].includes(source));
+          requireInput(Object.hasOwn(defaults.aiSessions.localSources, source));
           requireInput(field === 'localSources' ? typeof option === 'boolean' :
             option === '' || option === undefined || (text(option) && path.isAbsolute(option)));
         }

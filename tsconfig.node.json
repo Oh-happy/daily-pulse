@@ -15,6 +15,9 @@
   },
   "include": [
     "electron.vite.config.ts",
+    "vite.mobile.config.ts",
+    "src/renderer/lib/roadmap.ts",
+    "src/renderer/lib/qr-svg.ts",
     "vitest.config.ts",
     "tailwind.config.ts",
     "src/main/**/*",

@@ -1,3 +1,4 @@
+import type { StorageBackendMode, FeishuWorkspaceConfig } from './feishu-workspace';
 import { CLI_TOOL_NAMES, type CliToolKind } from './ai';
 import type {
   AiProviderKind,
@@ -19,6 +20,8 @@ import type {
 } from './collector';
 
 export interface VaultConfig {
+  storageMode?: StorageBackendMode;
+  feishuBase?: FeishuWorkspaceConfig;
   vaultPath: string | null;
   gitSync?: VaultGitSyncConfig;
   autoWatch: boolean;
@@ -139,6 +142,7 @@ export interface CollectorsConfig {
 
 export interface AppSettingsMap {
   'vault.config': VaultConfig;
+  'mobileBridge.config': import('./mobile').MobileBridgeConfig;
   'system.config': SystemConfig;
   'ai.config': AiConfig;
   'prompts.config': PromptsConfig;

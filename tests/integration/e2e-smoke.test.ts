@@ -755,6 +755,7 @@ describe('Task 6 End-to-End Smoke Integration Tests', () => {
       'out/main/**/*',
       'out/preload/**/*',
       'out/renderer/**/*',
+      'out/mobile/**/*',
       'package.json',
       'node_modules/sql.js/dist/sql-wasm.js',
       'node_modules/sql.js/dist/sql-wasm.wasm',

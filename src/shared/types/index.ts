@@ -1,3 +1,4 @@
+export * from './mobile';
 export * from './common';
 export * from './vault-sync';
 export * from './settings';
@@ -18,3 +19,4 @@ export * from './wechat';
 export * from './app-tracker';
 export * from './ai';
 export * from './pipeline';
+export * from './feishu-workspace';

@@ -100,6 +100,8 @@ describe('DailyPulseDatabase & SettingsRepository', () => {
       const settings2 = new SettingsRepository(db2);
       const loaded = settings2.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']);
       expect(loaded).toEqual({
+        storageMode: 'local',
+        feishuBase: DEFAULT_APP_SETTINGS['vault.config'].feishuBase,
         gitSync: DEFAULT_APP_SETTINGS['vault.config'].gitSync,
         vaultPath: '/tmp/my-vault',
         autoWatch: false,
@@ -110,8 +112,12 @@ describe('DailyPulseDatabase & SettingsRepository', () => {
       expect(migrations).toHaveLength(MIGRATIONS.length);
 
       const allSettings = settings2.getAll();
+      expect(allSettings['mobileBridge.config']).toEqual({ enabled: false, port: 38420, bindMode: 'loopback' });
       expect(allSettings['system.config'].quickNoteShortcut).toBe('CommandOrControl+Shift+N');
-      expect(allSettings['vault.config'].vaultPath).toBe('/tmp/my-vault');
+      expect(allSettings['collectors.config'].aiSessions.localSources).toEqual(DEFAULT_APP_SETTINGS['collectors.config'].aiSessions.localSources);
+      expect(allSettings['collectors.config'].aiSessions.localSources.workbuddy).toBe(true);
+      expect(allSettings['collectors.config'].aiSessions.localSources.qianwen).toBe(true);
+      expect(allSettings['collectors.config'].aiSessions.localSources.claudeDesktop).toBe(true);
     } finally {
       await db2.close();
     }

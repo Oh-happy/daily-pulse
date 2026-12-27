@@ -1,3 +1,4 @@
+export { MobileDevicesRepository } from './repositories/mobile-devices.repo';
 export {
   DailyPulseDatabase,
   loadSqlJs,
@@ -41,3 +42,4 @@ export { SummaryRepository } from './repositories/summary.repo';
 export type { UpsertSummaryRecordInput } from './repositories/summary.repo';
 export { WeChatImportsRepository } from './repositories/wechat-imports.repo';
 export type { CreateWeChatImportInput } from './repositories/wechat-imports.repo';
+export * from './repositories/feishu-doc-mappings.repo';

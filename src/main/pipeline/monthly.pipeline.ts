@@ -1,3 +1,8 @@
+import {
+  requireWorkspace,
+  writeSummary,
+  type FeishuWorkspaceService
+} from '../feishu/workspace.service';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import {
   AppError,
@@ -37,6 +42,7 @@ const CATEGORY_LABELS: Record<GrowthMilestone['category'], string> = {
 
 export interface MonthlyPipelineDeps {
   aiRouter: AiRouter;
+  feishuWorkspace?: FeishuWorkspaceService;
   vaultManager: VaultManager;
   appUsageRepo: AppUsageRepository;
   notesRepo: NotesRepository;
@@ -98,15 +104,23 @@ export class MonthlyPipeline {
       );
     }
 
-    const vaultStatus = this.deps.vaultManager.getVaultStatus();
-    if (!vaultStatus.configured) {
-      throw new AppError(ERROR_CODES.VAULT_NOT_CONFIGURED, '请先配置本地 Markdown Vault 目录');
-    }
-    if (!vaultStatus.exists) {
-      throw new AppError(
-        ERROR_CODES.VAULT_NOT_FOUND,
-        `Markdown Vault 目录不存在：${vaultStatus.vaultPath ?? ''}`
-      );
+    const mode =
+      this.deps.settingsRepo?.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
+        ?.storageMode ?? 'local';
+    const cloud = mode === 'feishu' ? requireWorkspace(this.deps.feishuWorkspace) : undefined;
+    if (cloud) {
+      await cloud.requireReady();
+    } else {
+      const vaultStatus = this.deps.vaultManager.getVaultStatus();
+      if (!vaultStatus.configured) {
+        throw new AppError(ERROR_CODES.VAULT_NOT_CONFIGURED, '请先配置本地 Markdown Vault 目录');
+      }
+      if (!vaultStatus.exists) {
+        throw new AppError(
+          ERROR_CODES.VAULT_NOT_FOUND,
+          `Markdown Vault 目录不存在：${vaultStatus.vaultPath ?? ''}`
+        );
+      }
     }
 
     if (this.runningMonths.has(targetMonth)) {
@@ -148,7 +162,9 @@ export class MonthlyPipeline {
 
     try {
       emit('collecting', `正在读取 ${targetMonth} 全部日报与精力分布数据...`, 20);
-      const allDailyFiles = await this.deps.vaultManager.listDocuments('daily');
+      const allDailyFiles = cloud
+        ? cloud.listDailyByMonth(targetMonth)
+        : await this.deps.vaultManager.listDocuments('daily');
       const monthDailyFiles = allDailyFiles
         .filter((item) => item.periodKey.startsWith(`${targetMonth}-`))
         .sort((a, b) => a.periodKey.localeCompare(b.periodKey));
@@ -156,14 +172,19 @@ export class MonthlyPipeline {
       const dailyEntries: DailyEntryForMonthly[] = [];
       for (const item of monthDailyFiles) {
         try {
-          const doc = await this.deps.vaultManager.readDocument('daily', item.periodKey);
-          if (!doc) continue;
+          const doc = cloud
+            ? await cloud.readDoc('daily', item.periodKey, options.signal)
+            : await this.deps.vaultManager.readDocument('daily', item.periodKey);
+          if (!doc || ('exists' in doc && !doc.exists)) continue;
           dailyEntries.push({
             date: item.periodKey,
             aiSummary: doc.aiContent,
-            userReflection: doc.userContent
+            userReflection: [doc.userContent, 'extraUserContent' in doc ? doc.extraUserContent : '']
+              .filter(Boolean)
+              .join('\n\n')
           });
         } catch {
+          options.signal?.throwIfAborted();
           // Skip a single malformed daily document without aborting the monthly review.
         }
       }
@@ -171,13 +192,20 @@ export class MonthlyPipeline {
       const prevMonth = getPreviousMonth(targetMonth);
       let prevMonthSummary: string | null = null;
       try {
-        const prevDoc = await this.deps.vaultManager.readDocument('monthly', prevMonth);
+        const prevDoc = cloud
+          ? await cloud.readDoc('monthly', prevMonth, options.signal)
+          : await this.deps.vaultManager.readDocument('monthly', prevMonth);
         if (prevDoc) {
-          prevMonthSummary = [prevDoc.aiContent, prevDoc.userContent]
+          prevMonthSummary = [
+            prevDoc.aiContent,
+            prevDoc.userContent,
+            ('extraUserContent' in prevDoc && prevDoc.extraUserContent) || ''
+          ]
             .filter((part) => part.trim().length > 0)
             .join('\n\n');
         }
       } catch {
+        options.signal?.throwIfAborted();
         prevMonthSummary = null;
       }
 
@@ -189,9 +217,13 @@ export class MonthlyPipeline {
       const monthNotes = this.deps.notesRepo.listByRange(startDate, endDate);
 
       const [roadmapFile, goalsFile, milestonesFile] = await Promise.all([
-        this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
-        this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
-        this.deps.vaultManager.readRawFile('Growth/milestones.md').catch(() => null)
+        cloud
+          ? cloud.context('plans', options.signal)
+          : this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
+        cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
+        cloud
+          ? cloud.context('milestones', options.signal)
+          : this.deps.vaultManager.readRawFile('Growth/milestones.md').catch(() => null)
       ]);
       const existingMilestones = this.deps.growthRepo.listAll();
 
@@ -206,8 +238,17 @@ export class MonthlyPipeline {
         previousMonthAppStats,
         roadmap: roadmapFile?.content ?? null,
         goals: goalsFile?.content ?? null,
-        existingMilestones,
-        existingMilestonesMarkdown: milestonesFile?.content ?? null,
+        existingMilestones: cloud ? [] : existingMilestones,
+        existingMilestonesMarkdown: cloud
+          ? [
+              milestonesFile?.content,
+              ...existingMilestones
+                .filter((m) => m.status === 'accepted')
+                .map((m) => `- [${m.periodKey}][${m.category}] ${m.title}：${m.description}`)
+            ]
+              .filter(Boolean)
+              .join('\n')
+          : (milestonesFile?.content ?? null),
         quickNotesCount: monthNotes.length
       });
 
@@ -243,10 +284,14 @@ export class MonthlyPipeline {
       const extracted = extractMilestonesFromOutput(generated.content);
 
       emit('writing', '正在写入月度成长总结并沉淀候选里程碑...', 85);
-      const writeRes = await this.deps.vaultManager.writeAiZone(
+      const writeRes = await writeSummary(
+        mode,
+        this.deps.vaultManager,
+        this.deps.feishuWorkspace,
         'monthly',
         targetMonth,
-        extracted.cleanMarkdown
+        extracted.cleanMarkdown,
+        options.signal
       );
 
       // Replace only pending milestones; never alter accepted/dismissed rows.
@@ -277,6 +322,7 @@ export class MonthlyPipeline {
         ...aiRouting,
         tokenUsage: generated.usage ?? null,
         sourceStats: {
+          ...writeRes.cloud,
           aiRouting,
           dailyCountIncluded: dailyEntries.length,
           hasPreviousMonthComparison: Boolean(prevMonthSummary?.trim()),
@@ -319,10 +365,13 @@ export class MonthlyPipeline {
         }
       }
 
-      const vaultSyncResult = await this.deps.vaultGitSync?.afterSummary('monthly:' + targetMonth);
+      const vaultSyncResult = cloud
+        ? undefined
+        : await this.deps.vaultGitSync?.afterSummary('monthly:' + targetMonth);
       emit('completed', `${targetMonth} 月度成长大总结已生成`, 100);
       return {
         targetMonth,
+        ...writeRes.cloud,
         filePath: writeRes.filePath,
         relativePath: writeRes.relativePath,
         dailyCountIncluded: dailyEntries.length,
@@ -342,7 +391,7 @@ export class MonthlyPipeline {
     }
   }
 
-  async adoptMilestone(id: string): Promise<GrowthMilestone> {
+  async adoptMilestone(id: string): Promise<GrowthMilestone & { feishuSyncWarning?: string }> {
     const normalizedId = id.trim();
     if (!normalizedId) {
       throw new AppError(ERROR_CODES.INVALID_INPUT, '里程碑 ID 不能为空');
@@ -357,40 +406,57 @@ export class MonthlyPipeline {
       return milestone;
     }
 
-    const vaultStatus = this.deps.vaultManager.getVaultStatus();
-    if (!vaultStatus.configured) {
-      throw new AppError(ERROR_CODES.VAULT_NOT_CONFIGURED, '请先配置本地 Markdown Vault 目录');
-    }
-    if (!vaultStatus.exists) {
-      throw new AppError(
-        ERROR_CODES.VAULT_NOT_FOUND,
-        `Markdown Vault 目录不存在：${vaultStatus.vaultPath ?? ''}`
-      );
-    }
+    const mode =
+      this.deps.settingsRepo?.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
+        ?.storageMode ?? 'local';
+    const cloud = mode === 'feishu' ? requireWorkspace(this.deps.feishuWorkspace) : undefined;
+    const adoptedDate = formatLocalDate();
+    if (cloud) {
+      await cloud.upsertMilestone(milestone, adoptedDate);
+    } else {
+      const vaultStatus = this.deps.vaultManager.getVaultStatus();
+      if (!vaultStatus.configured) {
+        throw new AppError(ERROR_CODES.VAULT_NOT_CONFIGURED, '请先配置本地 Markdown Vault 目录');
+      }
+      if (!vaultStatus.exists) {
+        throw new AppError(
+          ERROR_CODES.VAULT_NOT_FOUND,
+          `Markdown Vault 目录不存在：${vaultStatus.vaultPath ?? ''}`
+        );
+      }
 
-    const marker = `<!-- milestone-id:${milestone.id} -->`;
-    const existing = await this.deps.vaultManager.readRawFile('Growth/milestones.md');
-    const baseContent = existing?.content ?? buildMilestonesTemplate();
+      const marker = `<!-- milestone-id:${milestone.id} -->`;
+      const existing = await this.deps.vaultManager.readRawFile('Growth/milestones.md');
+      const baseContent = existing?.content ?? buildMilestonesTemplate();
 
-    // Write file first so DB only transitions to accepted once the archive is durably updated.
-    if (!baseContent.includes(marker)) {
-      const adoptedDate = formatLocalDate();
-      const entry = formatMilestoneMarkdownBlock(milestone, adoptedDate);
-      const separator = baseContent.endsWith('\n\n')
-        ? ''
-        : baseContent.endsWith('\n')
-          ? '\n'
-          : '\n\n';
-      await this.deps.vaultManager.writeRawFile(
-        'Growth/milestones.md',
-        `${baseContent}${separator}${entry}`,
-        existing?.sha256
-      );
+      // Write file first so DB only transitions to accepted once the archive is durably updated.
+      if (!baseContent.includes(marker)) {
+        const entry = formatMilestoneMarkdownBlock(milestone, adoptedDate);
+        const separator = baseContent.endsWith('\n\n')
+          ? ''
+          : baseContent.endsWith('\n')
+            ? '\n'
+            : '\n\n';
+        await this.deps.vaultManager.writeRawFile(
+          'Growth/milestones.md',
+          `${baseContent}${separator}${entry}`,
+          existing?.sha256
+        );
+      }
     }
 
     const updated = await this.deps.growthRepo.updateStatus(milestone.id, 'accepted');
     if (!updated) {
       throw new AppError(ERROR_CODES.NOT_FOUND, `未找到成长里程碑：${normalizedId}`);
+    }
+    if (mode === 'hybrid') {
+      try {
+        await requireWorkspace(this.deps.feishuWorkspace).upsertMilestone(milestone, adoptedDate);
+      } catch (error) {
+        const feishuSyncWarning = formatSafeError(error);
+        console.warn('里程碑飞书同步失败', feishuSyncWarning);
+        return { ...updated, feishuSyncWarning };
+      }
     }
     return updated;
   }

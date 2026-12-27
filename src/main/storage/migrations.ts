@@ -147,6 +147,49 @@ export const MIGRATIONS: DatabaseMigration[] = [
       `CREATE INDEX IF NOT EXISTS idx_wechat_imports_date ON wechat_imports(import_date);`,
       `CREATE INDEX IF NOT EXISTS idx_wechat_imports_date_sha ON wechat_imports(import_date, content_sha256);`
     ]
+  },
+  {
+    version: 3,
+    name: 'v3_feishu_doc_mappings',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS feishu_doc_mappings (
+        id TEXT PRIMARY KEY,
+        period_type TEXT NOT NULL CHECK(period_type IN ('daily', 'monthly')),
+        period_key TEXT NOT NULL,
+        document_id TEXT NOT NULL,
+        document_url TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '',
+        container_type TEXT NOT NULL DEFAULT 'folder' CHECK(container_type IN ('folder', 'wiki')),
+        container_token TEXT NOT NULL DEFAULT '',
+        wiki_node_token TEXT,
+        last_revision_id INTEGER NOT NULL DEFAULT 1,
+        last_ai_sha256 TEXT,
+        last_user_sha256 TEXT,
+        last_synced_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(period_type, period_key)
+      );`,
+      `CREATE INDEX IF NOT EXISTS idx_feishu_doc_mappings_type_key
+        ON feishu_doc_mappings(period_type, period_key);`
+    ]
+  },
+  {
+    version: 4,
+    name: 'v4_mobile_devices',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS mobile_devices (
+        id TEXT PRIMARY KEY,
+        device_name TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        last_ip TEXT,
+        revoked_at TEXT
+      );`,
+      'CREATE INDEX IF NOT EXISTS idx_mobile_devices_token_hash ON mobile_devices(token_hash);',
+      'CREATE INDEX IF NOT EXISTS idx_mobile_devices_revoked ON mobile_devices(revoked_at);'
+    ]
   }
 ];
 

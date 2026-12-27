@@ -1,4 +1,5 @@
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from '@shared/constants/markers';
+import { detectAiProduct } from '@shared/constants/ai-products';
 import {
   sanitizeSensitiveText,
   type AppUsageReport,
@@ -126,8 +127,30 @@ function formatDuration(seconds: number): string {
   return hours > 0 ? `${hours}小时${mins}分钟` : `${mins}分钟`;
 }
 
+function reportFromAppSnapshot(snapshot: CollectorResult): AppUsageReport {
+  const apps = snapshot.items
+    .filter((item) => item.category === 'app_usage')
+    .map((item) => ({
+      appId: item.id,
+      appName: item.title,
+      totalDurationSec: Number(item.metrics?.totalDurationSec ?? 0),
+      percentage: Number(item.metrics?.percentage ?? 0),
+      // CollectedItem does not carry window titles: do not recover them from summaries.
+      topWindowTitles: [],
+      hourlyDistribution: []
+    }));
+  return {
+    periodKey: snapshot.targetDate,
+    totalActiveSec: Number(snapshot.stats.totalActiveSec ?? 0),
+    apps
+  };
+}
+
 function formatCollectorSection(snapshot: CollectorResult, perSourceBudget: number): string {
   const label = COLLECTOR_LABELS[snapshot.collectorId] ?? snapshot.collectorId;
+  const aiCollaboration = snapshot.collectorId === 'app_tracker'
+    ? formatAiCollaboration(reportFromAppSnapshot(snapshot))
+    : '';
   if (snapshot.status === 'skipped') {
     return '';
   }
@@ -139,10 +162,11 @@ function formatCollectorSection(snapshot: CollectorResult, perSourceBudget: numb
       snapshot.warnings.length > 0
         ? `\n- 提示：${scrubContextText(snapshot.warnings.join('；'))}`
         : '';
-    return `#### ${label}\n- 当日无记录${warnLine}`;
+    return `#### ${label}\n- 当日无记录${warnLine}${aiCollaboration ? `\n${aiCollaboration}` : ''}`;
   }
 
   const lines: string[] = [`#### ${label}（共 ${snapshot.items.length} 条，状态：${snapshot.status}）`];
+  if (aiCollaboration) lines.push(aiCollaboration);
   if (snapshot.warnings.length > 0) {
     lines.push(`- 警告：${scrubContextText(snapshot.warnings.join('；'))}`);
   }
@@ -274,6 +298,23 @@ export interface MonthlyContextOutput {
   existingMilestones: string;
 }
 
+export function formatAiCollaboration(report: AppUsageReport): string {
+  const products = new Map<string, { label: string; seconds: number }>();
+  for (const app of report.apps) {
+    // Stored titles have already passed the AppTracker sanitizer; never write them back out.
+    const product = detectAiProduct(app.appName, app.topWindowTitles?.[0]?.title);
+    if (!product) continue;
+    const current = products.get(product.id) ?? { label: product.label, seconds: 0 };
+    current.seconds += app.totalDurationSec;
+    products.set(product.id, current);
+  }
+  const summary = [...products.values()]
+    .sort((a, b) => b.seconds - a.seconds || a.label.localeCompare(b.label))
+    .map((product) => `${product.label} ${formatDuration(product.seconds)}`)
+    .join('、');
+  return summary ? `- AI 工具协作：${summary}` : '';
+}
+
 function formatAppStatsComparison(
   current: AppUsageReport,
   previous: AppUsageReport | null
@@ -283,6 +324,8 @@ function formatAppStatsComparison(
   }
 
   const lines: string[] = [`- 本月总专注时长：${formatDuration(current.totalActiveSec)}`];
+  const aiCollaboration = formatAiCollaboration(current);
+  if (aiCollaboration) lines.push(aiCollaboration);
   if (previous && previous.totalActiveSec > 0) {
     const diffSec = current.totalActiveSec - previous.totalActiveSec;
     const pct = ((diffSec / previous.totalActiveSec) * 100).toFixed(1);

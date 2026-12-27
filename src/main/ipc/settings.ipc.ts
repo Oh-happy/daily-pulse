@@ -4,7 +4,9 @@ import { validatePromptsConfig } from './ai.ipc';
 import { requireInput } from './collector.ipc';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
+import { isSecureLink, type FeishuWorkspaceConfig } from '@shared/types';
+import { updateMobileConfig } from './mobile-bridge.ipc';
+import { DEFAULT_APP_SETTINGS, DEFAULT_FEISHU_WORKSPACE_CONFIG } from '@shared/constants/defaults';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
   AppError,
@@ -612,6 +614,10 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
         );
       }
 
+      if (key === 'mobileBridge.config') {
+        requireInput(extra.length === 0);
+        return await updateMobileConfig(deps, value as AppSettingsMap['mobileBridge.config']) as AppSettingsMap[K];
+      }
       if (key === 'collectors.config') {
         requireInput(extra.length === 0);
         const saved = await saveCollectors(deps.settingsRepo, deps.appTracker, value);
@@ -674,7 +680,7 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
       if (key === 'vault.config') {
         const vaultConfig = saved as VaultConfig;
         const trimmedPath = vaultConfig.vaultPath?.trim() || null;
-        if (trimmedPath && fs.existsSync(trimmedPath) && fs.statSync(trimmedPath).isDirectory()) {
+        if (vaultConfig.storageMode !== 'feishu' && trimmedPath && fs.existsSync(trimmedPath) && fs.statSync(trimmedPath).isDirectory()) {
           await deps.vaultManager.ensureVaultStructure();
           if (vaultConfig.autoWatch) {
             deps.vaultWatcher.restart(trimmedPath);
@@ -726,7 +732,7 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
 export function validateVaultConfig(raw: Record<string, unknown>, prev: VaultConfig): VaultConfig {
   requireInput(
     Object.keys(raw).every((k) =>
-      ['vaultPath', 'autoWatch', 'backupBeforeRepair', 'gitSync'].includes(k)
+      ['vaultPath', 'autoWatch', 'backupBeforeRepair', 'gitSync', 'storageMode', 'feishuBase'].includes(k)
     ),
     '知识库设置字段无效'
   );
@@ -737,9 +743,37 @@ export function validateVaultConfig(raw: Record<string, unknown>, prev: VaultCon
       typeof next.backupBeforeRepair === 'boolean',
     '知识库配置无效'
   );
+  requireInput(next.storageMode === undefined || ['local', 'feishu', 'hybrid'].includes(next.storageMode), '存储模式无效');
+  if (Object.hasOwn(raw, 'feishuBase')) {
+    next.feishuBase = { ...DEFAULT_FEISHU_WORKSPACE_CONFIG, ...prev.feishuBase, ...validateFeishuWorkspaceConfig(raw.feishuBase) };
+  }
   next.gitSync = validateGitSync(
     raw.gitSync === undefined ? {} : raw.gitSync,
     prev.gitSync ?? DEFAULT_APP_SETTINGS['vault.config'].gitSync!
   );
   return next;
+}
+
+export function validateFeishuWorkspaceConfig(raw: unknown): Partial<FeishuWorkspaceConfig> {
+  requireInput(raw && typeof raw === 'object' && !Array.isArray(raw), '飞书配置无效');
+  for (const [key, value] of Object.entries(raw)) {
+    requireInput(Object.hasOwn(DEFAULT_FEISHU_WORKSPACE_CONFIG, key), '未知飞书配置项');
+    if (key === 'timeoutMs') {
+      requireInput(typeof value === 'number' && Number.isInteger(value) && value >= 3000 && value <= 30000);
+      continue;
+    }
+    requireInput(typeof value === 'string');
+    switch (key) {
+      case 'credentialSource': requireInput(['reuse_collector', 'dedicated'].includes(value)); break;
+      case 'authMode': requireInput(['app_credentials', 'user_token'].includes(value)); break;
+      case 'docContainerMode': requireInput(['folder', 'wiki'].includes(value)); break;
+      case 'baseUrl': requireInput(isSecureLink(value) && !/[?#]/.test(value), '请输入不含凭据和参数的 HTTPS 地址'); break;
+      case 'appId': requireInput(value.length <= 128); break;
+      case 'userTokenRef':
+      case 'appSecretRef': requireInput(SECRET_KEY_RE.test(value)); break;
+      case 'docTitlePrefix': requireInput(value.length <= 64 && !/[\r\n\0]/.test(value)); break;
+      default: requireInput(!value || /^[a-zA-Z0-9_-]{1,128}$/.test(value), '飞书标识格式无效');
+    }
+  }
+  return raw;
 }

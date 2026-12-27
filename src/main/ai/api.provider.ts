@@ -79,7 +79,7 @@ function normalizeBaseUrl(baseUrl: string, vendor: AiConfig['api']['vendor']): s
 }
 
 function buildOpenAiEndpoint(baseUrl: string, suffix: '/models' | '/chat/completions'): string {
-  return `${baseUrl.replace(/\/v1$/i, '')}/v1${suffix}`;
+  return `${/\/v\d+$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1`}${suffix}`;
 }
 
 function buildAnthropicEndpoint(baseUrl: string, suffix: '/models' | '/messages'): string {

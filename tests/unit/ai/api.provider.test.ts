@@ -112,6 +112,42 @@ describe('ApiProvider', () => {
     }
   });
 
+  it('preserves OpenAI-compatible API versions for Ark, BigModel, DashScope and standard OpenAI URLs', async () => {
+    const { db, secretStore } = await createSecretStore();
+    try {
+      await secretStore.setSecret('key.openai', 'fictional-test-key-123456');
+      const seen: string[] = [];
+      const provider = new ApiProvider(secretStore, {
+        fetch: vi.fn(async (url: string | URL | Request) => {
+          seen.push(String(url));
+          return new Response(JSON.stringify({ model: 'test-model', choices: [{ message: { content: 'ok' } }] }), { status: 200 });
+        }) as unknown as typeof fetch
+      });
+      const baseUrls = [
+        'https://ark.cn-beijing.volces.com/api/v3',
+        'https://open.bigmodel.cn/api/paas/v4',
+        'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        'https://api.openai.com',
+        'https://api.openai.com/v1'
+      ];
+      for (const baseUrl of baseUrls) {
+        await provider.generate(
+          { systemPrompt: 's', userPrompt: 'u' },
+          { vendor: 'openai', baseUrl, model: 'test-model', secretRef: 'key.openai' }
+        );
+      }
+      expect(seen).toEqual([
+        'https://ark.cn-beijing.volces.com/api/v3/chat/completions',
+        'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+        'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+        'https://api.openai.com/v1/chat/completions',
+        'https://api.openai.com/v1/chat/completions'
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
+
   it('redacts leaked API keys in HTTP error messages', async () => {
     const { db, secretStore } = await createSecretStore();
     try {
