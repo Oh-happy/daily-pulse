@@ -77,7 +77,7 @@ export default function Dashboard() {
           <div className="row" style={{ gap: 8 }}>
             <small>{new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}</small>
             <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
-              storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? 'Vault 已连接' : 'Vault 未配置'}</em>
+              storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? '知识库已连接' : '知识库未配置'}</em>
           </div>
           <h1>今日概览</h1>
         </div>

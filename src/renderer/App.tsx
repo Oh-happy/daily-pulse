@@ -16,8 +16,11 @@ import {
   LayoutGrid,
   PanelLeft,
   PenLine,
+  Pencil,
+  RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Target,
   WifiOff
 } from 'lucide-react';
@@ -128,31 +131,168 @@ const icons = [
   Target,
   Globe
 ];
-const navGroups = [
-  { id: 'reviews', title: '日常复盘', indices: [pages.indexOf(Dashboard), DAILY_PAGE_INDEX, MONTHLY_PAGE_INDEX] },
-  { id: 'planning', title: '规划与阅读', indices: [TODO_PAGE_INDEX, GOALS_PAGE_INDEX, BROWSER_PAGE_INDEX] },
-  { id: 'system', title: '系统与采集', indices: [pages.indexOf(Automations), pages.indexOf(Collectors)] }
-];
-const collapsedGroupsKey = 'dailyPulse.sidebar.collapsedGroups';
+const AUTOMATION_INDICES = [pages.indexOf(Automations), pages.indexOf(Collectors)];
+const PRIMARY_NAV_TOP = [pages.indexOf(Dashboard), DAILY_PAGE_INDEX, MONTHLY_PAGE_INDEX];
+const PRIMARY_NAV_BOTTOM = [TODO_PAGE_INDEX, GOALS_PAGE_INDEX, BROWSER_PAGE_INDEX];
+const ALL_NAV_INDICES = [...PRIMARY_NAV_TOP, ...PRIMARY_NAV_BOTTOM, ...AUTOMATION_INDICES];
+const automationExpandedKey = 'dailyPulse.sidebar.automationExpanded';
+const customMottoKey = 'dailyPulse.sidebar.customMotto';
 
-function readCollapsedGroups(): string[] {
+const DAILY_MOTTOS = [
+  '每天进步一点点，复利会替你说话。',
+  '记录不是为了回顾过去，而是为了看清方向。',
+  '把复杂的事做简单，把简单的事做持久。',
+  '慢一点没关系，只要方向对了就在变强。',
+  '今天的复盘，是明天最省力的捷径。',
+  '少即是多，先完成一件真正重要的事。',
+  '长期主义不是等待，而是每天都交付一点价值。',
+  '能写出来的思考，才真正属于你自己。',
+  '别和昨天的焦虑纠缠，去赢下今天的一小步。',
+  '把时间花在能产生积累的事情上。',
+  '行动是治愈内耗最好的解药。',
+  '专注当下这一小时，胜过空想一整天。',
+  '真正的成长，藏在每一次诚实的复盘里。',
+  '先跑通最小闭环，再持续打磨到极致。',
+  '保持好奇，保持耐心，保持输出。',
+  '每一次踩坑，记下来就变成了护城河。',
+  '不要高估一天的变化，也别低估一年的积累。',
+  '清晰的目标，能让一半的犹豫自动消失。',
+  '与其追赶别人的节奏，不如走稳自己的每一步。',
+  '好习惯不是靠意志力硬撑，而是靠系统托底。',
+  '今天种下的思考，终会在某天长成能力。',
+  '做难而正确的事，时间会站在你这边。',
+  '把零散的灵感收拢，让它长成自己的知识树。',
+  '完成比完美更重要，迭代比等待更有效。',
+  '每天留十分钟给自己，世界会安静很多。',
+  '看得见的进步，会给你源源不断的正反馈。',
+  '学会对不重要的事说不，才抓得住核心成果。',
+  '持续输入，更要持续沉淀和输出。',
+  '稳扎稳打的每一天，都在悄悄拉开差距。',
+  '愿你今天专注而从容，收获笃定的小确幸。'
+] as const;
+
+function mottoIndexForDay(day: string): number {
+  let hash = 0;
+  for (let i = 0; i < day.length; i += 1) {
+    hash = (hash * 31 + day.charCodeAt(i)) >>> 0;
+  }
+  return hash % DAILY_MOTTOS.length;
+}
+
+function readAutomationExpanded(): boolean {
   try {
-    const saved: unknown = JSON.parse(localStorage.getItem(collapsedGroupsKey) ?? '[]');
-    return Array.isArray(saved) ? navGroups.map(({ id }) => id).filter((id) => saved.includes(id)) : [];
+    return localStorage.getItem(automationExpandedKey) === '1';
   } catch {
-    return [];
+    return false;
   }
 }
 
-function Desktop() {
-  const [collapsedGroups, setCollapsedGroups] = useState(readCollapsedGroups);
-  function toggleGroup(id: string) {
-    const next = collapsedGroups.includes(id)
-      ? collapsedGroups.filter((key) => key !== id)
-      : [...collapsedGroups, id];
-    setCollapsedGroups(next);
+function readCustomMotto(): string {
+  try {
+    return localStorage.getItem(customMottoKey) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function DailyMottoCard({ day, mini }: { day: string; mini: boolean }) {
+  const [offset, setOffset] = useState(0);
+  const [custom, setCustom] = useState(readCustomMotto);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  if (mini) {
+    return (
+      <div className="row brand" title={custom || DAILY_MOTTOS[(mottoIndexForDay(day) + offset) % DAILY_MOTTOS.length]}>
+        <Activity />
+      </div>
+    );
+  }
+
+  const activeText = custom.trim() || DAILY_MOTTOS[(mottoIndexForDay(day) + offset) % DAILY_MOTTOS.length];
+
+  function saveDraft() {
+    const cleaned = draft.replace(/\s+/g, ' ').trim().slice(0, 60);
+    setCustom(cleaned);
+    setEditing(false);
     try {
-      localStorage.setItem(collapsedGroupsKey, JSON.stringify(next));
+      if (cleaned) localStorage.setItem(customMottoKey, cleaned);
+      else localStorage.removeItem(customMottoKey);
+    } catch {
+      // Storage is optional.
+    }
+  }
+
+  if (editing) {
+    return (
+      <div className="motto-card editing">
+        <input
+          autoFocus
+          value={draft}
+          maxLength={60}
+          placeholder="写一句座右铭（留空恢复每日轮换）"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              saveDraft();
+            } else if (e.key === 'Escape') {
+              setEditing(false);
+            }
+          }}
+          onBlur={saveDraft}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="motto-card">
+      <div className="motto-head">
+        <span className="motto-badge">
+          <Activity />
+          每日一句
+        </span>
+        <div className="motto-actions">
+          <button
+            type="button"
+            title="换一句"
+            aria-label="换一句每日励志"
+            onClick={() => {
+              if (custom) {
+                setCustom('');
+                try { localStorage.removeItem(customMottoKey); } catch { /* ignore */ }
+              }
+              setOffset((n) => (n + 1) % DAILY_MOTTOS.length);
+            }}
+          >
+            <RefreshCw />
+          </button>
+          <button
+            type="button"
+            title="自定义座右铭"
+            aria-label="自定义座右铭"
+            onClick={() => {
+              setDraft(custom);
+              setEditing(true);
+            }}
+          >
+            <Pencil />
+          </button>
+        </div>
+      </div>
+      <p className="motto-text">{activeText}</p>
+    </div>
+  );
+}
+
+function Desktop() {
+  const [automationOpen, setAutomationOpen] = useState(readAutomationExpanded);
+  function toggleAutomation() {
+    const next = !automationOpen;
+    setAutomationOpen(next);
+    try {
+      localStorage.setItem(automationExpandedKey, next ? '1' : '0');
     } catch {
       // Keep navigation usable when storage is unavailable.
     }
@@ -387,10 +527,7 @@ function Desktop() {
     >
       <div className={'shell ' + (hidden ? 'rail-hidden' : rail)}>
         <aside aria-hidden={hidden}>
-          <div className="row brand">
-            <Activity />
-            {!mini && 'DailyPulse'}
-          </div>
+          <DailyMottoCard day={day} mini={mini} />
           <button
             className="capture"
             title="随手记"
@@ -410,34 +547,30 @@ function Desktop() {
               </>
             )}
           </button>
-          <button
-            className="search-side"
-            title={`搜索所有记录（${mod}+K）`}
-            onClick={showSearch}
-          >
-            <Search />
-            {!mini && (
-              <>
-                搜索
-                <small>{mod}+K</small>
-              </>
-            )}
-          </button>
           <nav aria-label="工作区">
             <div className="nav-groups">
-              {mini ? navGroups.flatMap(({ indices }) => indices.map(navButton)) :
-                navGroups.map(({ id, title, indices }) => {
-                  const expanded = !collapsedGroups.includes(id);
-                  return (
-                    <div key={id} className="nav-group">
-                      <button className="nav-heading" aria-expanded={expanded} onClick={() => toggleGroup(id)}>
-                        {expanded ? <ChevronDown /> : <ChevronRight />}
-                        {title}
-                      </button>
-                      {expanded && indices.map(navButton)}
-                    </div>
-                  );
-                })}
+              {mini ? (
+                ALL_NAV_INDICES.map(navButton)
+              ) : (
+                <>
+                  <div className="nav-section">{PRIMARY_NAV_TOP.map(navButton)}</div>
+                  <div className="nav-divider" aria-hidden="true" />
+                  <div className="nav-section">{PRIMARY_NAV_BOTTOM.map(navButton)}</div>
+                  <div className="nav-divider" aria-hidden="true" />
+                  <div className="nav-group">
+                    <button
+                      className="nav-heading"
+                      aria-expanded={automationOpen || AUTOMATION_INDICES.includes(page)}
+                      onClick={toggleAutomation}
+                    >
+                      {automationOpen || AUTOMATION_INDICES.includes(page) ? <ChevronDown /> : <ChevronRight />}
+                      自动化与采集
+                    </button>
+                    {(automationOpen || AUTOMATION_INDICES.includes(page)) &&
+                      AUTOMATION_INDICES.map(navButton)}
+                  </div>
+                </>
+              )}
             </div>
             <div className="nav-settings">{navButton(SETTINGS_PAGE_INDEX)}</div>
           </nav>
@@ -507,15 +640,23 @@ function Desktop() {
             工作区 <ChevronRight />
             <b>{names[page]}</b>
             <span className="grow" />
-            <button title={'AI 对话（' + mod + '+J）'} onClick={globalChat}>问 AI</button>
+            <button
+              className="header-ai-btn"
+              title={'AI 复盘对话（' + mod + '+J）'}
+              onClick={globalChat}
+            >
+              <Sparkles />
+              问 AI
+              <small className="header-kbd">{mod}+J</small>
+            </button>
             <Action
-              className="search-trigger"
+              className="header-search-btn"
               title={`搜索所有记录（${mod}+K）`}
               run={showSearch}
             >
               <Search />
-              搜索
-              <small className="search-kbd">{mod}+K</small>
+              <span className="header-search-label">搜索记录…</span>
+              <small className="header-kbd">{mod}+K</small>
             </Action>
             {syncEnabled && sync && (
               <Action
@@ -542,9 +683,10 @@ function Desktop() {
               <em title={vault.feishuErrorMessage}>飞书双写 · {vault.feishuReady ? '就绪' : '待配置'}</em>
             </>}
             {storageMode === 'feishu' ? (
-              <Action run={storageSettings}>飞书基底 · {vault.feishuReady ? '已就绪' : '待配置'}</Action>
+              <Action className="header-vault-btn" run={storageSettings}>飞书基底 · {vault.feishuReady ? '已就绪' : '待配置'}</Action>
             ) : <Action
-              title={vault.vaultPath ?? '选择目录'}
+              className="header-vault-btn"
+              title={vault.vaultPath ?? '选择知识库文件夹'}
               run={() =>
                 vault.exists && vault.vaultPath
                   ? ipc(api.system.openPath(vault.vaultPath))
@@ -552,7 +694,7 @@ function Desktop() {
               }
             >
               <FolderOpen />
-              {vault.exists ? '打开 Vault' : '未连接'}
+              {vault.exists ? '打开知识库' : '选择知识库'}
             </Action>}
           </header>
           <div className="content">

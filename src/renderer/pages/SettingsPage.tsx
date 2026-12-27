@@ -1584,7 +1584,7 @@ function Desktop() {
           }}
         />
         <div className="row">
-          <Action run={choose}>选择 Vault</Action>
+          <Action run={choose}>选择知识库</Action>
           <Action disabled={!vault.exists} run={() => ipc(api.system.openPath(vault.vaultPath!))}>
             打开目录
           </Action>
