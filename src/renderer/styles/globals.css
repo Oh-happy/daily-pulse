@@ -187,6 +187,13 @@ aside {
   font-weight: 550;
   color: var(--text);
 }
+.motto-author {
+  display: block;
+  text-align: right;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: -2px;
+}
 .motto-card.editing input {
   width: 100%;
   padding: 6px 8px;

@@ -138,38 +138,38 @@ const ALL_NAV_INDICES = [...PRIMARY_NAV_TOP, ...PRIMARY_NAV_BOTTOM, ...AUTOMATIO
 const automationExpandedKey = 'dailyPulse.sidebar.automationExpanded';
 const customMottoKey = 'dailyPulse.sidebar.customMotto';
 
-const DAILY_MOTTOS = [
-  '每天进步一点点，复利会替你说话。',
-  '记录不是为了回顾过去，而是为了看清方向。',
-  '把复杂的事做简单，把简单的事做持久。',
-  '慢一点没关系，只要方向对了就在变强。',
-  '今天的复盘，是明天最省力的捷径。',
-  '少即是多，先完成一件真正重要的事。',
-  '长期主义不是等待，而是每天都交付一点价值。',
-  '能写出来的思考，才真正属于你自己。',
-  '别和昨天的焦虑纠缠，去赢下今天的一小步。',
-  '把时间花在能产生积累的事情上。',
-  '行动是治愈内耗最好的解药。',
-  '专注当下这一小时，胜过空想一整天。',
-  '真正的成长，藏在每一次诚实的复盘里。',
-  '先跑通最小闭环，再持续打磨到极致。',
-  '保持好奇，保持耐心，保持输出。',
-  '每一次踩坑，记下来就变成了护城河。',
-  '不要高估一天的变化，也别低估一年的积累。',
-  '清晰的目标，能让一半的犹豫自动消失。',
-  '与其追赶别人的节奏，不如走稳自己的每一步。',
-  '好习惯不是靠意志力硬撑，而是靠系统托底。',
-  '今天种下的思考，终会在某天长成能力。',
-  '做难而正确的事，时间会站在你这边。',
-  '把零散的灵感收拢，让它长成自己的知识树。',
-  '完成比完美更重要，迭代比等待更有效。',
-  '每天留十分钟给自己，世界会安静很多。',
-  '看得见的进步，会给你源源不断的正反馈。',
-  '学会对不重要的事说不，才抓得住核心成果。',
-  '持续输入，更要持续沉淀和输出。',
-  '稳扎稳打的每一天，都在悄悄拉开差距。',
-  '愿你今天专注而从容，收获笃定的小确幸。'
-] as const;
+const DAILY_MOTTOS: readonly { text: string; author: string }[] = [
+  { text: '千里之行，始于足下。', author: '老子' },
+  { text: '不积跬步，无以至千里；不积小流，无以成江海。', author: '荀子' },
+  { text: '吾日三省吾身。', author: '曾子' },
+  { text: '知行合一，致良知。', author: '王阳明' },
+  { text: '物来顺应，未来不迎，当时不杂，既过不恋。', author: '曾国藩' },
+  { text: '路漫漫其修远兮，吾将上下而求索。', author: '屈原' },
+  { text: '博观而约取，厚积而薄发。', author: '苏轼' },
+  { text: '学而不思则罔，思而不学则殆。', author: '孔子' },
+  { text: '业精于勤，荒于嬉；行成于思，毁于随。', author: '韩愈' },
+  { text: '苟日新，日日新，又日新。', author: '《礼记·大学》' },
+  { text: '每天醒来都比前一天更聪明一点点。', author: '查理·芒格' },
+  { text: '凡事预则立，不预则废。', author: '《礼记·中庸》' },
+  { text: '未经审视的人生不值得过。', author: '苏格拉底' },
+  { text: '卓越不是一种行为，而是一种习惯。', author: '亚里士多德' },
+  { text: '效率是把事情做对，效能是做对的事情。', author: '彼得·德鲁克' },
+  { text: '种一棵树最好的时间是十年前，其次是现在。', author: '丹比萨·莫约' },
+  { text: '持续做正确的事，时间就是你最好的朋友。', author: '沃伦·巴菲特' },
+  { text: '日拱一卒，功不唐捐。', author: '胡适' },
+  { text: '读书破万卷，下笔如有神。', author: '杜甫' },
+  { text: '纸上得来终觉浅，绝知此事要躬行。', author: '陆游' },
+  { text: '世上本没有路，走的人多了，也便成了路。', author: '鲁迅' },
+  { text: '非淡泊无以明志，非宁静无以致远。', author: '诸葛亮' },
+  { text: '合抱之木，生于毫末；九层之台，起于累土。', author: '老子' },
+  { text: '人无远虑，必有近忧。', author: '孔子' },
+  { text: '既然选择了远方，便只顾风雨兼程。', author: '汪国真' },
+  { text: '把精力集中在少数真正重要的事情上。', author: '史蒂夫·乔布斯' },
+  { text: '一个人能走多远，取决于他每天如何对待小事。', author: '稻盛和夫' },
+  { text: '你无法管理你无法衡量的东西。', author: '彼得·德鲁克' },
+  { text: '今天的准备，决定明天的从容。', author: '本杰明·富兰克林' },
+  { text: '凡是过去，皆为序章。', author: '莎士比亚' }
+];
 
 function mottoIndexForDay(day: string): number {
   let hash = 0;
@@ -201,15 +201,18 @@ function DailyMottoCard({ day, mini }: { day: string; mini: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
 
+  const dailyQuote = DAILY_MOTTOS[(mottoIndexForDay(day) + offset) % DAILY_MOTTOS.length];
+
   if (mini) {
     return (
-      <div className="row brand" title={custom || DAILY_MOTTOS[(mottoIndexForDay(day) + offset) % DAILY_MOTTOS.length]}>
+      <div className="row brand" title={custom || `${dailyQuote.text} —— ${dailyQuote.author}`}>
         <Activity />
       </div>
     );
   }
 
-  const activeText = custom.trim() || DAILY_MOTTOS[(mottoIndexForDay(day) + offset) % DAILY_MOTTOS.length];
+  const activeText = custom.trim() || dailyQuote.text;
+  const activeAuthor = custom.trim() ? '' : dailyQuote.author;
 
   function saveDraft() {
     const cleaned = draft.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -282,6 +285,7 @@ function DailyMottoCard({ day, mini }: { day: string; mini: boolean }) {
         </div>
       </div>
       <p className="motto-text">{activeText}</p>
+      {activeAuthor && <small className="motto-author">—— {activeAuthor}</small>}
     </div>
   );
 }
