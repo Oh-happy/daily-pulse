@@ -133,7 +133,7 @@ it('broadcasts note CRUD to desktop and phone and emits real-time generation eve
  await once(ws,'open')
  expect(ws.protocol).toBe('dailypulse.v1')
  const note=await (await send('/notes','POST',{content:'hello',noteDate:day})).json()
- expect((await send('/notes/'+note.id,'PATCH',{content:'hi'})).status).toBe(200)
+ expect((await send('/notes/'+note.id,'PATCH',{content:'hi',updatedAt:note.updatedAt})).status).toBe(200)
  expect(await (await send('/notes?date='+day)).json()).toMatchObject([{content:'hi'}])
  await send('/notes/'+note.id,'DELETE')
  expect(services.onNotesChanged).toHaveBeenCalledTimes(3)
@@ -151,4 +151,21 @@ it('broadcasts note CRUD to desktop and phone and emits real-time generation eve
  await bridge.revoke()
  await closed
  expect((await send('/notes?date='+day)).status).toBe(401)
+})
+
+it('only patches changed note fields and rejects redacted or stale writes',async()=>{
+ const {mobileNotePatch}=await import('@shared/mobile-note')
+ const original=await services.notesRepo.create({content:'token=private-value',noteDate:day,category:'idea'})
+ const path='/notes/'+original.id
+ const visible={...original,content:'token=[REDACTED]'}
+ const patch=mobileNotePatch(visible,{...visible,category:'memo',tags:['tag']})
+ expect(patch).toEqual({updatedAt:original.updatedAt,category:'memo',tags:['tag']})
+ expect((await send(path,'PATCH',{...patch,content:visible.content})).status).toBe(403)
+ expect((await send(path,'PATCH',patch)).status).toBe(200)
+ expect(services.notesRepo.getById(original.id)?.content).toBe(original.content)
+ const current=services.notesRepo.getById(original.id)!
+ await services.notesRepo.update(original.id,{content:'desktop'})
+ expect((await send(path,'PATCH',{content:'old',updatedAt:current.updatedAt})).status).toBe(409)
+ expect((await send(path,'PATCH',{content:'old'})).status).toBe(400)
+ expect(services.notesRepo.getById(original.id)?.content).toBe('desktop')
 })

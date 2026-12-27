@@ -21,24 +21,35 @@ last_user_sha256 AS lastUserSha256,
 last_synced_at AS lastSyncedAt,
 created_at AS createdAt,
 updated_at AS updatedAt FROM feishu_doc_mappings`;
+// Schema v3 has a single container_token field. Store wiki space + parent
+// together. A legacy bare space ID cannot establish which parent was used.
+function decode(row: Mapping): Mapping {
+  if (row.containerType !== 'wiki' || !row.containerToken.startsWith('[')) return row;
+  try {
+    const tuple = JSON.parse(row.containerToken);
+    if (Array.isArray(tuple) && tuple.length === 2 && tuple.every(v => typeof v === 'string')) {
+      return {...row, containerToken: tuple[0], wikiParentNodeToken: tuple[1]};
+    }
+  } catch { /* Unverified legacy mapping. */ }
+  return row;
+}
 export class FeishuDocMappingsRepository {
   constructor(private db: DailyPulseDatabase) {}
   getByPeriod(kind: Kind, key: string) {
-    return (
-      this.db.get<Mapping>(select + ' WHERE period_type=? AND period_key=?', [kind, key]) ?? null
-    );
+    const row = this.db.get<Mapping>(select + ' WHERE period_type=? AND period_key=?', [kind, key]);
+    return row ? decode(row) : null;
   }
   listByType(kind: Kind, limit = 500) {
     return this.db.all<Mapping>(select + ' WHERE period_type=? ORDER BY period_key DESC LIMIT ?', [
       kind,
       limit
-    ]);
+    ]).map(decode);
   }
   listDailyByMonth(month: string) {
     return this.db.all<Mapping>(
       select + " WHERE period_type='daily' AND period_key LIKE ? ORDER BY period_key ASC",
       [month + '-%']
-    );
+    ).map(decode);
   }
   async deleteByPeriod(kind: Kind, key: string) {
     if (!this.getByPeriod(kind, key)) return false;
@@ -73,7 +84,9 @@ updated_at=excluded.updated_at`,
         input.documentUrl,
         input.title,
         input.containerType,
-        input.containerToken,
+        input.containerType === 'wiki' && input.wikiParentNodeToken != null
+          ? JSON.stringify([input.containerToken, input.wikiParentNodeToken])
+          : input.containerToken,
         input.wikiNodeToken,
         input.lastRevisionId,
         input.lastAiSha256,

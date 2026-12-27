@@ -1,4 +1,22 @@
 export const IPC_CHANNELS = {
+  READING_SUMMARIZE_ARTICLE: 'reading:summarizeArticle',
+  REVIEW_CHAT_OPEN: 'reviewChat:open',
+  REVIEW_CHAT_SEND: 'reviewChat:send',
+  REVIEW_CHAT_CANCEL: 'reviewChat:cancel',
+  REVIEW_CHAT_APPLY: 'reviewChat:apply',
+  // Sandboxed in-app Chromium browser
+  BROWSER_GET_STATE: 'browser:getState',
+  BROWSER_OPEN_URL: 'browser:openUrl',
+  BROWSER_ACTIVATE_TAB: 'browser:activateTab',
+  BROWSER_CLOSE_TAB: 'browser:closeTab',
+  BROWSER_NAVIGATE: 'browser:navigate',
+  BROWSER_GO_BACK: 'browser:goBack',
+  BROWSER_GO_FORWARD: 'browser:goForward',
+  BROWSER_RELOAD: 'browser:reload',
+  BROWSER_STOP: 'browser:stop',
+  BROWSER_CAPTURE_PAGE: 'browser:capturePage',
+  BROWSER_SET_BOUNDS: 'browser:setBounds',
+  BROWSER_STATE_CHANGED: 'browser:stateChanged',
   // Feishu Workspace Backend (v1.2 Task 8C)
   MOBILE_BRIDGE_GET_STATUS: 'mobileBridge:getStatus',
   MOBILE_BRIDGE_START: 'mobileBridge:start',

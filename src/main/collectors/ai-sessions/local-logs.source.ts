@@ -80,6 +80,7 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
     ? dirname(dirname(parent)) : parent;
   let id = source === 'orca' ? basename(sessionDir) : basename(path, extname(path));
   const start = Date.parse(range.startIso), end = Date.parse(range.endIso);
+  const anonymousTitle = source + ' 会话';
   let title = '', model = '', cwd = '', summary = '', messages = 0, cost = 0;
   let timestamp = modified.toISOString();
   const desktop = desktopSources.has(source);
@@ -94,7 +95,7 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
     id = typeof row.sessionId === 'string' ? row.sessionId : typeof row.id === 'string' ? row.id : id;
     model = typeof row.model === 'string' ? row.model : '';
     const body = extractText(row.messages ?? row.content ?? row.text ?? row.summary);
-    if (!title && body) title = body.slice(0, 200);
+    if (!title && body) title = maxChars ? body.slice(0, 200) : anonymousTitle;
     if (body) {
       messages = Array.isArray(row.messages) ? row.messages.length : 1;
       summary = body.slice(0, maxChars);
@@ -129,12 +130,12 @@ async function parse(path: string, source: Source, modified: Date, range: Collec
           if (role === 'assistant') {
             if (maxChars && body.trim()) summary = body.slice(0, maxChars);
           } else if (!title && body) {
-            title = body.slice(0, 200);
+            title = maxChars ? body.slice(0, 200) : anonymousTitle;
             timestamp = new Date(when).toISOString();
           }
         } else if (desktop && !title) {
           const body = extractText(row);
-          if (body) title = body.slice(0, 200);
+          if (body) title = maxChars ? body.slice(0, 200) : anonymousTitle;
         }
       } catch { malformed = true; }
     }

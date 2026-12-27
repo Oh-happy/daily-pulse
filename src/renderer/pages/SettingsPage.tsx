@@ -18,7 +18,7 @@ import {
   type PromptsConfig,
   type SystemConfig
 } from '@shared/types';
-import { AI_SERVICE_PRESETS } from '@shared/constants/ai-presets';
+import { AI_SERVICE_PRESETS, changeApiDestination } from '@shared/constants/ai-presets';
 import { DEFAULT_APP_SETTINGS, DEFAULT_VAULT_GIT_SYNC_CONFIG } from '@shared/constants/defaults';
 import {
   Action,
@@ -168,7 +168,7 @@ function createProfileDraft(provider: AiProviderKind, id?: string): AiModelProfi
           vendor: 'openai',
           baseUrl: urls.openai,
           model: 'gpt-4o-mini',
-          secretRef: `ai.profile.${profileId}`
+          secretRef: `ai.profile.${crypto.randomUUID()}`
         },
         createdAt: now,
         updatedAt: now
@@ -323,6 +323,16 @@ function Engine() {
       return [...profiles, updated];
     }
     return profiles.map((p, i) => (i === idx ? updated : p));
+  }
+
+  function editApi(next: Extract<AiModelProfile, { provider: 'api' }>) {
+    if (draft?.provider !== 'api') return;
+    const api = changeApiDestination(draft.api, next.api);
+    setDraft({ ...next, api });
+    setModels([]);
+    if (api.secretRef !== draft.api.secretRef) {
+      setMessage('服务商或地址已变更，已隔离原密钥。请重新填写并保存 API Key。');
+    }
   }
 
   async function saveDraft(actionType: 'save' | 'test' | 'list' | 'detect_magpie' | 'detect_cc' | 'import_cc') {
@@ -743,7 +753,7 @@ function Engine() {
               set={(nextProvider) => {
                 setDraft(switchProfileProvider(draft, nextProvider));
                 setModels([]);
-                setMessage('');
+                setMessage(nextProvider === 'api' ? '请重新填写并保存 API Key。' : '');
               }}
             />
           </div>
@@ -955,11 +965,7 @@ function Engine() {
             <>
               <AiServicePresetPicker
                 draft={draft}
-                onChange={(next) => {
-                  setDraft(next);
-                  setModels([]);
-                  setMessage('已填入服务商预设，可按需修改后保存档案');
-                }}
+                onChange={editApi}
               />
               <div className="row end">
                 <Pick
@@ -967,7 +973,7 @@ function Engine() {
                   options={vendors}
                   value={draft.api.vendor}
                   set={(vendor) =>
-                    setDraft({
+                    editApi({
                       ...draft,
                       api: {
                         ...draft.api,
@@ -982,7 +988,7 @@ function Engine() {
                 <Field
                   label="Base URL"
                   value={draft.api.baseUrl}
-                  set={(baseUrl) => setDraft({ ...draft, api: { ...draft.api, baseUrl } })}
+                  set={(baseUrl) => editApi({ ...draft, api: { ...draft.api, baseUrl } })}
                 />
               </div>
               <Secret name={`API Key（槽位 ${draft.api.secretRef}）`} key={draft.api.secretRef} id={draft.api.secretRef} />
@@ -1037,7 +1043,7 @@ function Engine() {
                   <Action run={() => {
                     setDraft(switchProfileProvider(draft, 'api'));
                     setModels([]);
-                    setMessage('');
+                    setMessage('请重新填写并保存 API Key。');
                   }}>切换到自定义 API</Action>
                 </div>
                 <span>如需使用 {CLI_TOOL_NAMES[draft.cli.tool]} CLI，请在终端运行</span>

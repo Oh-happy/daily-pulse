@@ -33,6 +33,38 @@ import type {
 
 const roadmapListeners = new Set<(before: string, after: string) => void>();
 const api: DailyPulseApi = {
+  reading: {
+    summarizeArticle: input => ipcRenderer.invoke(IPC_CHANNELS.READING_SUMMARIZE_ARTICLE, input)
+  },
+  reviewChat: {
+    onOpen: listener => {
+      const open = () => listener();
+      ipcRenderer.on(IPC_CHANNELS.REVIEW_CHAT_OPEN, open);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.REVIEW_CHAT_OPEN, open);
+    },
+    send: input => ipcRenderer.invoke(IPC_CHANNELS.REVIEW_CHAT_SEND, input),
+    cancel: () => ipcRenderer.invoke(IPC_CHANNELS.REVIEW_CHAT_CANCEL),
+    apply: input => ipcRenderer.invoke(IPC_CHANNELS.REVIEW_CHAT_APPLY, input)
+  },
+  browser: {
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GET_STATE),
+    openUrl: (url, options) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_OPEN_URL, url, options),
+    activateTab: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_ACTIVATE_TAB, tabId),
+    closeTab: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLOSE_TAB, tabId),
+    navigate: (tabId, url) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_NAVIGATE, tabId, url),
+    goBack: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GO_BACK, tabId),
+    goForward: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GO_FORWARD, tabId),
+    reload: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_RELOAD, tabId),
+    stop: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_STOP, tabId),
+    capturePage: (tabId, maxChars) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CAPTURE_PAGE, tabId, maxChars),
+    setBounds: (bounds) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SET_BOUNDS, bounds),
+    onStateChanged: (listener) => {
+      const wrapped = (_event: IpcRendererEvent, state: import('@shared/types').BrowserState) => listener(state);
+      ipcRenderer.on(IPC_CHANNELS.BROWSER_STATE_CHANGED, wrapped);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_STATE_CHANGED, wrapped);
+    }
+  },
   mobileBridge: {
     getStatus: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_GET_STATUS, ...args),
     start: (...args) => ipcRenderer.invoke(IPC_CHANNELS.MOBILE_BRIDGE_START, ...args),

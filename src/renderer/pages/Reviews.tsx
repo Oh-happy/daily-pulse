@@ -1,3 +1,4 @@
+import { ReadingLibrary } from '../components/ReadingLibrary';
 import { useState, useEffect, useRef } from 'react';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { GrowthMilestoneStatus } from '@shared/types';
@@ -158,7 +159,7 @@ function Review({
   focusQuery?: string;
   focusToken?: number;
 }) {
-  const { day, version, vault, storageMode, storageReady } = useSpace();
+  const { day, version, vault, storageMode, storageReady, openChat } = useSpace();
   const cloud = storageMode === 'feishu';
   const hybrid = storageMode === 'hybrid';
   const [period, change] = useState(focusPeriod ?? (monthly ? day.slice(0, 7) : day)),
@@ -245,6 +246,9 @@ function Review({
               value={period}
               onChange={(e) => choose(e.target.value)}
             />
+            <button disabled={!storageReady} onClick={() => openChat({
+              scene:kind, key:period, title:period + (monthly ? ' · 月度成长' : ' · 每日总结')
+            })}>AI 复盘对话</button>
             <Generate
               kind={kind}
               period={period}
@@ -269,14 +273,15 @@ function Review({
       )}
       {monthly && (
         <Tabs
-          items={['月度大总结', '成长里程碑档案', '未来计划路线图']}
+          items={['月度大总结', '成长里程碑档案', '未来计划路线图', '好文精读']}
           index={tab}
           set={(n) => {
             if (n !== tab && canLeave()) { setFocus({}); select(n); }
           }}
         />
       )}
-      {!storageReady && tab === 0 ? (
+      {tab === 3 ? (vault.exists ? <ReadingLibrary /> : <small>连接本地知识库后可查看好文精读。</small>) :
+       !storageReady && tab === 0 ? (
         <small>连接知识库后可编辑。</small>
       ) : tab === 0 ? (
         <div className={monthly || !showHistory ? 'stack' : 'review'}>

@@ -1,3 +1,4 @@
+import { parseReadingMarkdown } from '@shared/reading';
 import type { GrowthMilestone, QuickNote } from '@shared/types';
 import type { GoalItem } from './goals';
 import { tasks as parseRoadmapTasks } from './roadmap';
@@ -9,6 +10,7 @@ export type SearchCategory =
   | 'roadmap'
   | 'todo'
   | 'goals'
+  | 'reading'
   | 'milestones';
 
 export const SEARCH_CATEGORIES: readonly SearchCategory[] = [
@@ -18,6 +20,7 @@ export const SEARCH_CATEGORIES: readonly SearchCategory[] = [
   'roadmap',
   'todo',
   'goals',
+  'reading',
   'milestones'
 ];
 
@@ -28,6 +31,7 @@ export const SEARCH_CATEGORY_LABELS: Record<SearchCategory, string> = {
   roadmap: '路线图',
   todo: '待办事项',
   goals: '目标与计划',
+  reading: '好文精读',
   milestones: '成长里程碑'
 };
 
@@ -53,6 +57,7 @@ export type SearchTarget =
   | { kind: 'archive' }
   | { kind: 'roadmap' }
   | { kind: 'todo'; date: string | null; index: number }
+  | { kind: 'reading'; url: string }
   | { kind: 'goals'; goalId: string }
   | { kind: 'milestones'; month: string };
 
@@ -62,6 +67,7 @@ export interface SearchSourceDocuments {
   /** 月报（Monthly/YYYY-MM.md）：periodKey + 原始 Markdown */
   monthly: { periodKey: string; content: string }[];
   notes: QuickNote[];
+  readingMarkdown?: string;
   archiveMarkdown?: string;
   roadmapMarkdown: string | null | undefined;
   goals: GoalItem[];
@@ -322,6 +328,11 @@ export function indexDocuments(documents: SearchInputDocuments): IndexedRecord[]
     add({ id: 'todo:' + task.index, category: 'todo', title: task.displayName, subtitle,
       date: task.dueDate, target: { kind: 'todo', date: task.dueDate ?? null, index: task.index } },
       task.displayName + ' · ' + subtitle);
+  }
+  for (const item of parseReadingMarkdown(documents.readingMarkdown ?? '')) {
+    add({ id: 'reading:' + item.id, category: 'reading', title: item.title, date: item.date,
+      subtitle: item.tags.join(' · '), target: {kind:'reading', url:item.url} },
+      [item.url, ...item.tags, ...item.summaryPoints, item.note].join(' '));
   }
   for (const goal of documents.goals ?? []) {
     const status = goal.status === 'completed' ? '已达成' : goal.status === 'paused' ? '已暂停' : '进行中';

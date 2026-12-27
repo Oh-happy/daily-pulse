@@ -480,7 +480,8 @@ export class VaultManager {
   async writeAiZone(
     kind: 'daily' | 'monthly',
     periodKey: string,
-    aiMarkdown: string
+    aiMarkdown: string,
+    expectedSha256?: string | null
   ): Promise<{
     filePath: string;
     relativePath: string;
@@ -497,6 +498,10 @@ export class VaultManager {
         ? await fs.promises.readFile(filePath, 'utf8')
         : null;
 
+      if (expectedSha256 !== undefined &&
+          expectedSha256 !== (existingRaw === null ? null : computeSha256(existingRaw))) {
+        throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT, '报告已更改，请重新打开对话。', { relativePath });
+      }
       let result: DualZoneReplaceResult;
       try {
         result = replaceAiZone(existingRaw, aiMarkdown, { kind, periodKey });
@@ -509,8 +514,11 @@ export class VaultManager {
       }
 
       const sha256 = computeSha256(result.content);
-      const { mtimeMs } = await atomicWriteFile(filePath, result.content, () =>
-        this.onSelfWrite?.(relativePath, sha256)
+      const { mtimeMs } = await atomicWriteFile(
+        filePath,
+        result.content,
+        () => this.onSelfWrite?.(relativePath, sha256),
+        expectedSha256 === null
       );
       this.onCommitted?.({ relativePath, sha256, mtimeMs });
 
@@ -693,5 +701,27 @@ export class VaultManager {
     const backupPath = this.resolveSafePath(backupRel);
     await atomicWriteFile(backupPath, originalContent);
     return backupPath;
+  }
+}
+
+export async function initializeDefaultVault(
+  options: Parameters<typeof resolveDefaultVaultPath>[0] = {},
+  prepare = async (root: string) => {
+    await fs.promises.mkdir(root, {recursive: true});
+    await new VaultManager(() => root).ensureVaultStructure();
+    // A pre-existing directory can be readable but not writable.
+    const probe = await fs.promises.mkdtemp(path.join(root, '.write-test-'));
+    await fs.promises.rmdir(probe);
+  }
+) {
+  const preferred = resolveDefaultVaultPath(options);
+  try {
+    await prepare(preferred);
+    return preferred;
+  } catch (error) {
+    const fallback = resolveDefaultVaultPath({...options, existsSync: () => false});
+    if (fallback === preferred) throw error;
+    await prepare(fallback);
+    return fallback;
   }
 }

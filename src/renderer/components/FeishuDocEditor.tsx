@@ -5,9 +5,10 @@ import { unwrapIpcResult } from '../lib/ipc-client';
 import { Markdown } from './Markdown';
 
 export function CloudLink({ url, table = false }: { url?: string | null; table?: boolean }) {
+  const { openBrowser } = useSpace();
   if (!isSecureLink(url)) return null;
   return (
-    <Action run={() => ipc(api.system.openExternal(url))}>
+    <Action run={() => openBrowser(url)}>
       {table ? '在飞书多维表格中打开' : '在飞书中打开'}
     </Action>
   );

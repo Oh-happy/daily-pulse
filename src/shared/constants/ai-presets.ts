@@ -23,3 +23,16 @@ export const AI_SERVICE_PRESETS: readonly AiServicePreset[] = [
   { id: 'gemini', label: 'Google Gemini', vendor: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com', model: 'gemini-2.5-flash', modelHint: '例如 gemini-2.5-flash' },
   { id: 'ollama', label: '本机 Ollama', vendor: 'ollama', baseUrl: 'http://127.0.0.1:11434', model: 'qwen2.5:14b', modelHint: '例如 qwen2.5:14b' }
 ];
+
+export function apiDestination(api: ApiProviderConfig) {
+  try {
+    return api.vendor + ':' + new URL(api.baseUrl).origin;
+  } catch {
+    return api.vendor + ':invalid:' + api.baseUrl;
+  }
+}
+
+export function changeApiDestination(previous: ApiProviderConfig, next: ApiProviderConfig) {
+  if (apiDestination(previous) === apiDestination(next)) return next;
+  return { ...next, secretRef: 'ai.profile.' + crypto.randomUUID(), authHeaderMode: undefined };
+}

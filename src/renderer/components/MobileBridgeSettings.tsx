@@ -1,7 +1,7 @@
 import {useState,useEffect} from 'react'
 import type {MobileBridgeStatus,MobilePairingPayload,MobileDeviceRecord,MobileBindMode} from '@shared/types'
 import {api,ipc,Action,report,stamp} from './ui'
-import {qrSvg} from '../lib/qr-svg'
+import {pairingQr} from '../lib/qr-svg'
 
 export function MobileBridgeSettings(){
  const bridge=api.mobileBridge
@@ -44,9 +44,9 @@ export function MobileBridgeSettings(){
  <Action run={async()=>{
  setPair(undefined)
  const next=await ipc(bridge.createPairingCode(url.trim().replace(/\/$/,'')))
- setQr(qrSvg(next.url));setPair(next);await refresh()
+ setPair(next);setQr(pairingQr(next.url));await refresh()
  }}>生成配对二维码</Action></div>
- {pair&&<div><img width={245} height={245} alt="手机扫码配对" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr)}/><p>核对码 <b>{pair.confirmationCode}</b> · 5 分钟内单次有效，请勿分享</p><input readOnly value={pair.pairCode} onFocus={e=>e.target.select()} aria-label="手动配对码"/></div>}</>}
+ {pair&&<div>{qr?<img width={245} height={245} alt="手机扫码配对" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(qr)}/>:<p>无法生成二维码，请在手机打开连接地址并输入手动配对码。</p>}<p>核对码 <b>{pair.confirmationCode}</b> · 5 分钟内单次有效，请勿分享</p><input readOnly value={pair.pairCode} onFocus={e=>e.target.select()} aria-label="手动配对码"/></div>}</>}
  <div className="row"><h3>已配对手机</h3><Action run={refresh}>刷新</Action><Action run={async()=>{if(confirm('吊销所有手机和待用配对码？')){await ipc(bridge.revokeAllDevices());setPair(undefined);await refresh()}}}>吊销全部</Action></div>
  {devices.map(d=><div className="row" key={d.id}><b>{d.deviceName}</b> {d.lastIp} · 最近 {stamp(d.lastSeenAt)} <Action run={async()=>{await ipc(bridge.revokeDevice(d.id));await refresh()}}>吊销</Action></div>)}
  </section>

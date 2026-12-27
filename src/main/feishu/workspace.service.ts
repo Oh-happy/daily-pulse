@@ -187,8 +187,10 @@ export class FeishuWorkspaceService {
     });
   }
   listDocs(kind: Kind): FeishuDocListItem[] {
+    const docs = this.docs();
     return this.repo
       .listByType(kind)
+      .filter(m => docs.matchesContainer(m))
       .map(
         ({
           periodType,
@@ -210,7 +212,8 @@ export class FeishuWorkspaceService {
       );
   }
   listDailyByMonth(month: string) {
-    return this.repo.listDailyByMonth(month);
+    const docs = this.docs();
+    return this.repo.listDailyByMonth(month).filter(m => docs.matchesContainer(m));
   }
   readDoc(kind: Kind, key: string, signal?: AbortSignal) {
     return this.docs(signal).readDoc(kind, key);
@@ -218,11 +221,11 @@ export class FeishuWorkspaceService {
   saveUserZone(kind: Kind, key: string, s: string, revision?: number) {
     return this.docs().writeUserZone(kind, key, s, revision);
   }
-  writeDailyAiZone(key: string, s: string, signal?: AbortSignal) {
-    return this.docs(signal).writeAiZone('daily', key, s);
+  writeDailyAiZone(key: string, s: string, signal?: AbortSignal, expected?: number | null) {
+    return this.docs(signal).writeAiZone('daily', key, s, expected);
   }
-  writeMonthlyAiZone(key: string, s: string, signal?: AbortSignal) {
-    return this.docs(signal).writeAiZone('monthly', key, s);
+  writeMonthlyAiZone(key: string, s: string, signal?: AbortSignal, expected?: number | null) {
+    return this.docs(signal).writeAiZone('monthly', key, s, expected);
   }
   upsertMilestone(m: GrowthMilestone, date: string) {
     return this.tables().upsertMilestone(m, date);

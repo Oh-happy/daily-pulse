@@ -102,6 +102,8 @@ export interface WorkspaceValue {
   openDaily?: (date: string, query?: string) => void;
   openMonthly?: (month?: string, query?: string, section?: string) => void;
   openGoals?: (goalId?: string) => void;
+  openChat: (target: import('./ReviewChatDrawer').ChatTarget) => void;
+  openBrowser: (url: string) => void;
   choose: () => Promise<void>;
   day: string;
 }
@@ -131,6 +133,7 @@ export function Action({
   }, []);
   return (
     <button
+      type="button"
       title={title}
       className={className}
       disabled={disabled || busy}

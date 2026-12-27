@@ -196,3 +196,12 @@ export function feishuBlocksToMarkdown(
       isSecureLink(url) ? all : label
     );
 }
+
+export function canRewriteUserBlock(block: FeishuDocxBlock): boolean {
+  if (block.children?.length) return false;
+  if (block.block_type === 22) return true;
+  const value = block[keys[block.block_type]] as Text | undefined;
+  return !!value && Array.isArray(value.elements) &&
+    value.elements.every(element => typeof element?.text_run?.content === 'string' &&
+      Object.keys(element).every(key => key === 'text_run'));
+}

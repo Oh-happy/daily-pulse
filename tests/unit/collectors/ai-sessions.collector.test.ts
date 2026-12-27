@@ -173,3 +173,24 @@ it('bounds Orca traversal and rows, retains target-day replies across later writ
     expect(out.warnings).toHaveLength(2);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
+
+it('omits local message bodies from titles, summaries and model context when snippets are disabled', async () => {
+  const {buildDailyContext} = await import('@main/pipeline/context-builder');
+  const root = mkdtempSync(resolve('tests/session-'));
+  try {
+    const file = join(root,'conversation.jsonl');
+    writeFileSync(file, JSON.stringify({role:'user',content:'private-body'})+'\n'+JSON.stringify({role:'assistant',content:'private-reply'}));
+    const time = new Date(range.startIso);
+    utimesSync(file,time,time);
+    const out = await new AiSessionsCollector().collect(range,{
+      ...config,useMagpie:false,enableLocalLogFallback:true,fetchTranscriptSnippets:false,
+      localSources:{...AI_SESSION_LOCAL_SOURCES,
+        ...Object.fromEntries(Object.keys(AI_SESSION_LOCAL_SOURCES).map(key=>[key,false])),claudeCode:true},
+      customLogPaths:{claudeCode:root}
+    },signal);
+    expect(out.items.some(item=>item.title==='claudeCode 会话')).toBe(true);
+    expect(JSON.stringify(out.items)).not.toContain('private-');
+    const context = buildDailyContext({targetDate:range.targetDate,snapshots:[out],quickNotes:[],roadmap:null});
+    expect(context.collectedContext).not.toContain('private-');
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});

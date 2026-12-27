@@ -1037,3 +1037,23 @@ it('explains the extra Feishu webhook protocol requirement and reads legacy sett
     ...feishu, caldavEnabled: false, extraWebhookUrls: [], localExportDirs: []
   });
 });
+
+it('isolates keys on provider or origin changes before listing or testing models', async () => {
+  const { changeApiDestination } = await import('@shared/constants/ai-presets');
+  const { validateAiConfig } = await import('@main/ipc/settings.ipc');
+  const { ApiProvider } = await import('@main/ai/api.provider');
+  const prev = structuredClone(DEFAULT_APP_SETTINGS['ai.config']);
+  const old = prev.api;
+  const fetch = vi.fn();
+  const getSecret = vi.fn(async (ref: string) => ref === old.secretRef ? 'old-key' : null);
+  const provider = new ApiProvider({getSecret} as unknown as ConstructorParameters<typeof ApiProvider>[0],{fetch});
+  for (const next of [{...old,baseUrl:'https://other.example/v1'}, {...old,vendor:'anthropic' as const}]) {
+    expect(() => validateAiConfig({api:next}, prev)).toThrow(/密钥/);
+    const isolated = changeApiDestination(old, next);
+    expect(isolated.secretRef).not.toBe(old.secretRef);
+    await expect(provider.listModels(isolated)).rejects.toThrow(/API Key/);
+    expect((await provider.testConnection(isolated)).ok).toBe(false);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(changeApiDestination(old,{...old,baseUrl:new URL('/v2',old.baseUrl).href}).secretRef).toBe(old.secretRef);
+});

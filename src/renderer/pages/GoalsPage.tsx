@@ -276,6 +276,7 @@ function GoalCard({
   onAddStep: (goalId: string, text: string) => Promise<boolean>;
   onDeleteStep: (goalId: string, stepIndex: number) => void;
 }) {
+  const { openChat } = useSpace();
   const baseManual = goal.manualProgress ?? 0;
   const [draftProgress, setDraftProgress] = useState(baseManual);
   const draftProgressRef = useRef(baseManual);
@@ -345,6 +346,11 @@ function GoalCard({
             )}
           </div>
           <h2>{goal.title}</h2>
+          <button disabled={busy || conflict} onClick={() => openChat({
+            scene:'goal', key:goal.id, title:goal.title,
+            body:JSON.stringify({...goal, horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:computeGoalProgress(goal)+'%'}),
+            append:text => onAddStep(goal.id,text)
+          })}><Sparkles />AI 拆解/诊断</button>
           {goal.motivation && <p className="goal-motivation">{goal.motivation}</p>}
         </div>
         <div className="row" style={{ gap: 6 }}>
@@ -825,7 +831,7 @@ export default function GoalsPage({
       if (goal.id !== goalId) return goal;
       const next: GoalItem = {
         ...goal,
-        steps: [...goal.steps, { text, done: false }]
+        steps: [...goal.steps, ...text.split('\n').map(text => ({ text, done: false }))]
       };
       delete next.manualProgress;
       return next;

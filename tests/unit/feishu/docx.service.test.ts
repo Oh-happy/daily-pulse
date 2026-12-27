@@ -72,6 +72,7 @@ async function fixture(wiki = false) {
   client.request = request as unknown as typeof client.request;
   const service = new FeishuDocxService(client, repo);
   return {
+    client,
     service,
     blocks,
     deletes,
@@ -228,5 +229,45 @@ it('adds missing zones without deleting existing blocks and protects complex use
   await expect(f.service.writeUserZone('daily', day, 'other')).rejects.toMatchObject({
     code: 'DUAL_ZONE_INTEGRITY_ERROR'
   });
+  expect(f.deletes).toHaveLength(0);
+});
+
+it.each(['folder','wiki','parent','legacy'])('does not read or write an unrelated %s mapping', async change => {
+  const f = await fixture(change !== 'folder');
+  await f.service.writeAiZone('daily',day,'old');
+  if (change === 'folder') f.client.config.folderToken = 'other';
+  if (change === 'wiki') f.client.config.wikiSpaceId = 'other';
+  if (change === 'parent') f.client.config.wikiParentNodeToken = 'other';
+  if (change === 'legacy') {
+    const mapping = f.repo.getByPeriod('daily', day)!;
+    await f.repo.upsert({...mapping, wikiParentNodeToken: undefined});
+  }
+  f.request.mockClear();
+  expect((await f.service.readDoc('daily',day)).exists).toBe(false);
+  expect((await f.service.writeAiZone('daily',day,'new')).documentId).toBe('doc2');
+  expect(f.request.mock.calls.some(([,path]) => path.includes('doc1'))).toBe(false);
+});
+
+it.each(['interrupt','conflict','missing'])('keeps original user blocks on %s during staging', async mode => {
+  const f = await fixture();
+  await f.service.writeUserZone('daily',day,'original');
+  const original = f.request.getMockImplementation()!;
+  let posted = 0;
+  f.request.mockImplementation(async (method,path,options) => {
+    if (method === 'POST' && ++posted === 2 && mode === 'interrupt') throw new Error('offline');
+    if (posted && mode === 'conflict' && path.endsWith('/doc1')) return {document:{revision_id:99}};
+    if (method === 'POST' && mode === 'missing') return {document_revision_id:3};
+    return original(method,path,options);
+  });
+  await expect(f.service.writeUserZone('daily',day,'update\n'.repeat(mode==='missing'?1:80))).rejects.toThrow();
+  expect(f.blocks.map(plainText)).toContain('original');
+  expect(f.deletes).toHaveLength(0);
+});
+
+it.each(['mention_user','mention_doc','equation'])('protects inline %s in handwritten text', async key => {
+  const f = await fixture();
+  await f.service.writeAiZone('daily',day,'old');
+  f.blocks.splice(-1,0,{block_type:2,text:{elements:[{[key]:{}}]}});
+  await expect(f.service.writeUserZone('daily',day,'new')).rejects.toThrow(/飞书编辑/);
   expect(f.deletes).toHaveLength(0);
 });

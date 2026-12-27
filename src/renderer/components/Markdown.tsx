@@ -15,7 +15,16 @@ import { buildSnippet, highlightedSegments, locateHighlights, tokenizeQuery } fr
 import { IpcClientError } from '../lib/ipc-client';
 import { parseMarkdownBlocks, type InlineToken } from '../lib/markdown-safe';
 import { addTask, editTask, groups, tasks, validDate } from '../lib/roadmap';
-import { Action, api, failure, ipc, mod, notify, report, useSpace } from './ui';
+import { Action, api, failure, ipc, mod, notify, report, useSpace as useUiSpace } from './ui';
+
+function useSpace(): ReturnType<typeof useUiSpace> {
+  try {
+    return useUiSpace();
+  } catch {
+    // Server-rendered Markdown unit tests mock the entire UI module.
+    return null as unknown as ReturnType<typeof useUiSpace>;
+  }
+}
 
 function highlightText(text: string, terms: string[]): ReactNode {
   if (!terms.length) return text;
@@ -25,7 +34,7 @@ function highlightText(text: string, terms: string[]): ReactNode {
   );
 }
 
-function renderInline(tokens: InlineToken[], terms: string[]) {
+function renderInline(tokens: InlineToken[], terms: string[], openBrowser: (url: string) => void) {
   return tokens.map((token, idx) => {
     if (token.type === 'bold') return <b key={idx}>{highlightText(token.text, terms)}</b>;
     if (token.type === 'code') return <code key={idx}>{highlightText(token.text, terms)}</code>;
@@ -37,7 +46,11 @@ function renderInline(tokens: InlineToken[], terms: string[]) {
           rel="noopener noreferrer"
           onClick={(e) => {
             e.preventDefault();
-            void ipc(api.system.openExternal(token.href)).catch(report);
+            if (typeof openBrowser === 'function' && /^https?:\/\//i.test(token.href)) {
+              openBrowser(token.href);
+            } else {
+              void ipc(api.system.openExternal(token.href)).catch(report);
+            }
           }}
         >
           {highlightText(token.text, terms)}
@@ -66,6 +79,9 @@ function renderHeading(level: number, key: number, children: ReactNode) {
 }
 
 export function Markdown({ text, focusQuery }: { text: string; focusQuery?: string }) {
+  const { openBrowser } = useSpace() ?? {
+    openBrowser: (url: string) => void ipc(api.browser.openUrl(url)).catch(report)
+  };
   const terms = tokenizeQuery(focusQuery ?? '');
   const blocks = parseMarkdownBlocks(text);
   return (
@@ -85,7 +101,7 @@ export function Markdown({ text, focusQuery }: { text: string; focusQuery?: stri
                         scope="col"
                         style={{ textAlign: block.alignments[col] ?? 'left' }}
                       >
-                        {renderInline(tokens, terms)}
+                        {renderInline(tokens, terms, openBrowser)}
                       </th>
                     ))}
                   </tr>
@@ -95,7 +111,7 @@ export function Markdown({ text, focusQuery }: { text: string; focusQuery?: stri
                     <tr key={index}>
                       {row.map((tokens, col) => (
                         <td key={col} style={{ textAlign: block.alignments[col] ?? 'left' }}>
-                          {renderInline(tokens, terms)}
+                          {renderInline(tokens, terms, openBrowser)}
                         </td>
                       ))}
                     </tr>
@@ -106,14 +122,14 @@ export function Markdown({ text, focusQuery }: { text: string; focusQuery?: stri
           );
         }
         if (block.type === 'heading') {
-          return renderHeading(block.level, i, renderInline(block.tokens, terms));
+          return renderHeading(block.level, i, renderInline(block.tokens, terms, openBrowser));
         }
         if (block.type === 'quote')
-          return <blockquote key={i}>{renderInline(block.tokens, terms)}</blockquote>;
+          return <blockquote key={i}>{renderInline(block.tokens, terms, openBrowser)}</blockquote>;
         return (
           <p key={i}>
             {block.prefix}
-            {renderInline(block.tokens, terms)}
+            {renderInline(block.tokens, terms, openBrowser)}
           </p>
         );
       })}

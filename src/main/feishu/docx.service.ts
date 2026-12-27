@@ -14,6 +14,7 @@ import {
 import type { FeishuDocMappingsRepository } from '../storage';
 import { assertSafeFeishuToken as id, FeishuApiClient, hash, SerialQueue } from './client';
 import {
+  canRewriteUserBlock,
   markerBlock,
   dividerBlock,
   plainText,
@@ -54,6 +55,14 @@ export class FeishuDocxService {
     private repo: FeishuDocMappingsRepository,
     private docLocks = new SerialQueue()
   ) {}
+  matchesContainer(mapping: FeishuDocMapping) {
+    const c = this.client.config;
+    if (!mapping.containerToken || mapping.containerType !== c.docContainerMode) return false;
+    return mapping.containerType === 'folder'
+      ? mapping.containerToken === c.folderToken
+      : mapping.containerToken === c.wikiSpaceId &&
+        mapping.wikiParentNodeToken === (c.wikiParentNodeToken || '');
+  }
   private async revision(doc: string) {
     const r = await this.client.request<{ document: { revision_id: number } }>('GET', path(doc));
     const rev = r?.document?.revision_id;
@@ -61,9 +70,9 @@ export class FeishuDocxService {
       throw new AppError(E.FEISHU_API_ERROR, '飞书未返回有效文档版本');
     return rev;
   }
-  private async ensureDocument(periodType: Kind, periodKey: string, expected?: number) {
+  private async ensureDocument(periodType: Kind, periodKey: string, expected?: number | null) {
     const old = this.repo.getByPeriod(periodType, periodKey);
-    if (old) {
+    if (old && this.matchesContainer(old)) {
       try {
         return { mapping: old, revisionId: await this.revision(old.documentId), created: false };
       } catch (e) {
@@ -71,7 +80,7 @@ export class FeishuDocxService {
         console.warn('飞书文档已不存在', periodKey);
       }
     }
-    if (expected !== undefined)
+    if (expected != null)
       throw new AppError(E.FEISHU_DOC_CONFLICT, '原文档已不存在，请重新加载');
     const c = this.client.config;
     const title = [
@@ -127,6 +136,7 @@ export class FeishuDocxService {
       containerType: c.docContainerMode,
       containerToken,
       wikiNodeToken,
+      wikiParentNodeToken: wiki ? c.wikiParentNodeToken || '' : null,
       lastRevisionId: revisionId,
       lastAiSha256: null,
       lastUserSha256: null
@@ -169,7 +179,7 @@ export class FeishuDocxService {
       userContent: ''
     };
     const m = this.repo.getByPeriod(periodType, periodKey);
-    if (!m) return empty;
+    if (!m || !this.matchesContainer(m)) return empty;
     try {
       const revisionId = await this.revision(m.documentId);
       const { blocks, map, a, b, u, v } = await this.snapshot(m.documentId);
@@ -200,17 +210,17 @@ export class FeishuDocxService {
       throw e;
     }
   }
-  writeAiZone(kind: Kind, key: string, s: string) {
-    return this.write(kind, key, s, false);
+  writeAiZone(kind: Kind, key: string, s: string, expected?: number | null) {
+    return this.write(kind, key, s, false, expected);
   }
-  writeUserZone(kind: Kind, key: string, s: string, expected?: number) {
+  writeUserZone(kind: Kind, key: string, s: string, expected?: number | null) {
     return this.write(kind, key, s, true, expected);
   }
-  private write(kind: Kind, key: string, s: string, user: boolean, expected?: number) {
+  private write(kind: Kind, key: string, s: string, user: boolean, expected?: number | null) {
     return this.docLocks.run(kind + ':' + key, async () => {
       const { mapping, created, revisionId } = await this.ensureDocument(kind, key, expected);
       const { documentId, documentUrl } = mapping;
-      if (expected !== undefined && expected !== revisionId)
+      if (expected === null ? !created : expected !== undefined && expected !== revisionId)
         throw new AppError(E.FEISHU_DOC_CONFLICT, '飞书文档已被修改，请刷新合并或覆盖保存', {
           currentRevisionId: revisionId,
           documentUrl
@@ -224,11 +234,7 @@ export class FeishuDocxService {
         start >= 0 &&
         blocks
           .slice(start + 1, end)
-          .some(
-            (block) =>
-              block.children?.length ||
-              ![2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 15, 17, 22].includes(block.block_type)
-          )
+          .some(block => !canRewriteUserBlock(block))
       )
         throw new AppError(
           E.DUAL_ZONE_INTEGRITY_ERROR,
@@ -271,11 +277,23 @@ export class FeishuDocxService {
         payload = user
           ? [dividerBlock(), markerBlock(USER_ZONE_START), ...payload, markerBlock(USER_ZONE_END)]
           : [markerBlock(AI_ZONE_START), ...payload, markerBlock(AI_ZONE_END), dividerBlock()];
-      } else if (end > index) {
+      }
+      // Stage inside the zone after its old contents. Until the final version-pinned
+      // delete, a failed batch or competing edit leaves every original block intact.
+      const insertAt = start >= 0 ? end : index;
+      for (let i = 0; i < payload.length; i += 50)
+        await mutate(this.client, 'POST', { index: insertAt + i, children: payload.slice(i, i + 50) });
+      if (start >= 0 && end > index) {
+        const staged = await this.snapshot(documentId);
+        if ((user ? staged.v : staged.b) !== end + payload.length ||
+            payload.some((block, i) => {
+              const actual = staged.blocks[end + i];
+              return !actual || actual.block_type !== block.block_type || plainText(actual) !== plainText(block);
+            }) || await this.revision(documentId) !== version) {
+          throw new AppError(E.FEISHU_DOC_CONFLICT, '新内容校验失败，原内容已保留，请在飞书核对');
+        }
         await mutate(this.client, 'DELETE', { start_index: index, end_index: end });
       }
-      for (let i = 0; i < payload.length; i += 50)
-        await mutate(this.client, 'POST', { index: index + i, children: payload.slice(i, i + 50) });
       const latest = await this.revision(documentId);
       await this.repo.upsert({
         ...mapping,

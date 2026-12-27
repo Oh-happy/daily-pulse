@@ -3,7 +3,7 @@ import type { AiModelProfile } from '@shared/types';
 
 export function AiServicePresetPicker({ draft, onChange }: {
   draft: Extract<AiModelProfile, { provider: 'api' }>;
-  onChange: (draft: AiModelProfile) => void;
+  onChange: (draft: Extract<AiModelProfile, { provider: 'api' }>) => void;
 }) {
   const selected = AI_SERVICE_PRESETS.find((preset) =>
     preset.vendor === draft.api.vendor && preset.baseUrl === draft.api.baseUrl)?.id ?? '';

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pin, PenLine, Trash2, X } from 'lucide-react';
 import type { QuickNote, QuickNoteCategory } from '@shared/types';
+import { segmentNoteText } from '@shared/types/browser';
 import { Action, api, ipc, mod, notify, report, stamp, useRead, useSpace } from './ui';
 const names = { memo: '备忘', pitfall: '踩坑', idea: '灵感', plan: '计划' };
 const hide = () => ipc(api.system.hideQuickNoteWindow());
@@ -137,7 +138,7 @@ export function QuickNoteModal() {
   );
 }
 export function Notes({ notes }: { notes: QuickNote[] }) {
-  const { day, refresh } = useSpace();
+  const { day, refresh, openBrowser } = useSpace();
   const [edit, open] = useState('');
   return (
     <section>
@@ -187,7 +188,21 @@ export function Notes({ notes }: { notes: QuickNote[] }) {
                 <Trash2 />
               </Action>
             </div>
-            <p className="whitespace-pre-wrap">{n.content}</p>
+            <p className="whitespace-pre-wrap">
+              {segmentNoteText(n.content).map((part, index) =>
+                part.type === 'url' ? (
+                  <a
+                    key={index}
+                    href={part.url}
+                    rel="noopener noreferrer"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      openBrowser(part.url);
+                    }}
+                  >{part.text}</a>
+                ) : part.text
+              )}
+            </p>
           </div>
         )
       )}

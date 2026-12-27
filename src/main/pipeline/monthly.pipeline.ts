@@ -216,14 +216,15 @@ export class MonthlyPipeline {
       const { startDate, endDate } = getMonthDateBounds(targetMonth);
       const monthNotes = this.deps.notesRepo.listByRange(startDate, endDate);
 
-      const [roadmapFile, goalsFile, milestonesFile] = await Promise.all([
+      const [roadmapFile, goalsFile, milestonesFile, readingFile] = await Promise.all([
         cloud
           ? cloud.context('plans', options.signal)
           : this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
         cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
         cloud
           ? cloud.context('milestones', options.signal)
-          : this.deps.vaultManager.readRawFile('Growth/milestones.md').catch(() => null)
+          : this.deps.vaultManager.readRawFile('Growth/milestones.md').catch(() => null),
+        this.deps.vaultManager.readRawFile('Growth/reading.md').catch(() => null)
       ]);
       const existingMilestones = this.deps.growthRepo.listAll();
 
@@ -237,6 +238,7 @@ export class MonthlyPipeline {
         monthlyAppStats,
         previousMonthAppStats,
         roadmap: roadmapFile?.content ?? null,
+        readingMarkdown: readingFile?.content,
         goals: goalsFile?.content ?? null,
         existingMilestones: cloud ? [] : existingMilestones,
         existingMilestonesMarkdown: cloud

@@ -456,3 +456,12 @@ it('resolves default Vault path to D:\\DailyPulse on Windows when D: exists, oth
     })
   ).toBe('/Users/icourt-0463/DailyPulse');
 });
+
+it('prepares the home vault if the preferred Windows drive is unwritable', async () => {
+  const {initializeDefaultVault} = await import('@main/markdown');
+  const options = {platform:'win32' as const,homeDir:'C:\\Users\\tester',existsSync:()=>true};
+  const prepare = vi.fn().mockRejectedValueOnce(new Error('EACCES')).mockResolvedValueOnce(undefined);
+  expect(await initializeDefaultVault(options,prepare)).toBe('C:\\Users\\tester\\DailyPulse');
+  expect(prepare.mock.calls[0][0]).toBe('D:\\DailyPulse');
+  await expect(initializeDefaultVault(options,async()=>{throw new Error('EACCES')})).rejects.toThrow('EACCES');
+});

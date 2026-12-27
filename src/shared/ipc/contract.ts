@@ -76,7 +76,38 @@ import type {
 
 import type { MobileBridgeStatus, MobileBridgeConfig, MobileDeviceRecord, MobilePairingPayload } from '../types/mobile';
 
+import type { ArticleInput, ArticleResult, ChatInput, ChatResult, ApplyInput } from '../types/review-chat';
+
 export interface DailyPulseApi {
+  reading: { summarizeArticle(input: ArticleInput): Promise<IpcResult<ArticleResult>> };
+  reviewChat: {
+    onOpen(listener: () => void): () => void;
+    send(input: ChatInput): Promise<IpcResult<ChatResult>>;
+    cancel(): Promise<IpcResult<void>>;
+    apply(input: ApplyInput): Promise<IpcResult<{ warning?: string }>>;
+  };
+  browser: {
+    getState: () => Promise<IpcResult<import('../types').BrowserState>>;
+    openUrl: (
+      url: string,
+      options?: { newTab?: boolean }
+    ) => Promise<IpcResult<import('../types').BrowserState>>;
+    activateTab: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    closeTab: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    navigate: (tabId: string, url: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    goBack: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    goForward: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    reload: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    stop: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
+    capturePage: (
+      tabId: string,
+      maxChars?: number
+    ) => Promise<IpcResult<import('../types').BrowserCapture>>;
+    setBounds: (bounds: import('../types').BrowserBounds) => Promise<IpcResult<void>>;
+    onStateChanged: (
+      listener: (state: import('../types').BrowserState) => void
+    ) => () => void;
+  };
   mobileBridge: {
     getStatus: () => Promise<IpcResult<MobileBridgeStatus>>;
     start: (config: MobileBridgeConfig) => Promise<IpcResult<MobileBridgeStatus>>;

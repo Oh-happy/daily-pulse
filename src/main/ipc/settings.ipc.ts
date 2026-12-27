@@ -1,3 +1,4 @@
+import { apiDestination } from '@shared/constants/ai-presets';
 import { safeCliArg, validateCliBinary } from '../ai/cli.provider';
 import { saveCollectors } from './app-tracker.ipc';
 import { validatePromptsConfig } from './ai.ipc';
@@ -496,6 +497,19 @@ export function validateAiConfig(raw: Record<string, unknown>, prev: AiConfig): 
   }
 
   next = syncTopLevelFromActiveProfile(next);
+  // A profile switch also rewrites the legacy top-level API config.
+  const destinations = new Map<string, string>();
+  for (const config of [prev, next]) {
+    const apis = [config.api, ...(config.profiles ?? []).flatMap(p => p.provider === 'api' ? [p.api] : [])];
+    for (const api of apis) {
+      const ref = api.secretRef.trim() || 'ai.apiKey';
+      const destination = apiDestination(api);
+      if (config === next && destinations.has(ref) && destinations.get(ref) !== destination) {
+        throw new AppError(ERROR_CODES.INVALID_INPUT, '服务商或地址已变更，请使用独立密钥槽并重新填写 API Key。');
+      }
+      destinations.set(ref, destination);
+    }
+  }
 
   const problem = fallbackProblem(next);
   if (problem) throw new AppError(ERROR_CODES.INVALID_INPUT, problem);

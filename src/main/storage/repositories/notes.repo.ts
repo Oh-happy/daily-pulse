@@ -161,13 +161,13 @@ export class NotesRepository {
     };
   }
 
-  async update(id: string, patch: UpdateQuickNoteInput): Promise<QuickNote | null> {
+  async update(id: string, patch: UpdateQuickNoteInput, expectedUpdatedAt?: string): Promise<QuickNote | null> {
     const existing = this.getById(id);
     if (!existing) {
       return null;
     }
 
-    const updatedAt = new Date().toISOString();
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString();
     const next: QuickNote = {
       id: existing.id,
       noteDate: patch.noteDate ?? existing.noteDate,
@@ -185,7 +185,7 @@ export class NotesRepository {
     this.db.run(
       `UPDATE quick_notes
        SET note_date = ?, content = ?, category = ?, tags_json = ?, pinned = ?, updated_at = ?
-       WHERE id = ?`,
+       WHERE id = ? AND updated_at = ?`,
       [
         next.noteDate,
         next.content,
@@ -193,9 +193,11 @@ export class NotesRepository {
         JSON.stringify(next.tags),
         next.pinned ? 1 : 0,
         next.updatedAt,
-        id
+        id,
+        expectedUpdatedAt ?? existing.updatedAt
       ]
     );
+    if (!this.db.get<{ changed: number }>('SELECT changes() AS changed')?.changed) return null;
     await this.db.persist();
 
     return next;

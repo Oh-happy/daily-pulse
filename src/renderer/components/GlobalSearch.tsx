@@ -53,6 +53,7 @@ const CATEGORY_ICONS: Record<SearchCategory, typeof FileText> = {
   notes: NotebookPen,
   todo: ArrowRight,
   roadmap: FileText,
+  reading: BookOpen,
   goals: Target,
   milestones: Sparkles
 };
@@ -115,6 +116,7 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
           normalized.startsWith('Daily/') ||
           normalized.startsWith('Monthly/') ||
           normalized === 'Plans/roadmap.md' ||
+          normalized === 'Growth/reading.md' ||
           normalized === 'Growth/milestones.md' ||
           normalized === 'Plans/goals.md'
         ) {
@@ -143,16 +145,18 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
       function optional<T>(promise: Promise<T>, label: string) {
         return promise.catch(() => { warnings.push(label + '读取失败'); return undefined; });
       }
-      const [daily, monthly, notes, milestones, roadmap, goals, archive] = await Promise.all([
+      const [daily, monthly, notes, milestones, roadmap, goals, archive, reading] = await Promise.all([
         optional(reports('daily'), '日报'), optional(reports('monthly'), '月报'),
         optional(ipc(api.notes.list({})), '随手记'),
         optional(ipc(api.pipeline.listMilestones({})), '里程碑'),
         vault.exists ? optional(read('Plans/roadmap.md'), '路线图') : null,
         vault.exists ? optional(read('Plans/goals.md'), '目标') : null,
-        vault.exists ? optional(read('Growth/milestones.md'), '里程碑档案') : null
+        vault.exists ? optional(read('Growth/milestones.md'), '里程碑档案') : null,
+        vault.exists ? optional(read('Growth/reading.md'), '好文精读') : null
       ]);
       if (!cancelled) setSnapshot({ key, warnings, documents: {
         daily, monthly, notes, milestones, archiveMarkdown: archive?.content, roadmapMarkdown: roadmap?.content,
+        readingMarkdown: reading?.content,
         goals: parseGoalsMarkdown(goals?.content ?? '')
       } });
     }, SEARCH_DEBOUNCE_MS);
@@ -237,6 +241,10 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
         case 'archive':
         case 'roadmap':
           space.openMonthly?.(undefined, hit.bodyTerms.join(' '), target.kind);
+          onClose();
+          break;
+        case 'reading':
+          space.openBrowser(target.url);
           onClose();
           break;
         case 'goals':

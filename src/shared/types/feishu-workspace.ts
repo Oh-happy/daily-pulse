@@ -43,6 +43,7 @@ export interface FeishuDocMapping {
   containerType: 'folder' | 'wiki';
   containerToken: string;
   wikiNodeToken: string | null;
+  wikiParentNodeToken?: string | null;
   lastRevisionId: number;
   lastAiSha256: string | null;
   lastUserSha256: string | null;

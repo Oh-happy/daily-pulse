@@ -1,3 +1,4 @@
+import { ReviewChatDrawer, type ChatTarget } from './components/ReviewChatDrawer';
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
@@ -8,6 +9,7 @@ import {
   ChevronRight,
   Database,
   FolderOpen,
+  Globe,
   LayoutGrid,
   PanelLeft,
   PenLine,
@@ -39,6 +41,7 @@ import Collectors from './pages/CollectorsPage';
 import Preferences from './pages/SettingsPage';
 import { HybridPlanSync, FeishuPlansBoard, TableToolbar } from './components/FeishuPlansBoard';
 import GoalsPage from './pages/GoalsPage';
+import BrowserPage from './pages/BrowserPage';
 import { QuickNoteModal } from './components/Notes';
 import { GlobalSearchModal } from './components/GlobalSearch';
 import { validDate } from './lib/roadmap';
@@ -93,7 +96,8 @@ function formatCountdown(ms: number): string {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
 }
-const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage, GoalsPage];
+const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage, GoalsPage, BrowserPage];
+const BROWSER_PAGE_INDEX = pages.length - 1;
 const DAILY_PAGE_INDEX = pages.indexOf(Daily);
 const MONTHLY_PAGE_INDEX = pages.indexOf(Monthly);
 const TODO_PAGE_INDEX = pages.indexOf(TodoPage);
@@ -106,7 +110,8 @@ const names = [
   '采集与追踪',
   '系统设置',
   '待办事项',
-  '目标与计划'
+  '目标与计划',
+  '内置浏览器'
 ];
 const icons = [
   LayoutGrid,
@@ -116,7 +121,8 @@ const icons = [
   Database,
   Settings,
   CalendarCheck2,
-  Target
+  Target,
+  Globe
 ];
 function Desktop() {
   const [page, setPage] = useState(0),
@@ -135,6 +141,19 @@ function Desktop() {
     token: number;
   }>();
   const [goalsTarget, setGoalsTarget] = useState<{ goalId?: string; token: number }>();
+  const [chat, openChat] = useState<ChatTarget>();
+  const pendingBrowserUrl = useRef<string>();
+  useEffect(() => {
+    if (page === BROWSER_PAGE_INDEX && pendingBrowserUrl.current) {
+      window.dispatchEvent(new CustomEvent('browser:open', {detail: pendingBrowserUrl.current}));
+      pendingBrowserUrl.current = undefined;
+    }
+  }, [page]);
+  function globalChat() {
+    setSearchOpen(false);
+    const key = today();
+    openChat({scene:'global', key, title:key + ' · 今日概览'});
+  }
   const [searchOpen, setSearchOpen] = useState(false);
   const todoTokenRef = useRef(0);
   const dailyTokenRef = useRef(0);
@@ -167,13 +186,19 @@ function Desktop() {
   }, []);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        globalChat();
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        openChat(undefined);
         e.preventDefault();
         setSearchOpen(true);
       }
     }
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const off = api.reviewChat.onOpen(globalChat);
+    return () => { off(); window.removeEventListener('keydown', onKey); };
   }, []);
   const ready = !!settings && !!vault;
   const next = jobs
@@ -245,6 +270,17 @@ function Desktop() {
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
+  function openBrowser(url: string) {
+    if (page !== BROWSER_PAGE_INDEX && !canLeave()) return;
+    // Native WebContentsView is opened only after the browser page is mounted.
+    openChat(undefined);
+    if (page === BROWSER_PAGE_INDEX) window.dispatchEvent(new CustomEvent('browser:open', { detail: url }));
+    else pendingBrowserUrl.current = url;
+    if (page !== BROWSER_PAGE_INDEX) {
+      setPage(BROWSER_PAGE_INDEX);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+  }
   async function choose() {
     if (!canLeave()) return;
     const vaultPath = await ipc(
@@ -278,6 +314,8 @@ function Desktop() {
         openDaily,
         openMonthly,
         openGoals,
+        openBrowser,
+        openChat,
         choose,
         day
       }}
@@ -391,6 +429,7 @@ function Desktop() {
             工作区 <ChevronRight />
             <b>{names[page]}</b>
             <span className="grow" />
+            <button title={'AI 对话（' + mod + '+J）'} onClick={globalChat}>问 AI</button>
             <Action
               className="search-trigger"
               title={`搜索所有记录（${mod}+K）`}
@@ -485,12 +524,16 @@ function Desktop() {
                   focusGoalId={goalsTarget?.goalId}
                   focusToken={goalsTarget?.token}
                 />
+              ) : page === BROWSER_PAGE_INDEX ? (
+                <BrowserPage searchOpen={searchOpen || !!chat} />
               ) : (
-                <Page key={vault.vaultPath} />
+                <Page key={vault.vaultPath} searchOpen={searchOpen} />
               )}
             </Boundary>
           </div>
         </main>
+        {chat && <ReviewChatDrawer key={JSON.stringify([storageMode,vault.vaultPath,chat.scene,chat.key])}
+          target={chat} close={() => openChat(undefined)} />}
         {searchOpen && <GlobalSearchModal onClose={() => setSearchOpen(false)} />}
       </div>
     </Workspace.Provider>

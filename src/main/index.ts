@@ -1,4 +1,5 @@
 import { MobileBridgeServer, safeRun } from './mobile-bridge';
+import { InAppBrowserManager } from './browser';
 import { MobileDevicesRepository } from './storage';
 import { FeishuWorkspaceService } from './feishu';
 import { FeishuDocMappingsRepository } from './storage';
@@ -40,7 +41,7 @@ import {
   VaultManager,
   VaultWatcher,
   ensureVaultGitIgnore,
-  resolveDefaultVaultPath
+  initializeDefaultVault
 } from './markdown';
 import { BUILTIN_DAILY_SUMMARY_JOB_ID, RunnerRegistry, SchedulerEngine } from './scheduler';
 import {
@@ -85,6 +86,7 @@ let trayManager: TrayManager | null = null;
 let isQuitting = false;
 let cleanedUp = false;
 let appTracker: AppTrackerService | null = null;
+let browserManager: InAppBrowserManager | null = null;
 
 function getMinimizeToTray(settingsRepo: SettingsRepository | null): boolean {
   if (!settingsRepo) {
@@ -95,7 +97,20 @@ function getMinimizeToTray(settingsRepo: SettingsRepository | null): boolean {
 }
 
 function attachMainWindowHandlers(win: BrowserWindow, settingsRepo: SettingsRepository): void {
+  browserManager ??= new InAppBrowserManager(() => (mainWindow?.isDestroyed() ? null : mainWindow));
+  const hideBrowser = () => browserManager?.setWindowVisible(false);
+  const showBrowser = () => browserManager?.setWindowVisible(true);
+  win.on('hide', hideBrowser);
+  win.on('minimize', hideBrowser);
+  win.on('blur', hideBrowser);
+  win.on('show', showBrowser);
+  win.on('restore', showBrowser);
+  win.on('focus', showBrowser);
+  win.on('resize', hideBrowser);
+  win.on('moved', hideBrowser);
   win.on('close', (event) => {
+    browserManager?.destroyAll();
+    browserManager = null;
     if (isQuitting) {
       return;
     }
@@ -110,6 +125,8 @@ function attachMainWindowHandlers(win: BrowserWindow, settingsRepo: SettingsRepo
   });
 
   win.on('closed', () => {
+    browserManager?.destroyAll();
+    browserManager = null;
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -209,6 +226,8 @@ function cleanupResources(): void {
   }
   cleanedUp = true;
   isQuitting = true;
+  browserManager?.destroyAll();
+  browserManager = null;
   if (schedulerEngine) {
     void schedulerEngine.stop();
   }
@@ -451,14 +470,12 @@ if (!startupAborted && !smokeFinished) {
         );
         if (!isSmokeTest && (initialVaultConfig.storageMode ?? 'local') === 'local' && !initialVaultConfig.vaultPath?.trim()) {
           try {
-            const defaultVaultPath = resolveDefaultVaultPath();
-            fs.mkdirSync(defaultVaultPath, { recursive: true });
+            const defaultVaultPath = await initializeDefaultVault();
             initialVaultConfig = {
               ...initialVaultConfig,
               vaultPath: defaultVaultPath
             };
             await settingsRepo.setSection('vault.config', initialVaultConfig);
-            await vaultManager.ensureVaultStructure();
           } catch (error) {
             console.warn(
               '[DailyPulse] Failed to initialize default Vault directory:',
@@ -713,6 +730,7 @@ if (!startupAborted && !smokeFinished) {
         }
 
         registerIpcHandlers({
+          getBrowserManager: () => browserManager ?? undefined,
           mobileBridge,
           feishuWorkspaceService: feishuWorkspace,
           collectorRegistry,

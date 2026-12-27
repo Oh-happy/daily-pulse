@@ -1,3 +1,4 @@
+import {mobileNotePatch} from '../shared/mobile-note'
 import {useEffect,useState,createContext,useContext} from 'react'
 import {House,BookOpen,ListChecks,Monitor,Plus,Activity} from 'lucide-react'
 import {api,connect,identify,session,type Session} from './api'
@@ -42,6 +43,7 @@ function Home({date,run}:{date:string,run:Run}){
  const {data:m,error}=useData<Metrics>('/dashboard?date='+date)
  const {data:notes}=useData<QuickNote[]>('/notes?date='+date)
  const [edit,set]=useState<Partial<QuickNote>>()
+ const [original,setOriginal]=useState<QuickNote>()
  return <><small>{date}</small><h1>今日脉搏</h1>
  {error&&<p>{error}</p>}
  {m&&<><section className="hero">
@@ -50,14 +52,18 @@ function Home({date,run}:{date:string,run:Run}){
  <button onClick={()=>run(()=>api('/pipeline/daily','POST',{date}),'电脑已接收请求')}>{m.dailyGenerated?'重新生成今日日报':'让电脑生成今日日报'}</button></section>
  {m.agenda.length>0&&<section><h2>日程与待办</h2>{m.agenda.map((a,i)=><p key={i}>{a}</p>)}</section>}
  <section><h2>专注排行</h2>{m.apps.length===0&&<p>暂无活动记录</p>}{m.apps.map((a,i)=><div className="row" key={i}><span>{a.appName}</span><progress value={a.percentage} max={100}/>{Math.round(a.totalDurationSec/60)} 分</div>)}</section></>}
- <section><h2>随手记</h2>{notes?.map(n=><div className="item" key={n.id}><p>{n.content}</p><small>{n.tags.join(' · ')}</small> <button className="light" onClick={()=>set(n)}>编辑</button> <button className="light" onClick={()=>{if(confirm('删除这条随手记？'))run(()=>api('/notes/'+n.id,'DELETE'))}}>删除</button></div>)}</section>
+ <section><h2>随手记</h2>{notes?.map(n=><div className="item" key={n.id}><p>{n.content}</p><small>{n.tags.join(' · ')}</small> <button className="light" onClick={()=>{setOriginal(n);set(n)}}>编辑</button> <button className="light" onClick={()=>{if(confirm('删除这条随手记？'))run(()=>api('/notes/'+n.id,'DELETE'))}}>删除</button></div>)}</section>
  <button className="fab" onClick={()=>set({category:'memo',content:'',noteDate:date})}><Plus size={18}/> 速记</button>
  {edit&&<div className="overlay"><section><h2>{edit.id?'编辑':'速记'}</h2>
  <textarea autoFocus rows={5} placeholder="记下一个想法…" value={edit.content} onChange={e=>set({...edit,content:e.target.value})}/>
  <select value={edit.category} onChange={e=>set({...edit,category:e.target.value as QuickNote['category']})}><option value="memo">备忘</option><option value="idea">想法</option><option value="pitfall">踩坑</option><option value="plan">计划</option></select>
  <input placeholder="标签，以逗号分隔" value={edit.tags?.join(',')??''} onChange={e=>set({...edit,tags:e.target.value.split(/[,，]/)})}/>
  <div className="row"><button className="light" onClick={()=>set(undefined)}>取消</button>
- <button disabled={!edit.content?.trim()} onClick={()=>run(async()=>{await api(edit.id?'/notes/'+edit.id:'/notes',edit.id?'PATCH':'POST',edit);set(undefined)})}>保存</button></div></section></div>}</>
+ <button disabled={!edit.content?.trim()} onClick={()=>run(async()=>{if(edit.id&&original){
+ const patch=mobileNotePatch(original,edit)
+ if(Object.keys(patch).length>1)await api('/notes/'+edit.id,'PATCH',patch)
+ }else await api('/notes','POST',edit)
+ set(undefined)})}>保存</button></div></section></div>}</>
 }
 function Reviews({date,run}:{date:string,run:Run}){
  const [kind,set]=useState('daily'),[day,choose]=useState(date)

@@ -1,3 +1,4 @@
+export * from './browser';
 export * from './mobile';
 export * from './common';
 export * from './vault-sync';

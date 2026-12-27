@@ -90,7 +90,15 @@ export class MobileRoutes{
  result=await s.notesRepo.create({...input,content:input.content});action='created'
  }else if(method==='PATCH'){
  const patch=noteInput(b);check(Object.values(patch).some(v=>v!==undefined))
- result=await s.notesRepo.update(note[2],patch);action='updated'
+ check(typeof b.updatedAt==='string'&&b.updatedAt.length>0)
+ const previous=s.notesRepo.getById(note[2])
+ if(!previous)throw new HttpError(404,'NOT_FOUND')
+ if(patch.content!==undefined&&(sanitizeSensitiveText(previous.content)!==previous.content||patch.content.includes('[REDACTED]')))
+   throw new HttpError(403,'REDACTED_READ_ONLY')
+ if(patch.tags?.some(t=>t.includes('[REDACTED]')))throw new HttpError(403,'REDACTED_READ_ONLY')
+ result=await s.notesRepo.update(note[2],patch,b.updatedAt)
+ if(!result)throw new HttpError(409,'NOTE_CONFLICT')
+ action='updated'
  }else{
  result=s.notesRepo.getById(note[2]);if(result)await s.notesRepo.delete(note[2]);action='deleted'
  }

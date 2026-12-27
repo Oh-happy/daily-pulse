@@ -44,3 +44,9 @@ it('builds a local version 6 QR with quiet zone and no active content',()=>{
  expect(qrSvg(url)).not.toMatch(/href|script|pair=/)
  expect(()=>qrSvg('x'.repeat(135))).toThrow()
 })
+
+it('falls back to manual pairing when a pairing URL exceeds QR capacity',async()=>{
+ const {pairingQr}=await import('../../../src/renderer/lib/qr-svg')
+ expect(pairingQr('x'.repeat(134))).toContain('<svg')
+ expect(pairingQr('x'.repeat(135))).toBe('')
+})

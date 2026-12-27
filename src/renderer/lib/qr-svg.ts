@@ -71,3 +71,8 @@ export function qrSvg(text:string){
  const path=qrMatrix(text).map((row,y)=>row.map((v,x)=>v?'M'+(x+4)+' '+(y+4)+'h1v1h-1z':'').join('')).join('')
  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 49 49" shape-rendering="crispEdges"><rect width="49" height="49" fill="white"/><path d="'+path+'"/></svg>'
 }
+
+export function pairingQr(url: string) {
+  try { return qrSvg(url); }
+  catch { return ''; }
+}

@@ -1,10 +1,13 @@
 import { registerMobileBridgeIpcHandlers } from './mobile-bridge.ipc';
+import { registerBrowserIpcHandlers } from './browser.ipc';
 import { registerFeishuWorkspaceIpcHandlers } from './feishu-workspace.ipc';
 import { registerVaultSyncIpcHandlers } from './vault-sync.ipc';
 import type { CollectorRegistry } from '../collectors/registry';
 import type { AppTrackerService } from '../collectors/app-tracker';
 import type { AiRouter } from '../ai';
 import type { DailyPipeline, MonthlyPipeline } from '../pipeline';
+import { registerReadingIpcHandlers } from './reading.ipc';
+import { registerReviewChatIpcHandlers } from './review-chat.ipc';
 import { registerAiIpcHandlers } from './ai.ipc';
 import { registerCollectorIpcHandlers } from './collector.ipc';
 import { registerAppTrackerIpcHandlers } from './app-tracker.ipc';
@@ -94,6 +97,8 @@ export function wrapIpc<TArgs extends unknown[], TResult>(
 }
 
 export interface IpcDependencies {
+  browserManager?: import('../browser').InAppBrowserManager;
+  getBrowserManager?: () => import('../browser').InAppBrowserManager | undefined;
   mobileBridge?: import('../mobile-bridge').MobileBridgeServer;
   feishuWorkspaceService?: import('../feishu').FeishuWorkspaceService;
   collectorRegistry?: CollectorRegistry;
@@ -137,6 +142,8 @@ export function trackRegisteredChannel(channel: string): string {
 
 export function registerIpcHandlers(deps: IpcDependencies): void {
   unregisterIpcHandlers();
+  const getBrowserManager = deps.getBrowserManager ?? (() => deps.browserManager);
+  if (getBrowserManager()) registerBrowserIpcHandlers(getBrowserManager);
   if (deps.vaultGitSync) registerVaultSyncIpcHandlers(deps);
   if (deps.collectorRegistry) registerCollectorIpcHandlers(deps.collectorRegistry);
   if (deps.appTracker) registerAppTrackerIpcHandlers(deps.settingsRepo, deps.appTracker, deps.onCollectorsUpdated);
@@ -154,6 +161,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   }
   if (deps.aiRouter) {
     registerAiIpcHandlers(deps);
+    registerReadingIpcHandlers(deps.aiRouter);
+    registerReviewChatIpcHandlers(deps, deps.aiRouter);
   }
   if (deps.dailyPipeline || deps.monthlyPipeline || deps.summaryRepo || deps.growthRepo) {
     registerPipelineIpcHandlers(deps);

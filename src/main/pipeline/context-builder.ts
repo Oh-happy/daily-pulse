@@ -1,3 +1,4 @@
+import { parseReadingMarkdown } from '@shared/reading';
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from '@shared/constants/markers';
 import { detectAiProduct } from '@shared/constants/ai-products';
 import {
@@ -276,6 +277,7 @@ export interface DailyEntryForMonthly {
 }
 
 export interface BuildMonthlyContextInput {
+  readingMarkdown?: string;
   targetMonth: string;
   dailyEntries: DailyEntryForMonthly[];
   previousMonthSummary: string | null;
@@ -410,11 +412,17 @@ export function buildMonthlyContext(input: BuildMonthlyContextInput): MonthlyCon
 
   // Give user reflections high priority so personal insights are never starved out.
   const reflectionsBudget = Math.floor(budget * 0.25);
-  const dailyBudget = Math.floor(budget * 0.35);
+  const articles = parseReadingMarkdown(input.readingMarkdown ?? '')
+    .filter(item => item.date.startsWith(input.targetMonth + '-'))
+    .map(item => '- ' + [item.title, ...item.summaryPoints].join(' · '));
+  const reading = articles.length ? truncateText(
+    '\n\n### 本月好文精读\n' + scrubContextText(articles.join('\n')), Math.floor(budget * 0.05)
+  ) : '';
+  const dailyBudget = Math.floor(budget * 0.35) - reading.length;
   const prevBudget = Math.floor(budget * 0.14);
   const roadmapBudget = Math.floor(budget * 0.1);
   const milestonesBudget = Math.floor(budget * 0.08);
-  const appStatsBudget = Math.max(1_500, budget - reflectionsBudget - dailyBudget - prevBudget - roadmapBudget - milestonesBudget);
+  const appStatsBudget = Math.max(1_500, budget - reflectionsBudget - dailyBudget - reading.length - prevBudget - roadmapBudget - milestonesBudget);
 
   const sortedEntries = [...input.dailyEntries].sort((a, b) => a.date.localeCompare(b.date));
   const quickNotesFooter = `（本月随手记总数：${input.quickNotesCount} 条）`;
@@ -463,7 +471,7 @@ export function buildMonthlyContext(input: BuildMonthlyContextInput): MonthlyCon
         : '暂无已采纳的成长里程碑。';
 
   return {
-    dailySummaries,
+    dailySummaries: dailySummaries + reading,
     userReflections,
     previousMonthSummary,
     monthlyAppStats,

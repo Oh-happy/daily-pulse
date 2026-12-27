@@ -9,7 +9,7 @@ export function identify(value:Session|null){
 }
 export class ApiError extends Error {
  constructor(readonly status:number,readonly code:string,readonly latest?:unknown){
- super(({INVALID_PAIR:'配对码已失效，请重新生成',RATE_LIMITED:'尝试过多，请一分钟后重试',LOCAL_VAULT_REQUIRED:'请在电脑端启用本地知识库',NOT_FOUND:'暂无内容',MARKDOWN_CONFLICT:'电脑端内容已变更',REDACTED_READ_ONLY:'已隐藏敏感内容，请在电脑端编辑',INVALID_INPUT:'请检查输入内容',JOB_ALREADY_RUNNING:'正在生成，请稍候'} as Record<string,string>)[code]??'操作未完成，请检查电脑端')
+ super(({INVALID_PAIR:'配对码已失效，请重新生成',RATE_LIMITED:'尝试过多，请一分钟后重试',LOCAL_VAULT_REQUIRED:'请在电脑端启用本地知识库',NOT_FOUND:'暂无内容',NOTE_CONFLICT:'随手记已更新，请重新打开后编辑',MARKDOWN_CONFLICT:'电脑端内容已变更',REDACTED_READ_ONLY:'已隐藏敏感内容，请在电脑端编辑',INVALID_INPUT:'请检查输入内容',JOB_ALREADY_RUNNING:'正在生成，请稍候'} as Record<string,string>)[code]??'操作未完成，请检查电脑端')
  }
 }
 export async function api<T>(path:string,method='GET',body?:unknown):Promise<T>{
