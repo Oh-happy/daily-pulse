@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Copy, LockKeyhole, Trash2 } from 'lucide-react';
 import type { MarkdownDocKind } from '@shared/types';
+import { extractSuggestedActions, nextDay, normalizeActionKey } from '../lib/ai-actions';
 import {
   applySaveConflict,
   applySaveSuccess,
@@ -12,7 +13,7 @@ import {
 } from '../lib/editor-state';
 import { IpcClientError } from '../lib/ipc-client';
 import { parseMarkdownBlocks, type InlineToken } from '../lib/markdown-safe';
-import { addTask, editTask, groups, tasks } from '../lib/roadmap';
+import { addTask, editTask, groups, tasks, validDate } from '../lib/roadmap';
 import { Action, api, failure, ipc, mod, notify, report, useSpace } from './ui';
 
 function renderInline(tokens: InlineToken[]) {
@@ -63,6 +64,38 @@ export function Markdown({ text }: { text: string }) {
       {blocks.map((block, i) => {
         if (block.type === 'code') return <pre key={i}>{block.content}</pre>;
         if (block.type === 'hr') return <hr key={i} />;
+        if (block.type === 'table') {
+          return (
+            <div key={i} className="md-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    {block.headers.map((tokens, col) => (
+                      <th
+                        key={col}
+                        scope="col"
+                        style={{ textAlign: block.alignments[col] ?? 'left' }}
+                      >
+                        {renderInline(tokens)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, index) => (
+                    <tr key={index}>
+                      {row.map((tokens, col) => (
+                        <td key={col} style={{ textAlign: block.alignments[col] ?? 'left' }}>
+                          {renderInline(tokens)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        }
         if (block.type === 'heading') {
           return renderHeading(block.level, i, renderInline(block.tokens));
         }
@@ -197,14 +230,263 @@ function Board({ value, save }: { value: string; save: (s: string) => Promise<bo
     </>
   );
 }
+function SuggestedActionsCard({ actions, period }: { actions: string[]; period: string }) {
+  const { vault, version, refresh, openTodo } = useSpace();
+  const [roadmap, setRoadmap] = useState<{ content: string; sha256?: string }>({ content: '' });
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const [group, setGroup] = useState('本周待办');
+  const [due, setDue] = useState(() => nextDay(period));
+  const [busy, setBusy] = useState(false);
+  const [busyItem, setBusyItem] = useState<string | null>(null);
+  const seq = useRef(0);
+  const saving = useRef(false);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    setDue(nextDay(period));
+  }, [period]);
+
+  async function loadRoadmap() {
+    if (!vault.exists) {
+      setRoadmap({ content: '' });
+      setLoaded(false);
+      setLoadError('');
+      setConflict(false);
+      return;
+    }
+    const current = ++seq.current;
+    try {
+      const file = await ipc(api.markdown.readRawFile('Plans/roadmap.md'));
+      if (current !== seq.current || saving.current || !mounted.current) return;
+      setRoadmap({ content: file?.content ?? '', sha256: file?.sha256 });
+      setLoaded(true);
+      setConflict(false);
+      setLoadError('');
+    } catch (e) {
+      if (current !== seq.current || !mounted.current) return;
+      setLoadError(failure(e));
+    }
+  }
+
+  useEffect(() => {
+    void loadRoadmap();
+    return () => {
+      seq.current++;
+    };
+  }, [vault.exists, vault.vaultPath, version]);
+
+  useEffect(
+    () =>
+      api.markdown.onFileChanged((e) => {
+        if (e.relativePath.replaceAll('\\', '/') === 'Plans/roadmap.md' && !saving.current) {
+          void loadRoadmap();
+        }
+      }),
+    [vault.exists, vault.vaultPath]
+  );
+
+  const existingKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const item of tasks(roadmap.content)) {
+      keys.add(normalizeActionKey(item.displayName));
+      keys.add(normalizeActionKey(item.name));
+    }
+    return keys;
+  }, [roadmap.content]);
+
+  const groupOptions = useMemo(
+    () => [...new Set(['今日待办', '本周待办', '本月重点', '长期目标', ...groups(roadmap.content)])],
+    [roadmap.content]
+  );
+  const selectedGroup = groupOptions.includes(group) ? group : '本周待办';
+  const pendingActions = useMemo(
+    () => actions.filter((item) => !existingKeys.has(normalizeActionKey(item))),
+    [actions, existingKeys]
+  );
+
+  async function importActions(targetItems: string[], mode: 'single' | 'all') {
+    if (saving.current || !vault.exists || targetItems.length === 0) return;
+    if (due && !validDate(due)) {
+      notify('截止日期格式无效，请重新选择');
+      return;
+    }
+    saving.current = true;
+    setBusy(true);
+    setBusyItem(mode === 'single' ? targetItems[0] : null);
+    setConflict(false);
+    let savedOk = false;
+    try {
+      const latest = await ipc(api.markdown.readRawFile('Plans/roadmap.md'));
+      const latestContent = latest?.content ?? '';
+      const latestExisting = new Set<string>();
+      for (const item of tasks(latestContent)) {
+        latestExisting.add(normalizeActionKey(item.displayName));
+        latestExisting.add(normalizeActionKey(item.name));
+      }
+      const seenBatch = new Set<string>();
+      const toAdd: string[] = [];
+      for (const item of targetItems) {
+        const key = normalizeActionKey(item);
+        if (!key || latestExisting.has(key) || seenBatch.has(key)) continue;
+        seenBatch.add(key);
+        toAdd.push(item);
+      }
+      if (toAdd.length === 0) {
+        seq.current++;
+        if (mounted.current) {
+          setRoadmap({ content: latestContent, sha256: latest?.sha256 });
+          setLoaded(true);
+          setLoadError('');
+        }
+        notify(mode === 'single' ? '该行动项已在待办中' : '所有建议行动项均已在待办中');
+        return;
+      }
+      let next = latestContent;
+      let addedCount = 0;
+      for (const item of [...toAdd].reverse()) {
+        const updated = addTask(next, selectedGroup, item, due || undefined);
+        if (updated !== next) {
+          next = updated;
+          addedCount++;
+        }
+      }
+      if (addedCount === 0) {
+        notify('未写入待办，请检查 Plans/roadmap.md 中的代码围栏格式');
+        return;
+      }
+      const saved = await ipc(api.markdown.saveRawFile('Plans/roadmap.md', next, latest?.sha256));
+      seq.current++;
+      if (mounted.current) {
+        setRoadmap({ content: next, sha256: saved.sha256 });
+        setLoaded(true);
+        setConflict(false);
+        setLoadError('');
+      }
+      savedOk = true;
+      const skippedCount = targetItems.length - toAdd.length;
+      notify(
+        mode === 'single'
+          ? '已加入待办事项'
+          : `已加入 ${addedCount} 条待办事项${skippedCount > 0 ? `（跳过 ${skippedCount} 条已存在项）` : ''}`
+      );
+    } catch (e) {
+      if (e instanceof IpcClientError && e.code === 'MARKDOWN_CONFLICT') {
+        if (mounted.current) setConflict(true);
+        notify('Plans/roadmap.md 已被外部修改，未覆盖外部内容，请重新读取后重试');
+      } else {
+        report(e);
+      }
+    } finally {
+      saving.current = false;
+      if (mounted.current) {
+        setBusy(false);
+        setBusyItem(null);
+      }
+      if (savedOk) refresh();
+    }
+  }
+
+  return (
+    <div className="ai-actions">
+      <div className="ai-actions-head">
+        <strong className="ai-actions-title">明日建议行动项 · {actions.length} 条</strong>
+        <div className="ai-actions-controls">
+          <select
+            aria-label="目标分组"
+            value={selectedGroup}
+            disabled={busy}
+            onChange={(e) => setGroup(e.target.value)}
+          >
+            {groupOptions.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+          <input
+            type="date"
+            aria-label="截止日期"
+            min="1900-01-01"
+            max="9999-12-31"
+            value={due}
+            disabled={busy}
+            onChange={(e) => setDue(e.target.value)}
+          />
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || !loaded || pendingActions.length === 0}
+            onClick={() => void importActions(pendingActions, 'all')}
+          >
+            一键全部加入待办
+          </button>
+          <button
+            type="button"
+            onClick={() => openTodo?.(due && validDate(due) ? due : undefined)}
+          >
+            前往待办事项 →
+          </button>
+        </div>
+      </div>
+      {conflict && (
+        <div className="notice warn row" role="alert">
+          <span className="grow">Plans/roadmap.md 已在外部修改，未覆盖外部内容，请重新读取后重试。</span>
+          <button type="button" disabled={busy} onClick={() => void loadRoadmap()}>
+            重新读取
+          </button>
+        </div>
+      )}
+      {loadError && !conflict && (
+        <div className="notice warn row" role="alert">
+          <span className="grow">{loadError}</span>
+          <button type="button" disabled={busy} onClick={() => void loadRoadmap()}>
+            重新读取
+          </button>
+        </div>
+      )}
+      <div className="ai-actions-list">
+        {actions.map((action) => {
+          const exists = existingKeys.has(normalizeActionKey(action));
+          return (
+            <div key={normalizeActionKey(action)} className="ai-action-row">
+              <span className="ai-action-text">{action}</span>
+              {exists ? (
+                <span className="ai-action-done">✓ 已在待办</span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy || !loaded}
+                  onClick={() => void importActions([action], 'single')}
+                >
+                  {busyItem === action ? '加入中…' : '+ 加入待办'}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 export function MarkdownDualEditor({
   kind,
   period = '',
-  meta
+  meta,
+  renderTasks
 }: {
   kind: MarkdownDocKind;
   period?: string;
   meta?: string;
+  renderTasks?: (value: string, save: (text: string) => Promise<boolean>) => ReactNode;
 }) {
   const { vault, version, refresh } = useSpace();
   const dual = kind === 'daily' || kind === 'monthly';
@@ -220,6 +502,8 @@ export function MarkdownDualEditor({
     [busy, lock] = useState(false),
     [preview, show] = useState(false),
     [raw, toggle] = useState(false);
+  const [showAi, setShowAi] = useState(true),
+    [showPersonal, setShowPersonal] = useState(true);
   const seq = useRef(0),
     saving = useRef(false),
     mounted = useRef(true),
@@ -362,6 +646,12 @@ export function MarkdownDualEditor({
     return () => window.removeEventListener('keydown', shortcut);
   }, [path, kind, period]);
 
+  const aiContent = draft?.base.ai ?? '';
+  const suggestedActions = useMemo(
+    () => (dual && kind === 'daily' ? extractSuggestedActions(aiContent) : []),
+    [dual, kind, aiContent]
+  );
+
   if (!draft) {
     return (
       <div className="stack">
@@ -386,6 +676,27 @@ export function MarkdownDualEditor({
         </div>
       )}
       <div className="row">
+        {dual && (
+          <div className="row editor-toggles">
+            <button
+              type="button"
+              aria-pressed={showAi}
+              disabled={!showPersonal}
+              onClick={() => setShowAi(!showAi)}
+            >
+              AI 总结
+            </button>
+            <button
+              type="button"
+              aria-pressed={showPersonal}
+              disabled={!showAi}
+              onClick={() => setShowPersonal(!showPersonal)}
+            >
+              个人手写区
+            </button>
+            {!showPersonal && dirty && <small>手写区未保存</small>}
+          </div>
+        )}
         <small className="grow">{path}</small>
         <Action disabled={!canOpen} run={() => ipc(api.system.openPath(full))}>
           系统打开
@@ -411,13 +722,29 @@ export function MarkdownDualEditor({
           <Action disabled={busy} run={() => load(true)}>
             重新加载外部版本
           </Action>
-          <Action disabled={busy} run={() => save(text, true)}>
-            覆盖保存我的修改
-          </Action>
+          {!renderTasks && (
+            <Action disabled={busy} run={() => save(text, true)}>
+              覆盖保存我的修改
+            </Action>
+          )}
           <CopyText text={text} label="复制我的修改" />
         </div>
       )}
-      {kind === 'roadmap' && (
+      {renderTasks && (
+        <>
+          {dirty && !busy && !conflict && (
+            <div className="notice warn row">
+              待办修改尚未保存
+              <Action run={() => save(text)}>重试保存</Action>
+              <Action run={() => load(true)}>放弃修改并重新读取</Action>
+            </div>
+          )}
+          <fieldset disabled={busy || dirty || conflict}>
+            {renderTasks(text, (s) => save(s))}
+          </fieldset>
+        </>
+      )}
+      {!renderTasks && kind === 'roadmap' && (
         <div className="stack">
           {dirty && !conflict && (
             <small className="notice">请先保存下方 Markdown 原文修改后再使用看板快捷操作。</small>
@@ -427,57 +754,64 @@ export function MarkdownDualEditor({
           </fieldset>
         </div>
       )}
-      <div className={dual ? 'cols' : 'stack'}>
-        {dual && (
-          <section>
-            <div className="row">
-              <h2>AI 总结 · 只读</h2>
-              <button onClick={() => toggle(!raw)}>{raw ? '预览' : '原文'}</button>
-              <CopyText text={base.ai} label="复制" />
-            </div>
-            <small>{meta}</small>
-            {raw ? (
-              <pre>{base.ai}</pre>
-            ) : (
-              <Markdown text={base.ai || '暂无总结，点击生成开始复盘。'} />
-            )}
-          </section>
-        )}
-        <section>
-          <div className="row">
-            <h2>
-              {dual ? '个人手写区' : 'Markdown 原文'}
-              {dirty ? ' · 未保存' : ''}
-            </h2>
-            <button onClick={() => show(!preview)}>{preview ? '编辑' : '预览'}</button>
-            <Action
-              className="primary"
-              disabled={!dirty || busy || conflict}
-              run={() => save(text)}
-            >
-              保存 {mod}+S
-            </Action>
-          </div>
-          {preview ? (
-            <Markdown text={text} />
-          ) : (
-            <>
-              <textarea
-                className="editor"
-                disabled={busy}
-                value={text}
-                onChange={(e) => updateDraftText(() => e.target.value)}
-              />
-              <button
-                disabled={busy}
-                onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
-              >
-                ＋ 插入待办
-              </button>
-            </>
+      {!renderTasks && (
+        <div className={dual && showAi && showPersonal ? 'cols' : 'stack'}>
+          {dual && showAi && (
+            <section>
+              <div className="row">
+                <h2>AI 总结 · 只读</h2>
+                <button onClick={() => toggle(!raw)}>{raw ? '预览' : '原文'}</button>
+                <CopyText text={base.ai} label="复制" />
+              </div>
+              <small>{meta}</small>
+              {raw ? (
+                <pre>{base.ai}</pre>
+              ) : (
+                <Markdown text={base.ai || '暂无总结，点击生成开始复盘。'} />
+              )}
+              {dual && kind === 'daily' && suggestedActions.length > 0 && (
+                <SuggestedActionsCard actions={suggestedActions} period={period} />
+              )}
+            </section>
           )}
-        </section>
-      </div>
+          {(!dual || showPersonal) && (
+            <section>
+              <div className="row">
+                <h2>
+                  {dual ? '个人手写区' : 'Markdown 原文'}
+                  {dirty ? ' · 未保存' : ''}
+                </h2>
+                <button onClick={() => show(!preview)}>{preview ? '编辑' : '预览'}</button>
+                <Action
+                  className="primary"
+                  disabled={!dirty || busy || conflict}
+                  run={() => save(text)}
+                >
+                  保存 {mod}+S
+                </Action>
+              </div>
+              {preview ? (
+                <Markdown text={text} />
+              ) : (
+                <>
+                  <textarea
+                    className="editor"
+                    disabled={busy}
+                    value={text}
+                    onChange={(e) => updateDraftText(() => e.target.value)}
+                  />
+                  <button
+                    disabled={busy}
+                    onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
+                  >
+                    ＋ 插入待办
+                  </button>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  CLI_TOOL_NAMES,
   ensureAiProfiles,
   fallbackProblem,
   syncTopLevelFromActiveProfile,
@@ -36,6 +37,21 @@ import {
   useSyncStatus
 } from '../components/ui';
 import { IpcClientError } from '../lib/ipc-client';
+
+const cliSetup = {
+  claude: {
+    command: 'npm install -g @anthropic-ai/claude-code',
+    docs: 'https://docs.anthropic.com/en/docs/claude-code'
+  },
+  codex: {
+    command: 'npm install -g @openai/codex',
+    docs: 'https://github.com/openai/codex'
+  },
+  dsh: {
+    command: 'npm install -g @deepseek-ai/dsh',
+    docs: 'https://github.com/deepseek-ai/deepseek-harness'
+  }
+};
 
 const vendors = {
   openai: 'OpenAI 兼容',
@@ -113,7 +129,7 @@ function describeProfileModel(profile: AiModelProfile): string {
     case 'api':
       return `${profile.api.vendor.toUpperCase()} · ${profile.api.model || '未填模型'}`;
     case 'cli':
-      return `${profile.cli.tool === 'claude' ? 'Claude Code' : 'Codex'} CLI`;
+      return `${CLI_TOOL_NAMES[profile.cli.tool]} CLI`;
   }
 }
 
@@ -991,14 +1007,41 @@ function Engine() {
             <>
               <Pick
                 label="命令行工具"
-                options={{ claude: 'claude', codex: 'codex' }}
+                options={{
+                  claude: 'Claude Code (claude)',
+                  codex: 'Codex (codex)',
+                  dsh: 'DeepSeek Harness (dsh)'
+                }}
                 value={draft.cli.tool}
                 set={(tool) =>
                   setDraft({ ...draft, cli: { ...draft.cli, tool, binaryPath: '' } })
                 }
               />
+              <aside className="cli-setup">
+                <strong>本机 CLI 可选，普通用户无需安装</strong>
+                <span>切换到自定义 API，填写 DeepSeek、通义千问、智谱、OpenAI 等服务的 API Key，或连接本地 Ollama。</span>
+                <div className="row">
+                  <Action run={() => {
+                    setDraft(switchProfileProvider(draft, 'api'));
+                    setModels([]);
+                    setMessage('');
+                  }}>切换到自定义 API</Action>
+                </div>
+                <span>如需使用 {CLI_TOOL_NAMES[draft.cli.tool]} CLI，请在终端运行</span>
+                <div className="row">
+                  <code>{cliSetup[draft.cli.tool].command}</code>
+                  <Action run={async () => {
+                    await navigator.clipboard.writeText(cliSetup[draft.cli.tool].command);
+                    notify('已复制安装命令');
+                  }}>复制安装命令</Action>
+                  <Action run={() => ipc(api.system.openExternal(cliSetup[draft.cli.tool].docs))}>
+                    安装文档
+                  </Action>
+                </div>
+              </aside>
               <Field
                 label="可执行文件路径（可选）"
+                hint="留空自动探测 PATH、~/.local/bin、Homebrew、nvm 等常见目录"
                 value={draft.cli.binaryPath}
                 set={(binaryPath) =>
                   setDraft({ ...draft, cli: { ...draft.cli, binaryPath } })

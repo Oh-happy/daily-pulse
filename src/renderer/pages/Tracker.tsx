@@ -264,6 +264,31 @@ function Scanner({ c, patch }: Props) {
     </>
   );
 }
+function PermissionGuide({ autoOpen }: { autoOpen: boolean }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.open = autoOpen;
+  }, [autoOpen]);
+  return (
+    <details ref={ref} className={autoOpen ? 'guide guide-warn' : 'guide'}>
+      <summary>📖 权限授权指引 · macOS 系统与 App 保护覆盖（旧版：辅助功能）与覆盖升级排查</summary>
+      <ol>
+        <li>打开 macOS「系统设置 → 隐私与安全 → 系统与 App 保护覆盖」（旧版 macOS 为「隐私与安全性 → 辅助功能」）；</li>
+        <li>
+          找到并打开 <strong>DailyPulse</strong> 开关；
+          <strong>
+            如果刚刚覆盖安装了新版本导致签名变化，请先选中旧的 DailyPulse 点左下角{' '}
+            <code>-</code> 号移除，再点 <code>+</code> 号重新添加{' '}
+            <code>/Applications/DailyPulse.app</code>
+          </strong>
+          ；
+        </li>
+        <li>勾选后点击上方「重新检测权限」（若仍显示未授权，完全退出并重启一次 DailyPulse 即可）；</li>
+        <li>Windows 用户一般无需额外授权，直接开启开关即可追踪。</li>
+      </ol>
+    </details>
+  );
+}
 export default function Tracker() {
   const { day, version } = useSpace(),
     time = useTick(15000);
@@ -281,25 +306,53 @@ export default function Tracker() {
                   ? '已取得追踪权限'
                   : permission?.needsAccessibility
                     ? permission.guide ||
-                      '打开「系统设置 → 隐私与安全性 → 辅助功能」，启用 DailyPulse（开发时为 Electron），再返回检测。'
+                      '打开「系统设置 → 隐私与安全 → 系统与 App 保护覆盖（旧版：辅助功能）」，启用 DailyPulse（开发时为 Electron），再返回检测。'
                     : permission?.guide || '正在检查平台权限…'}
               </span>
               <Action run={() => recheck((v) => v + 1)}>重新检测权限</Action>
             </div>
+            <PermissionGuide autoOpen={Boolean(permission?.needsAccessibility)} />
             <div className="cols">
-              <Num
-                label="采样间隔（5–300 秒）"
-                min={5}
-                max={300}
-                value={c.samplingIntervalSec}
-                set={(samplingIntervalSec) => patch({ samplingIntervalSec })}
-              />
-              <Num
-                label="空闲忽略阈值（秒）"
-                value={c.idleThresholdSec}
-                set={(idleThresholdSec) => patch({ idleThresholdSec })}
-              />
+              <div>
+                <Num
+                  label="采样间隔（5–300 秒）"
+                  min={5}
+                  max={300}
+                  value={c.samplingIntervalSec}
+                  set={(samplingIntervalSec) => patch({ samplingIntervalSec })}
+                />
+                <p className="field-hint">
+                  默认 15 秒。每隔多少秒记录一次当前前台应用；调小更精确，调大更省电。
+                </p>
+              </div>
+              <div>
+                <Num
+                  label="空闲忽略阈值（秒）"
+                  value={c.idleThresholdSec}
+                  set={(idleThresholdSec) => patch({ idleThresholdSec })}
+                />
+                <p className="field-hint">
+                  默认 180 秒。连续无键鼠操作超过该时长视为离开电脑并自动暂停计时，避免挂机时长污染专注统计。
+                </p>
+              </div>
             </div>
+            <details className="guide">
+              <summary>📖 参数与隐私说明 · 采样、黑白名单与数据存储</summary>
+              <ul>
+                <li>
+                  <strong>采样间隔（默认 15 秒）</strong>：每隔多少秒记录一次当前正在使用的前台应用；调小更精确、调大更省电。
+                </li>
+                <li>
+                  <strong>空闲忽略阈值（默认 180 秒）</strong>：连续多少秒没有键鼠操作就视为离开电脑、自动暂停计时，避免挂机时长污染专注统计。
+                </li>
+                <li>
+                  <strong>追踪范围 / 关注白名单 / 隐私黑名单</strong>：选择「仅追踪关注白名单」只统计指定 App；选择「追踪全部 App（排除黑名单）」可自动排除密码管理器、锁屏等敏感 App（隐私黑名单优先级最高）。
+                </li>
+                <li>
+                  <strong>窗口标题隐私</strong>：推荐使用「脱敏后记录窗口标题」，内置规则会自动隐藏无痕窗口、邮箱及链接敏感参数；所有数据仅存本地 SQLite 数据库，绝不上传云端。
+                </li>
+              </ul>
+            </details>
             <Scanner c={c} patch={patch} />
             <Privacy c={c} patch={patch} />
           </>

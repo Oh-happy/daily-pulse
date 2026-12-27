@@ -59,7 +59,7 @@ export class MacOSPlatform {
     } catch (error) {
       if (/-1719|-25211|-1743|not allowed assistive access/i.test(String(error)))
         return { granted: false, needsAccessibility: true,
-          guide: '请在 系统设置 -> 隐私与安全性 -> 辅助功能 中勾选 DailyPulse' };
+          guide: '请在 系统设置 -> 隐私与安全 -> 系统与 App 保护覆盖（旧版 macOS：隐私与安全性 -> 辅助功能）中勾选 DailyPulse' };
       return { granted: false, needsAccessibility: false, guide: '请检查系统自动化权限' };
     }
   }

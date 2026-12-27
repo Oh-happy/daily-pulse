@@ -2,7 +2,12 @@ import type { AiModelProfile } from './settings';
 
 export type AiProviderKind = 'magpie' | 'cc_switch' | 'api' | 'cli';
 export type GenericApiVendor = 'openai' | 'anthropic' | 'gemini' | 'ollama';
-export type CliToolKind = 'claude' | 'codex';
+export const CLI_TOOL_NAMES = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  dsh: 'DeepSeek Harness'
+} as const;
+export type CliToolKind = keyof typeof CLI_TOOL_NAMES;
 export type CcSwitchProtocol = 'anthropic' | 'openai' | 'gemini';
 export type CcSwitchAuthHeaderMode = 'x-api-key' | 'bearer' | 'x-goog-api-key';
 
@@ -73,7 +78,20 @@ export interface AiModelOption {
   contextLength?: number;
 }
 
+interface ProgressEngine {
+  provider: AiProviderKind;
+  model?: string;
+  profileName?: string;
+}
+
+export interface PipelineAiProgress extends ProgressEngine {
+  phase: 'primary' | 'fallback' | 'done' | 'failed';
+  fallbackFrom?: ProgressEngine & { reason: string };
+}
+
 export interface AiGenerateRequest {
+  /** 主进程内部使用，不传给 IPC 或模型提供方。 */
+  onProgress?: (progress: PipelineAiProgress) => void;
   systemPrompt: string;
   userPrompt: string;
   model?: string;

@@ -41,6 +41,7 @@ function isValidUrlString(raw: string, allowedProtocols: string[]): boolean {
     if (parsed.username || parsed.password) {
       return false;
     }
+    if (parsed.protocol === 'webcal:' && !parsed.hostname) return false;
     return allowedProtocols.includes(parsed.protocol);
   } catch {
     return false;
@@ -90,8 +91,8 @@ export function validateCollectors(raw: unknown, previous = defaults): Collector
           requireInput(Object.keys(feed).every((k) => ['id', 'name', 'url', 'enabled'].includes(k)));
           requireInput(text(feed.id) && text(feed.name) && typeof feed.enabled === 'boolean');
           requireInput(
-            text(feed.url) && isValidUrlString(feed.url, ['https:', 'http:', 'file:']),
-            'ICS 订阅源 URL 必须为 https://、http:// 或 file://'
+            text(feed.url) && isValidUrlString(feed.url, ['https:', 'http:', 'file:', 'webcal:']),
+            'ICS 订阅源 URL 必须为 https://、http://、webcal:// 或 file://'
           );
         }
       } else {
@@ -100,7 +101,18 @@ export function validateCollectors(raw: unknown, previous = defaults): Collector
         requireInput(typeof expected === typeof value);
         if (Array.isArray(expected)) {
           requireInput(Array.isArray(value) && value.length <= 2048);
-          if (field === 'redactionRules') {
+          if (key === 'feishu' && field === 'localExportDirs') {
+            requireInput(value.length <= 20, '飞书导出目录最多 20 个');
+            for (const dir of value) requireInput(text(dir) && path.isAbsolute(dir));
+          } else if (key === 'feishu' && field === 'extraWebhookUrls') {
+            requireInput(value.length <= 10, '额外群机器人最多 10 个');
+            for (const url of value) {
+              requireInput(
+                text(url) && /^https:\/\//i.test(url.trim()) && isValidUrlString(url, ['https:']),
+                '飞书额外群机器人 Webhook URL 必须为 https:// 且不含用户名或密码'
+              );
+            }
+          } else if (field === 'redactionRules') {
             requireInput(value.length <= 50);
             for (const rule of value) {
               object(rule);
@@ -141,8 +153,8 @@ export function validateCollectors(raw: unknown, previous = defaults): Collector
               mustBeNonEmpty ? SECRET_REF_RE.test(value) : value === '' || SECRET_REF_RE.test(value),
               `secretRef 格式无效：${field}`
             );
-          } else if (key === 'feishu' && field === 'baseUrl') {
-            requireInput(text(value) && isValidUrlString(value, ['https:']), '飞书 baseUrl 必须为 https://');
+          } else if (key === 'feishu' && (field === 'baseUrl' || field === 'caldavServerUrl')) {
+            requireInput(text(value) && isValidUrlString(value, ['https:']), '飞书服务器地址必须为 https://');
           } else if (key === 'feishu' && field === 'webhookUrl') {
             requireInput(optionalText(value) && isValidUrlString(value, ['https:']), '飞书 Webhook URL 必须为 https://');
           } else if (key === 'wecom' && field === 'feedWebhookUrl') {
@@ -170,7 +182,7 @@ export function validateCollectors(raw: unknown, previous = defaults): Collector
   requireInput(app.trackingMode === 'whitelist_only' || app.trackingMode === 'all_except_blacklist');
   requireInput(['redacted','full','app_only'].includes(app.windowTitleMode as string));
   const feishu = config.feishu;
-  requireInput(['app_credentials', 'user_token', 'webhook_only'].includes(feishu.authMode as string));
+  requireInput(['app_credentials', 'user_token', 'webhook_only', 'no_app'].includes(feishu.authMode as string));
   integer(config.wechat.maxItemsPerDay, 10, 1000);
   integer(config.wechat.maxFileSizeBytes, 65_536, 52_428_800);
   integer(config.wechat.maxScanDepth, 1, 5);

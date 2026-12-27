@@ -1,3 +1,4 @@
+import { CLI_TOOL_NAMES, type CliToolKind } from './ai';
 import type {
   AiProviderKind,
   CcSwitchAuthHeaderMode,
@@ -50,7 +51,7 @@ export interface MagpieProviderConfig {
 }
 
 export interface CliProviderConfig {
-  tool: 'claude' | 'codex';
+  tool: CliToolKind;
   binaryPath?: string;
   extraArgs?: string[];
   timeoutMs: number;
@@ -246,7 +247,7 @@ export function ensureAiProfiles(config: AiConfig): {
     },
     {
       id: 'legacy-cli',
-      name: `${config.cli.tool === 'claude' ? 'Claude Code' : 'Codex'} CLI`,
+      name: `${CLI_TOOL_NAMES[config.cli.tool]} CLI`,
       provider: 'cli',
       cli: structuredClone(config.cli)
     }

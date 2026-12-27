@@ -75,7 +75,48 @@ export function parseInlineTokens(line: string): InlineToken[] {
   return tokens;
 }
 
+type TableAlignment = 'left' | 'center' | 'right' | null;
+const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
+
+function splitTableRow(line: string): string[] | null {
+  if (!line.includes('|')) return null;
+  const cells: string[] = [];
+  let cell = '';
+  let start = 0;
+  const row = line.trim();
+  // Match complete inline code spans before considering their pipes as separators.
+  for (const match of row.matchAll(/`[^`]+`|\\[\\|]|\|/g)) {
+    const part = match[0];
+    cell += row.slice(start, match.index);
+    if (part === '|') {
+      if (match.index !== 0) cells.push(cell.trim());
+      cell = '';
+    } else {
+      cell += part === '\\|' ? '|' : part;
+    }
+    start = match.index + part.length;
+  }
+  if (!row.startsWith('|') && !cells.length) return null;
+  if (start < row.length || cell) cells.push((cell + row.slice(start)).trim());
+  return cells.length ? cells : null;
+}
+
+function parseAlignments(line: string, width: number): TableAlignment[] | null {
+  const cells = splitTableRow(line) ?? [line.trim()];
+  if (cells.length !== width || !cells.every((cell) => /^:?-+:?$/.test(cell))) return null;
+  return cells.map((cell) => {
+    if (cell.startsWith(':')) return cell.endsWith(':') ? 'center' : 'left';
+    return cell.endsWith(':') ? 'right' : null;
+  });
+}
+
 export type MarkdownBlock =
+  | {
+      type: 'table';
+      headers: InlineToken[][];
+      alignments: TableAlignment[];
+      rows: InlineToken[][][];
+    }
   | { type: 'code'; content: string }
   | { type: 'heading'; level: number; tokens: InlineToken[] }
   | { type: 'hr' }
@@ -89,7 +130,8 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
   let fenceLen = 0;
   let codeLines: string[] = [];
 
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (fenceChar) {
       const closeMatch = line.match(/^\s*(`{3,}|~{3,})\s*$/);
       if (
@@ -107,7 +149,7 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
-    const openMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    const openMatch = line.match(FENCE_OPEN);
     if (openMatch) {
       fenceChar = openMatch[1][0] as '`' | '~';
       fenceLen = openMatch[1].length;
@@ -116,6 +158,21 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
     }
 
     if (!line.trim()) {
+      continue;
+    }
+
+    const header = splitTableRow(line);
+    const alignments = header && parseAlignments(lines[i + 1] ?? '', header.length);
+    if (header && alignments) {
+      const rows: InlineToken[][][] = [];
+      i++;
+      while (i + 1 < lines.length && !FENCE_OPEN.test(lines[i + 1])) {
+        const cells = splitTableRow(lines[i + 1]);
+        if (!cells) break;
+        rows.push(header.map((_, column) => parseInlineTokens(cells[column] ?? '')));
+        i++;
+      }
+      blocks.push({ type: 'table', headers: header.map(parseInlineTokens), alignments, rows });
       continue;
     }
 

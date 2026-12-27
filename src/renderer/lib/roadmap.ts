@@ -42,8 +42,30 @@ export function groups(text: string): string[] {
   return result;
 }
 
+export interface RoadmapTask {
+  index: number;
+  group: string;
+  name: string;
+  displayName: string;
+  dueDate?: string;
+  done: boolean;
+}
+
+export function validDate(date: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000')) return false;
+  const parsed = new Date(date + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function parseTitle(name: string) {
+  const suffix = /(?:^|\s)(?:📅 |@)(\d{4}-\d{2}-\d{2})\s*$/.exec(name);
+  return suffix && validDate(suffix[1])
+    ? { displayName: name.slice(0, suffix.index).trimEnd(), dueDate: suffix[1] }
+    : { displayName: name };
+}
+
 export function tasks(text: string) {
-  const list: { index: number; name: string; done: boolean; group: string }[] = [];
+  const list: RoadmapTask[] = [];
   let group = '其他计划';
   let fence: FenceState = null;
 
@@ -57,14 +79,16 @@ export function tasks(text: string) {
       return;
     }
     const match = line.match(/^(\s*[-*+] \[)([ xX])(\]\s*)(.*)$/);
-    if (match) list.push({ index, group, name: match[4], done: match[2] !== ' ' });
+    if (match)
+      list.push({ index, group, name: match[4], ...parseTitle(match[4]), done: match[2] !== ' ' });
   });
   return list;
 }
 
 export function editTask(text: string, index: number, change: string | boolean | null) {
   const lines = text.split(/(?<=\n)/);
-  if (index < 0 || index >= lines.length) return text;
+  if (!tasks(text).some((item) => item.index === index)) return text;
+  if (typeof change === 'string' && /[\r\n]/.test(change)) return text;
   if (change === null) {
     lines.splice(index, 1);
   } else {
@@ -80,12 +104,31 @@ export function editTask(text: string, index: number, change: string | boolean |
   return lines.join('');
 }
 
-export function addTask(text: string, group: string, title: string) {
+export function editTaskDueDate(text: string, index: number, dueDate: string | null) {
+  const item = tasks(text).find((task) => task.index === index);
+  if (!item || (dueDate !== null && !validDate(dueDate)) || (!dueDate && !item.dueDate))
+    return text;
+  return editTask(text, index, item.displayName + (dueDate ? ' 📅 ' + dueDate : ''));
+}
+
+export function setTasksDone(text: string, indices: number[], done: boolean) {
+  const selected = new Set(indices);
+  const lines = text.split(/(?<=\n)/);
+  for (const task of tasks(text)) {
+    if (selected.has(task.index) && task.done !== done) {
+      lines[task.index] = lines[task.index].replace(/\[[ xX]\]/, done ? '[x]' : '[ ]');
+    }
+  }
+  return lines.join('');
+}
+
+export function addTask(text: string, group: string, title: string, dueDate?: string) {
   const trimmedTitle = title.trim();
-  if (!trimmedTitle) return text;
+  if (!trimmedTitle || /[\r\n]/.test(trimmedTitle + group)) return text;
   const trimmedGroup = group.trim() || '其他计划';
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
-  const task = '- [ ] ' + trimmedTitle + nl;
+  const task =
+    '- [ ] ' + trimmedTitle + (dueDate && validDate(dueDate) ? ' 📅 ' + dueDate : '') + nl;
   const lines = text.split(/(?<=\n)/);
   let fence: FenceState = null;
   let groupIndex = -1;
@@ -95,13 +138,14 @@ export function addTask(text: string, group: string, title: string) {
     const fenceStep = nextFenceState(rawLine, fence);
     fence = fenceStep.state;
     if (fence || fenceStep.isFenceLine) continue;
-    if (rawLine.trim() === '## ' + trimmedGroup) {
+    if (rawLine.startsWith('## ') && rawLine.slice(3).trim() === trimmedGroup) {
       groupIndex = i;
       break;
     }
   }
 
   if (groupIndex < 0) {
+    if (fence) return text;
     if (!text.trim()) return '## ' + trimmedGroup + nl + task;
     const separator = text.endsWith(nl + nl)
       ? ''

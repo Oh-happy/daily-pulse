@@ -267,3 +267,15 @@ describe('IcsCollector & RFC 5545 Parser', () => {
     expect(symlinkRes.warnings[0]).toContain('.ics');
   });
 });
+
+it('upgrades webcal to HTTPS and retains private address protection', async () => {
+  const fetchMock = vi.fn<typeof fetch>(async () => new Response('BEGIN:VCALENDAR\nEND:VCALENDAR'));
+  const collector = new IcsCollector({ fetch: fetchMock, dnsLookup: async () => [{ address: '110.242.68.66', family: 4 }] });
+  const test = (url: string) => collector.testConnection({
+    enabled: true, timeoutMs: 5000, feeds: [{ id: '1', name: 'work', enabled: true, url }]
+  });
+  expect((await test('webcal://calendar.example/feed.ics')).ok).toBe(true);
+  expect(String(fetchMock.mock.calls[0][0])).toBe('https://calendar.example/feed.ics');
+  expect((await test('webcal://127.0.0.1/feed.ics')).ok).toBe(false);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

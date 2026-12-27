@@ -1001,3 +1001,39 @@ describe('IPC Security, Error Normalization, CSP, and Navigation', () => {
     });
   });
 });
+
+it('validates no_app settings and webcal URLs', async () => {
+  const { validateCollectors } = await import('@main/ipc/collector.ipc');
+  const url = 'https://example.org/hook';
+  const dir = os.tmpdir();
+  const feishu = {
+    authMode: 'no_app', caldavEnabled: true, caldavServerUrl: 'https://caldav.feishu.cn',
+    caldavUsername: 'user', caldavPasswordRef: 'feishu.caldavPassword',
+    localExportDirs: Array(20).fill(dir), extraWebhookUrls: Array(10).fill(url)
+  };
+  const feeds = [{ id: '1', name: 'test', url: 'webcal://calendar.example/a', enabled: true }];
+  expect(validateCollectors({ feishu, ics: { feeds } }).feishu).toMatchObject(feishu);
+  for (const patch of [
+    { authMode: 'unknown' }, { caldavEnabled: 1 }, { caldavUsername: 'a\0b' },
+    { caldavPasswordRef: 'bad/ref' }, { caldavServerUrl: 'http://example.org' },
+    { caldavServerUrl: 'https://user@example.org' }, { caldavServerUrl: '' },
+    { localExportDirs: ['relative'] }, { localExportDirs: [dir + '\0'] }, { localExportDirs: Array(21).fill(dir) },
+    { extraWebhookUrls: ['http://example.org'] }, { extraWebhookUrls: ['https://user@example.org'] },
+    { extraWebhookUrls: [''] }, { extraWebhookUrls: Array(11).fill(url) }
+  ]) expect(() => validateCollectors({ feishu: patch })).toThrow();
+  for (const invalid of ['ftp://example.org', 'webcal://user@example.org', 'webcal:relative']) {
+    expect(() => validateCollectors({ ics: { feeds: [{ ...feeds[0], url: invalid }] } })).toThrow();
+  }
+});
+
+it('explains the extra Feishu webhook protocol requirement and reads legacy settings', async () => {
+  const { validateCollectors, readConfig } = await import('@main/ipc/collector.ipc');
+  for (const url of ['http://example.org', 'https:example.org', 'https://user@example.org', '']) {
+    expect(() => validateCollectors({ feishu: { extraWebhookUrls: [url] } })).toThrow(/额外群机器人.*https:\/\//);
+  }
+  const feishu = { enabled: true, authMode: 'webhook_only', webhookUrl: 'https://example.org/hook' };
+  const repo = { getSection: () => ({ feishu }) } as unknown as Parameters<typeof readConfig>[0];
+  expect(readConfig(repo).feishu).toMatchObject({
+    ...feishu, caldavEnabled: false, extraWebhookUrls: [], localExportDirs: []
+  });
+});

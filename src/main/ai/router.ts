@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import {
   AppError,
+  CLI_TOOL_NAMES,
   ensureAiProfiles,
   formatSafeError,
   isProfileSameAsLegacyPrimary,
@@ -19,6 +20,7 @@ import {
   type ImportCcSwitchProfileInput,
   type ImportCcSwitchProfileResult,
   type MagpieDetectResult,
+  type PipelineAiProgress,
   type PromptsConfig
 } from '@shared/types';
 import type { SecretStore, SettingsRepository } from '../storage';
@@ -289,7 +291,7 @@ export class AiRouter {
         return [
           {
             id: `${config.cli.tool}-cli`,
-            name: `${config.cli.tool === 'claude' ? 'Claude Code' : 'Codex'} CLI`,
+            name: `${CLI_TOOL_NAMES[config.cli.tool]} CLI`,
             provider: 'cli'
           }
         ];
@@ -315,7 +317,7 @@ export class AiRouter {
         return [
           {
             id: `${profile.cli.tool}-cli`,
-            name: `${profile.cli.tool === 'claude' ? 'Claude Code' : 'Codex'} CLI`,
+            name: `${CLI_TOOL_NAMES[profile.cli.tool]} CLI`,
             provider: 'cli'
           }
         ];
@@ -360,7 +362,7 @@ export class AiRouter {
     }
   }
 
-  async generate(request: AiGenerateRequest): Promise<AiGenerateResponse> {
+  async generate({ onProgress, ...request }: AiGenerateRequest): Promise<AiGenerateResponse> {
     const config = this.getAiConfig();
     const primaryTarget = this.resolvePrimaryTarget(config);
     const primaryProvider = primaryTarget.provider;
@@ -403,6 +405,18 @@ export class AiRouter {
       }
     };
 
+    const notifyProgress = (progress: PipelineAiProgress) => {
+      try {
+        onProgress?.(progress);
+      } catch {
+        // 进度通知失败不能触发回退或覆盖生成结果。
+      }
+    };
+    const engine = (target: ExecutionTarget, model?: string) => ({
+      provider: target.provider,
+      model: model ? formatSafeError(model) : undefined,
+      profileName: target.profile && formatSafeError(target.profile.name)
+    });
     const primaryMeta = {
       primaryProvider,
       ...(primaryTarget.profile
@@ -413,8 +427,10 @@ export class AiRouter {
         : {})
     };
 
+    notifyProgress({ phase: 'primary', ...engine(primaryTarget, primaryModel) });
     try {
       const res = await invokeTarget(primaryTarget, request);
+      notifyProgress({ phase: 'done', ...engine(primaryTarget, res.model || primaryModel) });
       return {
         ...res,
         ...primaryMeta,
@@ -430,15 +446,29 @@ export class AiRouter {
         fallbackUsed: false
       };
     } catch (error) {
-      if (!shouldTriggerFallback(error, request.signal)) throw error;
-      const fallbackTarget = this.resolveFallbackExecution(config, primaryTarget, primaryModel);
-      if (!fallbackTarget) throw error;
+      const fallbackTarget = shouldTriggerFallback(error, request.signal)
+        ? this.resolveFallbackExecution(config, primaryTarget, primaryModel)
+        : null;
+      if (!fallbackTarget) {
+        notifyProgress({ phase: 'failed', ...engine(primaryTarget, primaryModel) });
+        throw error;
+      }
       const primaryError = formatSafeError(error);
+      const fallbackFrom = {
+        ...engine(primaryTarget, primaryModel),
+        reason: primaryError.slice(0, 240)
+      };
+      const fallbackModel =
+        fallbackTarget.modelOverride || configuredModelForTarget(fallbackTarget, config);
+      const reportBackup = (phase: PipelineAiProgress['phase'], model = fallbackModel) =>
+        notifyProgress({ phase, ...engine(fallbackTarget, model), fallbackFrom });
+      reportBackup('fallback');
       try {
         const res = await invokeTarget(fallbackTarget, {
           ...request,
           model: fallbackTarget.modelOverride
         });
+        reportBackup('done', res.model || fallbackModel);
         return {
           ...res,
           ...primaryMeta,
@@ -452,9 +482,10 @@ export class AiRouter {
               }
             : {}),
           fallbackUsed: true,
-          fallbackReason: primaryError.slice(0, 300)
+          fallbackReason: fallbackFrom.reason
         };
       } catch (failure) {
+        reportBackup('failed');
         const fallbackError = formatSafeError(failure);
         throw new AppError(
           ERROR_CODES.AI_GENERATION_FAILED,

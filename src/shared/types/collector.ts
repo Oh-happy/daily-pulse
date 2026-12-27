@@ -91,7 +91,13 @@ export interface QuickNotesCollectorConfig {
 export interface FeishuCollectorConfig {
   enabled: boolean;
   baseUrl: string;
-  authMode: 'app_credentials' | 'user_token' | 'webhook_only';
+  authMode: 'app_credentials' | 'user_token' | 'webhook_only' | 'no_app';
+  caldavEnabled?: boolean;
+  caldavServerUrl?: string;
+  caldavUsername?: string;
+  caldavPasswordRef?: string;
+  localExportDirs?: string[];
+  extraWebhookUrls?: string[];
   appId?: string;
   appSecretRef: string;
   userTokenRef: string;

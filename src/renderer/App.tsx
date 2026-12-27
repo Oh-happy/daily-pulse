@@ -1,8 +1,9 @@
-import { Component, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   BookOpen,
   CalendarClock,
+  CalendarCheck2,
   ChartNoAxesCombined,
   ChevronRight,
   Database,
@@ -28,12 +29,14 @@ import {
   syncLabels,
   useTick
 } from './components/ui';
+import TodoPage from './pages/TodoPage';
 import Dashboard from './pages/DashboardPage';
 import { Daily, Monthly } from './pages/Reviews';
 import Automations from './pages/AutomationsPage';
 import Collectors from './pages/CollectorsPage';
 import Preferences from './pages/SettingsPage';
 import { QuickNoteModal } from './components/Notes';
+import { validDate } from './lib/roadmap';
 
 class Boundary extends Component<{ children: ReactNode }> {
   state = { broken: false };
@@ -85,13 +88,32 @@ function formatCountdown(ms: number): string {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
 }
-const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences];
-const names = ['今日概览', '每日总结', '月度成长', '定时任务', '采集与追踪', '系统设置'];
-const icons = [LayoutGrid, BookOpen, ChartNoAxesCombined, CalendarClock, Database, Settings];
+const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage];
+const TODO_PAGE_INDEX = pages.indexOf(TodoPage);
+const names = [
+  '今日概览',
+  '每日总结',
+  '月度成长',
+  '定时任务',
+  '采集与追踪',
+  '系统设置',
+  '待办事项'
+];
+const icons = [
+  LayoutGrid,
+  BookOpen,
+  ChartNoAxesCombined,
+  CalendarClock,
+  Database,
+  Settings,
+  CalendarCheck2
+];
 function Desktop() {
   const [page, setPage] = useState(0),
     [mini, collapse] = useState(false),
     [version, bump] = useState(0);
+  const [todoTarget, setTodoTarget] = useState<{ date?: string; token: number }>();
+  const todoTokenRef = useRef(0);
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const time = useTick(30000),
     day = today();
@@ -131,7 +153,18 @@ function Desktop() {
   const Page = pages[page];
   function go(i: number) {
     if (i !== page && canLeave()) {
+      setTodoTarget(undefined);
       setPage(i);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+  }
+  function openTodo(date?: string) {
+    if (page !== TODO_PAGE_INDEX && !canLeave()) return;
+    const targetDate = date && validDate(date) ? date : undefined;
+    todoTokenRef.current += 1;
+    setTodoTarget({ date: targetDate, token: todoTokenRef.current });
+    if (page !== TODO_PAGE_INDEX) {
+      setPage(TODO_PAGE_INDEX);
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
@@ -144,13 +177,14 @@ function Desktop() {
       await ipc(
         api.settings.updateSection('vault.config', { ...settings!['vault.config'], vaultPath })
       );
+      setTodoTarget(undefined);
       refresh();
       notify('知识库已连接');
     }
   }
   return (
     <Workspace.Provider
-      value={{ settings, vault, jobs, tracker, version, refresh, go, choose, day }}
+      value={{ settings, vault, jobs, tracker, version, refresh, go, openTodo, choose, day }}
     >
       <div className={'shell ' + (mini ? 'mini' : '')}>
         <aside>
@@ -292,7 +326,15 @@ function Desktop() {
               </div>
             )}
             <Boundary key={page}>
-              <Page key={vault.vaultPath} />
+              {page === TODO_PAGE_INDEX ? (
+                <TodoPage
+                  key={vault.vaultPath}
+                  initialDate={todoTarget?.date}
+                  focusToken={todoTarget?.token}
+                />
+              ) : (
+                <Page key={vault.vaultPath} />
+              )}
             </Boundary>
           </div>
         </main>

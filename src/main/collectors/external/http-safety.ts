@@ -751,6 +751,9 @@ export async function safeFetchText(
       if (error instanceof AppError) {
         throw error;
       }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new DOMException('请求已取消', 'AbortError');
+      }
       throw new Error(formatSafeError(error));
     }
 

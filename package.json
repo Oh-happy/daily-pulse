@@ -41,6 +41,7 @@
     ],
     "asar": true,
     "afterPack": "scripts/after-pack-mac.mjs",
+    "afterAllArtifactBuild": "scripts/after-all-artifact-build.mjs",
     "asarUnpack": [
       "node_modules/sql.js/dist/sql-wasm.wasm"
     ],

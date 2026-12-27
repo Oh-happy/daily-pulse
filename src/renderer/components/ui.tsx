@@ -90,6 +90,7 @@ export const Workspace = createContext<{
   version: number;
   refresh: () => void;
   go: (page: number) => void;
+  openTodo?: (date?: string) => void;
   choose: () => Promise<void>;
   day: string;
 }>(null!);

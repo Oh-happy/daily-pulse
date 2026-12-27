@@ -7,6 +7,7 @@ import {
   type GrowthMilestone,
   type MonthlyPipelineOptions,
   type MonthlyPipelineResult,
+  type PipelineStage,
   type PipelineProgressEvent
 } from '@shared/types';
 import { renderTemplate, type AiRouter } from '../ai';
@@ -88,24 +89,6 @@ export class MonthlyPipeline {
     this.deps = deps;
   }
 
-  private emit(
-    options: MonthlyPipelineOptions,
-    stage: PipelineProgressEvent['stage'],
-    message: string,
-    progress: number
-  ): void {
-    const event: PipelineProgressEvent = {
-      kind: 'monthly',
-      periodKey: options.targetMonth,
-      stage,
-      message,
-      progress,
-      timestamp: new Date().toISOString()
-    };
-    options.onProgress?.(event);
-    this.deps.onProgress?.(event);
-  }
-
   async run(options: MonthlyPipelineOptions): Promise<MonthlyPipelineResult> {
     const targetMonth = options.targetMonth?.trim();
     if (!targetMonth || !isValidMonthlyPeriodKey(targetMonth)) {
@@ -134,8 +117,37 @@ export class MonthlyPipeline {
     }
     this.runningMonths.add(targetMonth);
 
+    let currentStage: PipelineStage = 'collecting';
+    const emit = (
+      stage: PipelineStage,
+      message: string,
+      progress: number,
+      extra: Pick<PipelineProgressEvent, 'collectors' | 'detail' | 'ai' | 'failedStage'> = {}
+    ) => {
+      if (stage !== 'completed' && stage !== 'failed') currentStage = stage;
+      const event: PipelineProgressEvent = {
+        kind: 'monthly',
+        periodKey: targetMonth,
+        stage,
+        message,
+        progress,
+        timestamp: new Date().toISOString(),
+        ...extra
+      };
+      try {
+        options.onProgress?.(event);
+      } catch {
+        // 单次调用的监听器不能阻断全局通知。
+      }
+      try {
+        this.deps.onProgress?.(event);
+      } catch {
+        // 全局监听器不能影响任务结果。
+      }
+    };
+
     try {
-      this.emit(options, 'collecting', `正在读取 ${targetMonth} 全部日报与精力分布数据...`, 20);
+      emit('collecting', `正在读取 ${targetMonth} 全部日报与精力分布数据...`, 20);
       const allDailyFiles = await this.deps.vaultManager.listDocuments('daily');
       const monthDailyFiles = allDailyFiles
         .filter((item) => item.periodKey.startsWith(`${targetMonth}-`))
@@ -184,7 +196,9 @@ export class MonthlyPipeline {
         .catch(() => null);
       const existingMilestones = this.deps.growthRepo.listAll();
 
-      this.emit(options, 'building_context', '正在聚合整月反思、上月对比与成长档案...', 45);
+      emit('building_context', '正在聚合整月反思、上月对比与成长档案...', 45, {
+        detail: `已读取 ${dailyEntries.length} 天日报 · 已有 ${existingMilestones.length} 条里程碑`
+      });
       const context = buildMonthlyContext({
         targetMonth,
         dailyEntries,
@@ -208,18 +222,27 @@ export class MonthlyPipeline {
         existing_milestones: context.existingMilestones
       });
 
-      this.emit(options, 'generating', '正在调用 AI 生成月度成长大总结与里程碑候选...', 65);
+      emit('generating', '正在调用 AI 生成月度成长大总结与里程碑候选...', 65);
       const generated = await this.deps.aiRouter.generate({
         systemPrompt:
           '你是 DailyPulse 的个人成长教练。请输出结构化中文 Markdown 月度成长大总结，并在末尾按要求包裹候选里程碑 JSON 数组。不重复月份 H1 标题，不输出 AI/USER 双区标记。',
         userPrompt,
-        signal: options.signal
+        signal: options.signal,
+        onProgress: (ai) => {
+          const messages = {
+            primary: '正在调用主引擎',
+            fallback: '主引擎失败，自动切换备用模型',
+            done: 'AI 生成完成',
+            failed: 'AI 生成失败'
+          };
+          emit('generating', messages[ai.phase], 65, { ai });
+        }
       });
       options.signal?.throwIfAborted();
 
       const extracted = extractMilestonesFromOutput(generated.content);
 
-      this.emit(options, 'writing', '正在写入月度成长总结并沉淀候选里程碑...', 85);
+      emit('writing', '正在写入月度成长总结并沉淀候选里程碑...', 85);
       const writeRes = await this.deps.vaultManager.writeAiZone(
         'monthly',
         targetMonth,
@@ -241,7 +264,9 @@ export class MonthlyPipeline {
         fallbackUsed: Boolean(generated.fallbackUsed),
         fallbackReason: generated.fallbackReason,
         ...(generated.primaryProfileId ? { primaryProfileId: generated.primaryProfileId } : {}),
-        ...(generated.primaryProfileName ? { primaryProfileName: generated.primaryProfileName } : {}),
+        ...(generated.primaryProfileName
+          ? { primaryProfileName: generated.primaryProfileName }
+          : {}),
         ...(generated.profileIdUsed ? { profileIdUsed: generated.profileIdUsed } : {}),
         ...(generated.profileNameUsed ? { profileNameUsed: generated.profileNameUsed } : {})
       };
@@ -270,8 +295,12 @@ export class MonthlyPipeline {
           DEFAULT_APP_SETTINGS['collectors.config']
         );
         const wecomConfig = collectorsConfig.wecom;
-        if (wecomConfig?.enabled && wecomConfig?.webhookPushEnabled && wecomConfig?.pushMonthlyDigest) {
-          this.emit(options, 'pushing', '正在推送月度摘要至企业微信群机器人...', 92);
+        if (
+          wecomConfig?.enabled &&
+          wecomConfig?.webhookPushEnabled &&
+          wecomConfig?.pushMonthlyDigest
+        ) {
+          emit('pushing', '正在推送月度摘要至企业微信群机器人...', 92);
           try {
             const pushRes = await this.deps.wecomCollector.pushDigest(
               `${targetMonth} 月度成长大总结`,
@@ -291,7 +320,7 @@ export class MonthlyPipeline {
       }
 
       const vaultSyncResult = await this.deps.vaultGitSync?.afterSummary('monthly:' + targetMonth);
-      this.emit(options, 'completed', `${targetMonth} 月度成长大总结已生成`, 100);
+      emit('completed', `${targetMonth} 月度成长大总结已生成`, 100);
       return {
         targetMonth,
         filePath: writeRes.filePath,
@@ -305,7 +334,8 @@ export class MonthlyPipeline {
         generatedAt
       };
     } catch (error) {
-      this.emit(options, 'failed', formatSafeError(error), 100);
+      const detail = formatSafeError(error);
+      emit('failed', detail, 100, { failedStage: currentStage, detail });
       throw error;
     } finally {
       this.runningMonths.delete(targetMonth);

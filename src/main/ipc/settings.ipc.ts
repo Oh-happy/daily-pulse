@@ -1,3 +1,4 @@
+import { safeCliArg, validateCliBinary } from '../ai/cli.provider';
 import { saveCollectors } from './app-tracker.ipc';
 import { validatePromptsConfig } from './ai.ipc';
 import { requireInput } from './collector.ipc';
@@ -31,7 +32,6 @@ const SECRET_KEY_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 const PROFILE_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 const MAX_SECRET_VALUE_LEN = 16_384;
 const MAX_PROFILES = 50;
-const ALLOWED_CLI_BINARY_RE = /^(?:claude|codex)(?:\.(?:exe|cmd))?$/i;
 const VALID_AI_PROVIDERS: readonly AiProviderKind[] = ['magpie', 'cc_switch', 'api', 'cli'];
 const VALID_AUTH_HEADER_MODES: readonly CcSwitchAuthHeaderMode[] = [
   'x-api-key',
@@ -207,25 +207,18 @@ function validateCliSection(raw: unknown, base: CliProviderConfig): CliProviderC
   const next: CliProviderConfig = structuredClone(base);
   for (const [field, val] of Object.entries(raw)) {
     if (field === 'tool') {
-      if (val !== 'claude' && val !== 'codex') {
-        throw new AppError(ERROR_CODES.INVALID_INPUT, 'cli.tool must be claude or codex.');
+      const tool = typeof val === 'string' ? val.toLowerCase() : '';
+      if (tool !== 'claude' && tool !== 'codex' && tool !== 'dsh') {
+        throw new AppError(ERROR_CODES.INVALID_INPUT, 'cli.tool must be claude, codex or dsh.');
       }
-      next.tool = val;
+      next.tool = tool;
     } else if (field === 'binaryPath') {
-      if (val === '' || val === undefined) {
+      if (val === undefined || (typeof val === 'string' && !val.trim())) {
         delete next.binaryPath;
-      } else if (
-        typeof val === 'string' &&
-        (val === 'claude' ||
-          val === 'codex' ||
-          (path.isAbsolute(val) && ALLOWED_CLI_BINARY_RE.test(path.basename(val))))
-      ) {
-        next.binaryPath = val.trim();
+      } else if (typeof val === 'string') {
+        next.binaryPath = validateCliBinary(val);
       } else {
-        throw new AppError(
-          ERROR_CODES.INVALID_INPUT,
-          'cli.binaryPath must be claude/codex or an absolute path to claude/codex binary.'
-        );
+        throw new AppError(ERROR_CODES.INVALID_INPUT, 'cli.binaryPath must be a string.');
       }
     } else if (field === 'extraArgs') {
       if (val === undefined) {
@@ -233,9 +226,7 @@ function validateCliSection(raw: unknown, base: CliProviderConfig): CliProviderC
       } else if (
         !Array.isArray(val) ||
         val.length > 20 ||
-        !val.every(
-          (item) => typeof item === 'string' && !item.includes('\0') && item.length <= 256
-        )
+        !val.every(safeCliArg)
       ) {
         throw new AppError(
           ERROR_CODES.INVALID_INPUT,

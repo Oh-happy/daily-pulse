@@ -1,5 +1,5 @@
 import type { VaultSyncResult } from './vault-sync';
-import type { AiProviderKind, AiRouting } from './ai';
+import type { AiProviderKind, AiRouting, PipelineAiProgress } from './ai';
 import type { CollectorId, ExternalPushResult } from './collector';
 import type { LocalDateString, LocalMonthString } from './common';
 import type { GrowthMilestoneStatus } from './growth';
@@ -22,6 +22,10 @@ export interface PipelineProgressEvent {
   message: string;
   progress: number; // 0..100
   timestamp: string;
+  detail?: string;
+  failedStage?: PipelineStage;
+  collectors?: { id: string; label: string; status: string; itemCount: number }[];
+  ai?: PipelineAiProgress;
 }
 
 export interface DailyPipelineOptions {

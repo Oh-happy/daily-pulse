@@ -4,6 +4,7 @@ import { Module, createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hideMacIntermediateBundle } from './hide-mac-intermediate.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -449,6 +450,13 @@ async function main() {
         );
       } finally {
         removeManagedTempDir(packagedUserDataDir);
+        if (process.platform === 'darwin') {
+          // Launching a smoke test may register the intermediate again; keep it out of Launchpad.
+          hideMacIntermediateBundle({
+            appOutDir: path.dirname(path.dirname(path.dirname(packagedTarget.binaryPath))),
+            productFilename: 'DailyPulse'
+          });
+        }
       }
     } else {
       const missingPath =

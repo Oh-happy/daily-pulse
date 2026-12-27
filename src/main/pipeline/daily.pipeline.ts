@@ -7,7 +7,9 @@ import {
   type DailyPipelineOptions,
   type DailyPipelineResult,
   type ExternalPushResult,
-  type PipelineProgressEvent
+  type PipelineStage,
+  type PipelineProgressEvent,
+  type CollectorId
 } from '@shared/types';
 import { renderTemplate, type AiRouter } from '../ai';
 import type { FeishuCollector, NotionCollector, WeComCollector } from '../collectors/external';
@@ -15,6 +17,19 @@ import type { CollectorRegistry } from '../collectors/registry';
 import { isValidDailyPeriodKey, type VaultManager } from '../markdown';
 import type { NotesRepository, SettingsRepository, SummaryRepository } from '../storage';
 import { buildDailyContext } from './context-builder';
+
+const collectorLabels: Record<CollectorId, string> = {
+  git: 'Git 提交',
+  ai_sessions: 'AI 编程会话',
+  app_tracker: '应用专注时长',
+  quick_notes: '随手记',
+  wechat: '微信聊天记录',
+  wecom: '企业微信摘要',
+  feishu: '飞书日程与任务',
+  notion: 'Notion 页面与待办',
+  ics: '日历订阅',
+  todo: '待办清单'
+};
 
 export interface DailyPipelineDeps {
   collectorRegistry: CollectorRegistry;
@@ -36,24 +51,6 @@ export class DailyPipeline {
 
   constructor(deps: DailyPipelineDeps) {
     this.deps = deps;
-  }
-
-  private emit(
-    options: DailyPipelineOptions,
-    stage: PipelineProgressEvent['stage'],
-    message: string,
-    progress: number
-  ): void {
-    const event: PipelineProgressEvent = {
-      kind: 'daily',
-      periodKey: options.targetDate,
-      stage,
-      message,
-      progress,
-      timestamp: new Date().toISOString()
-    };
-    options.onProgress?.(event);
-    this.deps.onProgress?.(event);
   }
 
   async run(options: DailyPipelineOptions): Promise<DailyPipelineResult> {
@@ -84,8 +81,37 @@ export class DailyPipeline {
     }
     this.runningDates.add(targetDate);
 
+    let currentStage: PipelineStage = 'collecting';
+    const emit = (
+      stage: PipelineStage,
+      message: string,
+      progress: number,
+      extra: Pick<PipelineProgressEvent, 'collectors' | 'detail' | 'ai' | 'failedStage'> = {}
+    ) => {
+      if (stage !== 'completed' && stage !== 'failed') currentStage = stage;
+      const event: PipelineProgressEvent = {
+        kind: 'daily',
+        periodKey: targetDate,
+        stage,
+        message,
+        progress,
+        timestamp: new Date().toISOString(),
+        ...extra
+      };
+      try {
+        options.onProgress?.(event);
+      } catch {
+        // 单次调用的监听器不能阻断全局通知。
+      }
+      try {
+        this.deps.onProgress?.(event);
+      } catch {
+        // 全局监听器不能影响任务结果。
+      }
+    };
+
     try {
-      this.emit(options, 'collecting', `正在采集 ${targetDate} 的工作轨迹...`, 15);
+      emit('collecting', `正在采集 ${targetDate} 的工作轨迹...`, 15);
       let snapshots: CollectorResult[];
       if (options.skipCollect) {
         snapshots = this.deps.collectorRegistry.getSnapshots(targetDate);
@@ -98,7 +124,16 @@ export class DailyPipeline {
       }
       options.signal?.throwIfAborted();
 
-      this.emit(options, 'building_context', '正在组装日报上下文与计划参考...', 40);
+      emit('building_context', '正在组装日报上下文与计划参考...', 40, {
+        collectors: snapshots
+          .filter((s) => s.status !== 'skipped')
+          .map((s) => ({
+            id: s.collectorId,
+            label: collectorLabels[s.collectorId] ?? s.collectorId,
+            status: s.status,
+            itemCount: s.items.length
+          }))
+      });
       const roadmapFile = await this.deps.vaultManager
         .readRawFile('Plans/roadmap.md')
         .catch(() => null);
@@ -119,16 +154,25 @@ export class DailyPipeline {
         user_notes: context.userNotes
       });
 
-      this.emit(options, 'generating', '正在调用 AI 引擎生成每日总结...', 60);
+      emit('generating', '正在调用 AI 引擎生成每日总结...', 60);
       const generated = await this.deps.aiRouter.generate({
         systemPrompt:
           '你是 DailyPulse 的个人每日复盘助手。只输出结构化中文 Markdown 正文，不重复日期 H1 标题，不输出任何 DAILYPULSE 注释标记。',
         userPrompt,
-        signal: options.signal
+        signal: options.signal,
+        onProgress: (ai) => {
+          const messages = {
+            primary: '正在调用主引擎',
+            fallback: '主引擎失败，自动切换备用模型',
+            done: 'AI 生成完成',
+            failed: 'AI 生成失败'
+          };
+          emit('generating', messages[ai.phase], 60, { ai });
+        }
       });
       options.signal?.throwIfAborted();
 
-      this.emit(options, 'writing', '正在以双区保护模式写入本地日报...', 82);
+      emit('writing', '正在以双区保护模式写入本地日报...', 82);
       const writeRes = await this.deps.vaultManager.writeAiZone(
         'daily',
         targetDate,
@@ -152,7 +196,9 @@ export class DailyPipeline {
         fallbackUsed: Boolean(generated.fallbackUsed),
         fallbackReason: generated.fallbackReason,
         ...(generated.primaryProfileId ? { primaryProfileId: generated.primaryProfileId } : {}),
-        ...(generated.primaryProfileName ? { primaryProfileName: generated.primaryProfileName } : {}),
+        ...(generated.primaryProfileName
+          ? { primaryProfileName: generated.primaryProfileName }
+          : {}),
         ...(generated.profileIdUsed ? { profileIdUsed: generated.profileIdUsed } : {}),
         ...(generated.profileNameUsed ? { profileNameUsed: generated.profileNameUsed } : {})
       };
@@ -196,7 +242,7 @@ export class DailyPipeline {
         );
 
         if (wantFeishu || wantNotion || wantWeCom) {
-          this.emit(options, 'pushing', '正在同步日报摘要到外部工具...', 92);
+          emit('pushing', '正在同步日报摘要到外部工具...', 92);
         }
 
         if (wantFeishu && this.deps.feishuCollector) {
@@ -256,7 +302,7 @@ export class DailyPipeline {
       }
 
       const vaultSyncResult = await this.deps.vaultGitSync?.afterSummary('daily:' + targetDate);
-      this.emit(options, 'completed', `${targetDate} 每日总结已生成`, 100);
+      emit('completed', `${targetDate} 每日总结已生成`, 100);
       return {
         targetDate,
         filePath: writeRes.filePath,
@@ -268,7 +314,8 @@ export class DailyPipeline {
         generatedAt
       };
     } catch (error) {
-      this.emit(options, 'failed', formatSafeError(error), 100);
+      const detail = formatSafeError(error);
+      emit('failed', detail, 100, { failedStage: currentStage, detail });
       throw error;
     } finally {
       this.runningDates.delete(targetDate);

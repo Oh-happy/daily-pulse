@@ -726,7 +726,8 @@ export class IcsCollector implements CollectorPlugin<IcsCollectorConfig> {
     timeoutMs: number,
     signal?: AbortSignal
   ): Promise<string> {
-    const rawUrl = feed.url.trim();
+    const webcal = /^webcal:\/\//i;
+    const rawUrl = feed.url.trim().replace(webcal, 'https://');
     const parsed = new URL(rawUrl);
 
     if (parsed.protocol === 'file:') {
@@ -751,7 +752,7 @@ export class IcsCollector implements CollectorPlugin<IcsCollectorConfig> {
       dnsLookup: this.dnsLookup,
       timeoutMs,
       maxBytes: MAX_ICS_BYTES,
-      allowHttp: true,
+      allowHttp: !webcal.test(feed.url.trim()),
       signal
     });
     if (!res.ok) {

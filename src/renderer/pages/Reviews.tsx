@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import type { GrowthMilestoneStatus } from '@shared/types';
 import {
   Action,
@@ -130,10 +131,29 @@ function Milestones({ month }: { month?: string }) {
     </section>
   );
 }
+const HISTORY_STORAGE_KEY = 'dailypulse.daily.showHistory';
+function readShowHistory(): boolean {
+  try {
+    return localStorage.getItem(HISTORY_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
 function Review({ monthly = false }: { monthly?: boolean }) {
   const { day, version, vault } = useSpace();
   const [period, change] = useState(monthly ? day.slice(0, 7) : day),
     [tab, select] = useState(0);
+  const [showHistory, setShowHistory] = useState<boolean>(() =>
+    monthly ? true : readShowHistory()
+  );
+  function updateShowHistory(next: boolean) {
+    setShowHistory(next);
+    try {
+      localStorage.setItem(HISTORY_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }
   const kind = monthly ? 'monthly' : 'daily';
   const [fileVersion, refreshFiles] = useState(0);
   const dailyFiles = useRead(
@@ -171,6 +191,17 @@ function Review({ monthly = false }: { monthly?: boolean }) {
         <h1>{monthly ? '月度成长' : '每日总结'}</h1>
         {!tab && (
           <>
+            {!monthly && (
+              <button
+                type="button"
+                aria-pressed={showHistory}
+                title={showHistory ? '收起历史日报' : '展开历史日报'}
+                onClick={() => updateShowHistory(!showHistory)}
+              >
+                {showHistory ? <PanelLeftClose /> : <PanelLeftOpen />}
+                {showHistory ? '收起历史' : '历史日报'}
+              </button>
+            )}
             <input
               aria-label="切换周期"
               type={monthly ? 'month' : 'date'}
@@ -211,7 +242,7 @@ function Review({ monthly = false }: { monthly?: boolean }) {
       {!vault.exists ? (
         <small>连接知识库后可编辑。</small>
       ) : tab === 0 ? (
-        <div className={monthly ? 'stack' : 'review'}>
+        <div className={monthly || !showHistory ? 'stack' : 'review'}>
           {monthly ? (
             <MonthStats
               key={period}
@@ -219,19 +250,32 @@ function Review({ monthly = false }: { monthly?: boolean }) {
               count={dailyFiles?.filter((f) => f.periodKey.startsWith(period + '-')).length ?? 0}
             />
           ) : (
-            <section className="history">
-              <h2>历史日报</h2>
-              {!dailyFiles?.length && <small>暂无历史日报</small>}
-              {dailyFiles?.map((f) => (
-                <button
-                  key={f.periodKey}
-                  aria-pressed={period === f.periodKey}
-                  onClick={() => choose(f.periodKey)}
-                >
-                  • {f.periodKey}
-                </button>
-              ))}
-            </section>
+            showHistory && (
+              <section className="history">
+                <div className="history-head">
+                  <h2>历史日报</h2>
+                  <button
+                    type="button"
+                    aria-label="收起历史日报"
+                    title="收起历史日报"
+                    onClick={() => updateShowHistory(false)}
+                  >
+                    <PanelLeftClose />
+                  </button>
+                </div>
+                {!dailyFiles?.length && <small>暂无历史日报</small>}
+                {dailyFiles?.map((f) => (
+                  <button
+                    type="button"
+                    key={f.periodKey}
+                    aria-pressed={period === f.periodKey}
+                    onClick={() => choose(f.periodKey)}
+                  >
+                    • {f.periodKey}
+                  </button>
+                ))}
+              </section>
+            )
           )}
           <MarkdownDualEditor
             key={period}

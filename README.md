@@ -2,6 +2,8 @@
 
 **DailyPulse** 是一款跨平台（macOS / Windows）、本地优先（Local-First）的个人每日复盘与长期成长桌面软件。它通过 **零原生依赖的纯 JS/TS + WASM 架构** 串联起「多源工作轨迹采集 -> AI 每日汇总 -> 人工反思沉淀 -> 月度成长大总结 -> 长期路线图闭环」。
 
+> **第一次使用？** 请先阅读 [DailyPulse 详细使用说明书](docs/使用说明.md)，其中包含安装、初始化、各采集源配置、每日/每月复盘、数据同步、隐私安全和故障排查的完整步骤。
+
 ---
 
 ## 核心亮点
@@ -66,7 +68,8 @@ npm run build      # 编译 out/main、out/preload 与 out/renderer
 所有 `electron-builder` 打包配置均位于 `package.json` 的 `"build"` 字段中（**严禁创建 `electron-builder.yml`**）。打包会自动：
 - 通过 `asarUnpack` 将 `node_modules/sql.js/dist/sql-wasm.wasm` 解包到 `app.asar.unpacked/`，确保打包态 SQLite WASM 正常定位；
 - 通过 `extraResources` 将 `resources/` 下的应用图标与托盘图标打入安装包 `Resources/resources/`；
-- 在 macOS 写入 `NSAppleEventsUsageDescription` 权限描述，在 Windows 生成 NSIS 安装向导与 Portable 免安装包。
+- 在 macOS 写入 `NSAppleEventsUsageDescription` 权限描述，在 Windows 生成 NSIS 安装向导与 Portable 免安装包；
+- macOS 的 `mac-*/` 未压缩构建目录自动设为 Finder 隐藏并尽力注销 Launch Services 注册，避免开发机启动台或 Dock 出现多个 DailyPulse；DMG/ZIP 内的安装应用保持正常显示。打包态冒烟结束后会再次清理注册。
 
 归档内的 sql.js dist 只保留 sql-wasm.js 和 sql-wasm.wasm。排除模式使用 *-asm* 区分 asm 与 wasm。打包态冒烟会检查文件集合、解包 WASM、托盘资源和 app.asar 的 8 MiB 上限。
 
@@ -98,13 +101,17 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npm run package:win:cross
 ### 代码签名与公证（环境变量）
 
 - **无商业证书自动 Ad-Hoc 签名封口**：`package.json` 的 `"build.afterPack"` 已配置 `scripts/after-pack-mac.mjs`。在 macOS 本地无商业证书打包时，自动执行 `codesign --force --deep --sign -` 并通过 `codesign --verify --deep --strict` 校验完整性，避免 `code has no resources but signature indicates they must be present` 报错。
-- **微信 / AirDrop / 浏览器传输后首次打开放行**：无公证的应用经外部下载或微信传输后会被 macOS 加上 Quarantine 隔离属性。在将其拖入 `/Applications` 后，执行以下命令即可正常打开：
+- **macOS 安装与未公证 DMG 首次打开放行**：
+  1. 将 DMG 中的 `DailyPulse.app` 拖入 `/Applications` 后，若因外部下载/微信/AirDrop 传输被加上 Quarantine 隔离属性而提示「已损坏，无法打开」，可执行以下命令放行（也可直接双击运行仓库提供的 `scripts/fix-macos-quarantine.command`，仅对 `/Applications/DailyPulse.app` 执行 `xattr -cr` 并启动应用）：
 
 ```bash
 xattr -cr /Applications/DailyPulse.app
 ```
 
-也可以直接双击运行仓库提供的 `scripts/fix-macos-quarantine.command`（仅对 `/Applications/DailyPulse.app` 执行 `xattr -cr` 并启动应用）。
+  2. 若系统提示无法验证开发者并阻止打开，请前往 **「系统设置 → 隐私与安全 → 仍要打开」** 手动放行（请仅对来源可信的安装包操作）。
+- **Windows 安装与安全拦截排查**：
+  1. **SmartScreen 蓝屏提示**：确认安装包来源可信后，点击 **「更多信息 → 仍要运行」**。
+  2. **Windows 11「智能应用控制（Smart App Control）」拦截排查**：若安装包或程序直接被系统阻止且没有「仍要运行」按钮，可前往 **「Windows 安全中心 → 应用和浏览器控制 → 智能应用控制」** 检查状态；如需安装未签名安装包可将其关闭（**注意**：Windows 提示智能应用控制关闭后无法直接重新开启，仅能通过重置系统恢复，请用户按需自行权衡决定）。
 
 正式发布如使用商业证书签名，切勿将证书或密码硬编码进仓库，请通过环境变量注入：
 
@@ -181,7 +188,10 @@ DailyPulse 默认优先自动探测本机 **Magpie** 网关：
 
 ### 3. 电脑 App 活动追踪与隐私保护
 
-- **macOS 权限开启步骤**：打开 **系统设置 → 隐私与安全性 → 辅助功能**，添加并勾选 `DailyPulse`（开发调试模式下需勾选启动它的终端或宿主应用）。
+- **macOS 权限开启步骤**：
+  - 新版 macOS（macOS 26/27 及后续版本）：打开 **「系统设置 → 隐私与安全 → 系统与 App 保护覆盖」**，添加并勾选 `DailyPulse`（开发调试模式下需勾选启动它的终端或宿主应用）；
+  - 旧版 macOS：打开 **「系统设置 → 隐私与安全性 → 辅助功能」**，添加并勾选 `DailyPulse`；
+  - 覆盖升级后若权限失效：先选中旧的 `DailyPulse` 点击左下角 `-` 号移除，再点击 `+` 号重新添加 `/Applications/DailyPulse.app` 并勾选，随后完全退出并重启应用。
 - **隐私策略**：
   - 不截图、不记录键盘输入，仅统计前台应用名与可选脱敏窗口标题；
   - 默认内置密码管理器（1Password / Bitwarden / 钥匙串等）黑名单与锁屏应用过滤；
@@ -244,7 +254,7 @@ npm run e2e:verify -- --strict-live-ai
 1. **安装依赖后 `require('electron')` 报错或启动失败**  
    请确认使用 `npm install --ignore-scripts`，并按上文「Node 26 安装 Electron 专项说明」从缓存 zip 恢复 `node_modules/electron/dist`。
 2. **macOS 下无法读取前台窗口标题或提示权限不足（`-1719` / `-25211` / `-1743`）**  
-   前往「系统设置 → 隐私与安全性 → 辅助功能」勾选 DailyPulse（或终端），然后重启应用。
+   前往 **「系统设置 → 隐私与安全 → 系统与 App 保护覆盖」**（旧版 macOS 为 **「系统设置 → 隐私与安全性 → 辅助功能」**）勾选 DailyPulse（或终端），然后重启应用。若是覆盖升级后失效，请先选中旧的 `DailyPulse` 点左下角 `-` 号移除，再点 `+` 号重新添加 `/Applications/DailyPulse.app` 并重启。
 3. **Magpie 检测不到或提示网关不可用**  
    确认 Magpie 服务已在运行并生成 `~/.config/magpie/gateway.json`，或在设置页手动填写网关覆盖地址测试连通性。
 4. **保存 API Key 时提示 `SAFE_STORAGE_UNAVAILABLE`**  
