@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   AppError,
@@ -31,6 +32,24 @@ export class VaultError extends AppError {
     super(code, message, details);
     this.name = 'VaultError';
   }
+}
+
+export function resolveDefaultVaultPath(options?: {
+  platform?: NodeJS.Platform;
+  homeDir?: string;
+  existsSync?: (targetPath: string) => boolean;
+}): string {
+  const platform = options?.platform ?? process.platform;
+  const homeDir = options?.homeDir ?? os.homedir();
+  const exists = options?.existsSync ?? fs.existsSync;
+
+  if (platform === 'win32') {
+    if (exists('D:\\')) {
+      return path.win32.join('D:\\', 'DailyPulse');
+    }
+    return path.win32.join(homeDir, 'DailyPulse');
+  }
+  return path.posix.join(homeDir, 'DailyPulse');
 }
 
 export function isValidMonthlyPeriodKey(periodKey: string): boolean {

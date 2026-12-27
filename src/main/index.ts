@@ -31,7 +31,13 @@ import {
   type NotesChangedEvent
 } from '@shared/types';
 import { registerIpcHandlers, unregisterIpcHandlers } from './ipc';
-import { VaultGitSyncService, VaultManager, VaultWatcher, ensureVaultGitIgnore } from './markdown';
+import {
+  VaultGitSyncService,
+  VaultManager,
+  VaultWatcher,
+  ensureVaultGitIgnore,
+  resolveDefaultVaultPath
+} from './markdown';
 import { BUILTIN_DAILY_SUMMARY_JOB_ID, RunnerRegistry, SchedulerEngine } from './scheduler';
 import {
   DailyPulseDatabase,
@@ -424,10 +430,27 @@ if (!startupAborted && !smokeFinished) {
           (relativePath, sha256) => watcher.recordSelfWrite(relativePath, sha256)
         );
 
-        const initialVaultConfig = settingsRepo.getSection(
+        let initialVaultConfig = settingsRepo.getSection(
           'vault.config',
           DEFAULT_APP_SETTINGS['vault.config']
         );
+        if (!isSmokeTest && !initialVaultConfig.vaultPath?.trim()) {
+          try {
+            const defaultVaultPath = resolveDefaultVaultPath();
+            fs.mkdirSync(defaultVaultPath, { recursive: true });
+            initialVaultConfig = {
+              ...initialVaultConfig,
+              vaultPath: defaultVaultPath
+            };
+            settingsRepo.setSection('vault.config', initialVaultConfig);
+            await vaultManager.ensureVaultStructure();
+          } catch (error) {
+            console.warn(
+              '[DailyPulse] Failed to initialize default Vault directory:',
+              sanitizeSensitiveText(error instanceof Error ? error.message : String(error))
+            );
+          }
+        }
         if (
           !isSmokeTest &&
           initialVaultConfig.gitSync?.enabled &&

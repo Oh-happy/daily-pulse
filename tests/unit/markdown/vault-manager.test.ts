@@ -11,7 +11,8 @@ import {
   VaultWatcher,
   computeSha256,
   isValidDailyPeriodKey,
-  isValidMonthlyPeriodKey
+  isValidMonthlyPeriodKey,
+  resolveDefaultVaultPath
 } from '@main/markdown';
 
 const tempDirs: string[] = [];
@@ -428,4 +429,30 @@ it('falls back to exclusive creation on ENOTSUP and cleans temp files on success
   } finally {
     link.mockRestore();
   }
+});
+
+it('resolves default Vault path to D:\\DailyPulse on Windows when D: exists, otherwise user home DailyPulse', () => {
+  expect(
+    resolveDefaultVaultPath({
+      platform: 'win32',
+      homeDir: 'C:\\Users\\Alice',
+      existsSync: (p) => p === 'D:\\'
+    })
+  ).toBe('D:\\DailyPulse');
+
+  expect(
+    resolveDefaultVaultPath({
+      platform: 'win32',
+      homeDir: 'C:\\Users\\Alice',
+      existsSync: () => false
+    })
+  ).toBe('C:\\Users\\Alice\\DailyPulse');
+
+  expect(
+    resolveDefaultVaultPath({
+      platform: 'darwin',
+      homeDir: '/Users/icourt-0463',
+      existsSync: () => false
+    })
+  ).toBe('/Users/icourt-0463/DailyPulse');
 });

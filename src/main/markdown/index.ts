@@ -15,7 +15,8 @@ export {
   VaultError,
   VaultManager,
   isValidDailyPeriodKey,
-  isValidMonthlyPeriodKey
+  isValidMonthlyPeriodKey,
+  resolveDefaultVaultPath
 } from './vault-manager';
 export type { SelfWriteHandler } from './vault-manager';
 export { VaultWatcher } from './watcher';
