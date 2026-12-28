@@ -10,7 +10,7 @@ import type {
   DualZoneReplaceResult,
   ParsedDualZoneDocument
 } from '@shared/types';
-import { buildDailyTemplate, buildMonthlyTemplate } from './templates';
+import { buildDailyTemplate, buildMonthlyTemplate, buildWeeklyTemplate } from './templates';
 
 const ALL_ZONE_MARKERS = [
   AI_ZONE_START,
@@ -227,7 +227,7 @@ export function parseDualZoneMarkdown(raw: string): ParsedDualZoneDocument {
 export function replaceAiZone(
   raw: string | null,
   newAiMarkdown: string,
-  options: { kind: 'daily' | 'monthly'; periodKey: string; title?: string }
+  options: { kind: 'daily' | 'weekly' | 'monthly'; periodKey: string; title?: string }
 ): DualZoneReplaceResult {
   const safeAiMarkdown = neutralizeMarkers(newAiMarkdown, ALL_ZONE_MARKERS);
 
@@ -236,6 +236,7 @@ export function replaceAiZone(
     const content =
       options.kind === 'daily'
         ? buildDailyTemplate(options.periodKey, normalizedForTemplate, options.title)
+        : options.kind === 'weekly' ? buildWeeklyTemplate(options.periodKey, normalizedForTemplate, options.title)
         : buildMonthlyTemplate(options.periodKey, normalizedForTemplate, options.title);
     return {
       content,

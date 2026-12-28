@@ -3,6 +3,7 @@ import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
 import { tasks } from '../lib/roadmap';
 import { taskStats } from '../lib/overview';
 import { growthTab, inPeriod, reviewTarget, scoreSummary, weekDates, type ReviewScope } from '../lib/review-periods';
+import { isoWeek } from '@shared/iso-week';
 import { YearCalendar, useReviewDays } from '../components/TaskOverview';
 import { useWorkReport } from '../components/useWorkReport';
 import { workReportLabel } from '../lib/work-report';
@@ -422,14 +423,20 @@ function useLocalText(path: string) {
 }
 
 function WeekReview({ day }: { day: string }) {
-  const { settings, openDaily } = useSpace();
+  const { settings, openDaily, vault, storageMode, openChat } = useSpace();
+  const week = isoWeek(day);
+  const reportMode = storageMode === 'feishu' ? 'personal_review' : readReportMode();
+  const work = reportMode === 'work_report';
+  const report = useWorkReport('weekly', week);
   const dates = weekDates(day);
   const reviews = new Set(useReviewDays());
   const scores = settings['habits.config']?.scores;
   const stats = scoreSummary(scores, day, 'week');
   const roadmap = useLocalText('Plans/roadmap.md');
   const { due, completed } = taskStats(tasks(roadmap ?? ''), day, 'week');
-  return <section>
+  const available = vault.exists && storageMode !== 'feishu';
+  return <>
+    <section>
     <div className="row">
       <h2>{dates[0]} 至 {dates[6]}</h2>
       <b>已复盘 {dates.filter(date => reviews.has(date)).length}/7 天</b>
@@ -441,7 +448,18 @@ function WeekReview({ day }: { day: string }) {
       <span>周{'一二三四五六日'[i]}　{date}</span>
       <small>{reviews.has(date) ? '查看日报' : '未生成'}　→</small>
     </button>)}
-  </section>;
+  </section>
+  {available ? <section>
+    <div className="row">
+      <h2>{week} 周总结</h2>
+      <button type="button" onClick={() => openChat({ scene: 'weekly', key: week, title: week + ' · 周总结' })}>
+        <MessageSquareText />追问 AI
+      </button>
+      <Generate kind="weekly" period={week} reportMode={reportMode} label={work ? workReportLabel(report) : '生成本周总结'} />
+    </div>
+    <MarkdownDualEditor key={week} kind="weekly" period={week} workReport={work ? report : undefined} />
+  </section> : <section><small>连接本地或混合知识库后可生成并编辑 Weekly/{week}.md 周总结。</small></section>}
+  </>;
 }
 
 function YearReview({ day }: { day: string }) {
@@ -531,6 +549,9 @@ export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
 function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
   const { settings, version } = useSpace();
   const stats = scoreSummary(settings['habits.config']?.scores,day,scope);
+  const week = scope === 'week' ? isoWeek(day) : '';
+  const usage = useRead(() => week ? api.appTracker.getWeeklyStats(week)
+    : Promise.resolve({ ok: true as const, data: undefined }), [week, version]);
   const milestones = useRead(() => api.pipeline.listMilestones({ status: 'accepted' }), [version]);
   const reading = useLocalText(READING_PATH);
   const articles = parseReadingMarkdown(reading ?? '').filter(item => inPeriod(item.date,day,scope));
@@ -545,6 +566,7 @@ function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
     <span>状态均分 {stats.average} · {stats.count} 天</span>
     <span>采纳里程碑 {adopted.length} 项</span>
     <span>收藏精读 {reading === undefined ? '—' : articles.length} 篇</span>
+    {scope === 'week' && <span>专注 {usage ? (usage.totalActiveSec / 3600).toFixed(1) : '—'} 小时</span>}
   </section>;
 }
 

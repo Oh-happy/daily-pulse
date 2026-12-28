@@ -46,6 +46,7 @@ export const IPC_CHANNELS = {
   APP_TRACKER_SET_ENABLED: 'appTracker:setEnabled',
   APP_TRACKER_SCAN_APPS: 'appTracker:scanApps',
   APP_TRACKER_GET_DAILY_STATS: 'appTracker:getDailyStats',
+  APP_TRACKER_GET_WEEKLY_STATS: 'appTracker:getWeeklyStats',
   APP_TRACKER_GET_MONTHLY_STATS: 'appTracker:getMonthlyStats',
   APP_TRACKER_CHECK_PERMISSION: 'appTracker:checkPermission',
   APP_TRACKER_PREVIEW_REDACTION: 'appTracker:previewRedaction',
@@ -129,6 +130,7 @@ export const IPC_CHANNELS = {
 
   // Summary & Growth Pipeline
   PIPELINE_GENERATE_DAILY: 'pipeline:generateDaily',
+  PIPELINE_GENERATE_WEEKLY: 'pipeline:generateWeekly',
   PIPELINE_GENERATE_MONTHLY: 'pipeline:generateMonthly',
   PIPELINE_LIST_SUMMARIES: 'pipeline:listSummaries',
   PIPELINE_LIST_MILESTONES: 'pipeline:listMilestones',

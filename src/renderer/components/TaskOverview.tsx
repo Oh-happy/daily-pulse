@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { inScope, taskCards, taskStats, yearWeeks, type Scope } from '../lib/overview';
 import { editTask, tasks, validDate, type RoadmapTask } from '../lib/roadmap';
 import { MarkdownDualEditor } from './Markdown';
+import { WeeklyQuickAdd } from './WeeklyQuickAdd';
 import { api, useRead, useSpace } from './ui';
 
 const names = { day: '今日', week: '本周', month: '本月' };
@@ -55,6 +56,7 @@ function TaskPanel({ text, save, scope, dashboard, locked }: { locked: boolean; 
       <span>{item.displayName || item.group}</span><small>{item.dueDate}</small>
     </label>) : <small>暂无任务</small>;
   return <div className="stack">
+    {scope === 'week' && <WeeklyQuickAdd text={text} save={save} locked={locked} />}
     <div className="overview-summary">
       {cards.map(card => (
         <button type="button" key={card.id} aria-haspopup="dialog"

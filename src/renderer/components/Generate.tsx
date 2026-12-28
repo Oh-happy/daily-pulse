@@ -15,7 +15,7 @@ import {
   type PipelineAiProgress,
   type PipelineProgressEvent,
   type ReportMode,
-  type SummaryKind
+  type ReportKind
 } from '@shared/types';
 import {
   advanceProgress,
@@ -27,7 +27,7 @@ import { IpcClientError } from '../lib/ipc-client';
 import { Action, api, ipc, notify, useSpace } from './ui';
 
 interface Props {
-  kind: SummaryKind;
+  kind: ReportKind;
   period: string;
   label: string;
   reportMode?: ReportMode;
@@ -147,10 +147,11 @@ function Generation({ kind, period, label, reportMode }: Props) {
       const result =
         kind === 'daily'
           ? await ipc(api.pipeline.generateDaily({ targetDate: period, reportMode }))
+          : kind === 'weekly' ? await ipc(api.pipeline.generateWeekly({ targetWeek: period, reportMode }))
           : await ipc(api.pipeline.generateMonthly({ targetMonth: period, reportMode }));
       if (!mounted.current || id !== request.current) return;
       const errors = (result.externalPushResults ?? []).filter((r) => !r.ok);
-      const success = (reportMode === 'work_report' ? '工作汇报版已生成' : kind === 'daily' ? '日报已生成' : '月度复盘已生成') +
+      const success = (reportMode === 'work_report' ? '工作汇报版已生成' : kind === 'daily' ? '日报已生成' : kind === 'weekly' ? '周总结已生成' : '月度复盘已生成') +
         (result.feishuSyncWarning ? '，飞书同步失败 · ' + result.feishuSyncWarning : '');
       finish('completed', success);
       notify(
@@ -183,7 +184,7 @@ function Generation({ kind, period, label, reportMode }: Props) {
         <div className="pipeline-panel" data-status={state.status}>
           <div className="row">
             <strong role="status">
-              {kind === 'daily' ? '日报' : '月报'} · {statuses[state.status]} {state.progress}%
+              {kind === 'daily' ? '日报' : kind === 'weekly' ? '周报' : '月报'} · {statuses[state.status]} {state.progress}%
             </strong>
             <span className="grow">总耗时 {elapsed(state, now)}</span>
             {state.status === 'failed' && (

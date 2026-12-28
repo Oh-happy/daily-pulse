@@ -105,6 +105,8 @@ export async function saveCollectors(repo: SettingsRepository, tracker: AppTrack
   return config;
 }
 
+import { validWeek } from '@shared/iso-week';
+
 export function registerAppTrackerIpcHandlers(repo: SettingsRepository, tracker: AppTrackerService, refresh?: () => void) {
   bind(C.APP_TRACKER_GET_STATUS, () => tracker.getStatus());
   bind(C.APP_TRACKER_SET_ENABLED, async (enabled: boolean) => {
@@ -115,6 +117,10 @@ export function registerAppTrackerIpcHandlers(repo: SettingsRepository, tracker:
   });
   bind(C.APP_TRACKER_SCAN_APPS, () => tracker.scanApps());
   bind(C.APP_TRACKER_GET_DAILY_STATS, (day: string) => tracker.report(dateRange(day).targetDate));
+  bind(C.APP_TRACKER_GET_WEEKLY_STATS, (week: string) => {
+    requireInput(validWeek(week));
+    return tracker.report(week);
+  });
   bind(C.APP_TRACKER_GET_MONTHLY_STATS, (month: string) => {
     requireInput(typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month));
     return tracker.report(month);

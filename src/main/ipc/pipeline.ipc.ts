@@ -9,6 +9,7 @@ import {
   type GrowthMilestoneStatus,
   type ListMilestonesFilter,
   type ListSummariesFilter,
+  type WeeklyPipelineRequest,
   type MonthlyPipelineRequest,
   type MonthlyPipelineResult,
   type SummaryKind,
@@ -88,6 +89,12 @@ export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
       });
     }
   );
+
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.PIPELINE_GENERATE_WEEKLY),
+    (_event, request: WeeklyPipelineRequest) => {
+      if (!deps.weeklyPipeline) throw new AppError(ERROR_CODES.INTERNAL_ERROR, '周总结流水线尚未初始化');
+      return deps.weeklyPipeline.run(request);
+    });
 
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.PIPELINE_GENERATE_MONTHLY),

@@ -102,6 +102,7 @@ const api: DailyPulseApi = {
     scanApps: (...args) => ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_SCAN_APPS, ...args),
     getDailyStats: (...args) =>
       ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_GET_DAILY_STATS, ...args),
+    getWeeklyStats: week => ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_GET_WEEKLY_STATS, week),
     getMonthlyStats: (...args) =>
       ipcRenderer.invoke(IPC_CHANNELS.APP_TRACKER_GET_MONTHLY_STATS, ...args),
     checkPermission: (...args) =>
@@ -170,12 +171,12 @@ const api: DailyPulseApi = {
     deleteImport: (id: string) => ipcRenderer.invoke(IPC_CHANNELS.WECHAT_DELETE_IMPORT, id)
   },
   markdown: {
-    listFiles: (kind: 'daily' | 'monthly') =>
+    listFiles: (kind: 'daily' | 'weekly' | 'monthly') =>
       ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_LIST_FILES, kind),
     readDocument: (kind: MarkdownDocKind, periodKey?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.MARKDOWN_READ_DOCUMENT, kind, periodKey),
     saveUserZone: (
-      kind: 'daily' | 'monthly',
+      kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
       expectedSha256?: string
@@ -283,6 +284,7 @@ const api: DailyPulseApi = {
   pipeline: {
     generateDaily: (request: DailyPipelineRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_GENERATE_DAILY, request),
+    generateWeekly: request => ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_GENERATE_WEEKLY, request),
     generateMonthly: (request: MonthlyPipelineRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.PIPELINE_GENERATE_MONTHLY, request),
     listSummaries: (filter?: ListSummariesFilter) =>

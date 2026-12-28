@@ -1,3 +1,4 @@
+import { weekDates, weekStart, validWeek } from '@shared/iso-week';
 import type { AppUsageReport, AppUsageSummaryItem } from '@shared/types/app-tracker';
 import type { DailyPulseDatabase } from '../database';
 
@@ -16,12 +17,13 @@ export class AppUsageRepository {
   }
 
   report(periodKey: string): AppUsageReport {
+    const dates = validWeek(periodKey) ? weekDates(weekStart(periodKey)) : null;
     const rows = this.db.all<{app_id: string; app_name: string; window_title: string;
       hour_bucket: number; duration: number}>(
       `SELECT app_id, MAX(app_name) app_name, window_title, hour_bucket, SUM(duration_sec) duration
        FROM app_activity_samples WHERE activity_date BETWEEN ? AND ?
        GROUP BY app_id, window_title, hour_bucket`,
-      periodKey.length === 7 ? [periodKey + '-01', periodKey + '-31'] : [periodKey, periodKey]);
+      dates ? [dates[0], dates[6]] : periodKey.length === 7 ? [periodKey + '-01', periodKey + '-31'] : [periodKey, periodKey]);
     const apps = new Map<string, AppUsageSummaryItem>();
     const titles = new Map<string, Map<string, number>>();
     let totalActiveSec = 0;

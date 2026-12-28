@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { MarkdownFileChangedEvent } from '@shared/types';
 import { computeSha256 } from './dual-zone';
 
-const WATCHED_SUBDIRS = ['Daily', 'Monthly', 'Plans', 'Growth'] as const;
+const WATCHED_SUBDIRS = ['Daily', 'Weekly', 'Monthly', 'Plans', 'Growth'] as const;
 const DEFAULT_SELF_WRITE_TTL_MS = 5000;
 
 export interface VaultWatcherOptions {

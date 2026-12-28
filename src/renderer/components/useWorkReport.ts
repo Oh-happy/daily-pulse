@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { SummaryKind } from '@shared/types';
+import type { ReportKind } from '@shared/types';
 import { workReportPath } from '@shared/work-report';
 import { readWorkReport, type WorkReport } from '../lib/work-report';
 import { api, failure, ipc, useSpace } from './ui';
 
-export function useWorkReport(kind: SummaryKind, period: string, fileVersion = 0): WorkReport {
+export function useWorkReport(kind: ReportKind, period: string, fileVersion = 0): WorkReport {
   const { version, vault, storageMode } = useSpace();
   const [report, setReport] = useState<WorkReport>();
   const path = workReportPath(kind, period);

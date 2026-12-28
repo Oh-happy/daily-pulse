@@ -49,6 +49,7 @@ import type {
   MarkdownDocKind,
   MarkdownDocumentListItem,
   MarkdownFileChangedEvent,
+  WeeklyPipelineRequest, WeeklyPipelineResult,
   MonthlyPipelineRequest,
   MonthlyPipelineResult,
   NotesChangedEvent,
@@ -134,7 +135,7 @@ export interface DailyPulseApi {
       periodKey: string
     ) => Promise<IpcResult<FeishuDualZoneDoc>>;
     saveUserZone: (
-      kind: 'daily' | 'monthly',
+      kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
       expectedRevisionId?: number
@@ -159,6 +160,7 @@ export interface DailyPulseApi {
     setEnabled: (enabled: boolean) => Promise<IpcResult<TrackerStatus>>;
     scanApps: () => Promise<IpcResult<DiscoveredApp[]>>;
     getDailyStats: (date: string) => Promise<IpcResult<AppUsageReport>>;
+    getWeeklyStats: (week: string) => Promise<IpcResult<AppUsageReport>>;
     getMonthlyStats: (month: string) => Promise<IpcResult<AppUsageReport>>;
     checkPermission: () => Promise<IpcResult<TrackerPermission>>;
     previewRedaction: (input: PreviewRedactionInput) => Promise<IpcResult<string>>;
@@ -209,13 +211,13 @@ export interface DailyPulseApi {
     deleteImport: (id: string) => Promise<IpcResult<boolean>>;
   };
   markdown: {
-    listFiles: (kind: 'daily' | 'monthly') => Promise<IpcResult<MarkdownDocumentListItem[]>>;
+    listFiles: (kind: 'daily' | 'weekly' | 'monthly') => Promise<IpcResult<MarkdownDocumentListItem[]>>;
     readDocument: (
       kind: MarkdownDocKind,
       periodKey?: string
     ) => Promise<IpcResult<ParsedDualZoneDocument | null>>;
     saveUserZone: (
-      kind: 'daily' | 'monthly',
+      kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
       expectedSha256?: string
@@ -268,6 +270,7 @@ export interface DailyPulseApi {
   };
   pipeline: {
     generateDaily: (request: DailyPipelineRequest) => Promise<IpcResult<DailyPipelineResult>>;
+    generateWeekly: (request: WeeklyPipelineRequest) => Promise<IpcResult<WeeklyPipelineResult>>;
     generateMonthly: (request: MonthlyPipelineRequest) => Promise<IpcResult<MonthlyPipelineResult>>;
     listSummaries: (filter?: ListSummariesFilter) => Promise<IpcResult<SummaryRecord[]>>;
     listMilestones: (filter?: ListMilestonesFilter) => Promise<IpcResult<GrowthMilestone[]>>;

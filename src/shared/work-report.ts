@@ -1,5 +1,5 @@
-import type { SummaryKind } from './types';
+import type { ReportKind } from './types';
 
-export function workReportPath(kind: SummaryKind, period: string): string {
-  return `${kind === 'daily' ? 'Daily' : 'Monthly'}/${period}.report.md`;
+export function workReportPath(kind: ReportKind, period: string): string {
+  return `${kind === 'daily' ? 'Daily' : kind === 'weekly' ? 'Weekly' : 'Monthly'}/${period}.report.md`;
 }

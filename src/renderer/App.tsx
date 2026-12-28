@@ -49,6 +49,7 @@ import { HybridPlanSync, FeishuPlansBoard, TableToolbar } from './components/Fei
 import GoalsPage from './pages/GoalsPage';
 import BrowserPage from './pages/BrowserPage';
 import { QuickNoteModal } from './components/Notes';
+import { MemoDrawer } from './components/MemoDrawer';
 import { GlobalSearchModal } from './components/GlobalSearch';
 import { validDate } from './lib/roadmap';
 
@@ -349,6 +350,7 @@ function Desktop() {
   }>();
   const [goalsTarget, setGoalsTarget] = useState<{ goalId?: string; token: number }>();
   const [chat, openChat] = useState<ChatTarget>();
+  const [memoOpen, setMemoOpen] = useState(false);
   const pendingBrowserUrl = useRef<string>();
   useEffect(() => {
     if (page === BROWSER_PAGE_INDEX && pendingBrowserUrl.current) {
@@ -358,12 +360,19 @@ function Desktop() {
   }, [page]);
   function showSearch() {
     openChat(undefined);
+    setMemoOpen(false);
     setSearchOpen(true);
   }
   function globalChat() {
     setSearchOpen(false);
+    setMemoOpen(false);
     const key = today();
     openChat({scene:'global', key, title:key + ' · 今日概览'});
+  }
+  function showMemo() {
+    openChat(undefined);
+    setSearchOpen(false);
+    setMemoOpen(true);
   }
   const [searchOpen, setSearchOpen] = useState(false);
   const todoTokenRef = useRef(0);
@@ -417,6 +426,7 @@ function Desktop() {
     if (lastWorkspace.current && workspace !== lastWorkspace.current) {
       clearReviewSessions();
       openChat(undefined);
+      setMemoOpen(false);
     }
     lastWorkspace.current = workspace;
   }, [workspace]);
@@ -546,7 +556,7 @@ function Desktop() {
         openMonthly,
         openGoals,
         openBrowser,
-        openChat: target => { setSearchOpen(false); openChat(target); },
+        openChat: target => { setSearchOpen(false); setMemoOpen(false); openChat(target); },
         choose,
         day
       }}
@@ -557,9 +567,7 @@ function Desktop() {
           <button
             className="capture"
             title="随手记"
-            onClick={() => {
-              void ipc(api.system.openQuickNoteWindow()).catch(() => notify('无法打开随手记'));
-            }}
+            onClick={showMemo}
           >
             <PenLine />
             {!mini && (
@@ -771,7 +779,7 @@ function Desktop() {
                   focusToken={goalsTarget?.token}
                 />
               ) : page === BROWSER_PAGE_INDEX ? (
-                <BrowserPage searchOpen={searchOpen || !!chat} />
+                <BrowserPage searchOpen={searchOpen || !!chat || memoOpen} />
               ) : (
                 <Page key={vault.vaultPath} searchOpen={searchOpen} />
               )}
@@ -781,6 +789,7 @@ function Desktop() {
         {chat && workspace === lastWorkspace.current && <ReviewChatDrawer key={JSON.stringify([workspace,chat.scene,chat.key])}
           target={chat} close={() => openChat(undefined)} />}
         {searchOpen && <GlobalSearchModal onClose={() => setSearchOpen(false)} />}
+        {memoOpen && <MemoDrawer close={() => setMemoOpen(false)} />}
       </div>
     </Workspace.Provider>
   );

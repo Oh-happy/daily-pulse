@@ -30,7 +30,7 @@ export function registerMarkdownIpcHandlers(deps: IpcDependencies): void {
 
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_LIST_FILES),
-    async (_event, kind: 'daily' | 'monthly'): Promise<MarkdownDocumentListItem[]> => {
+    async (_event, kind: 'daily' | 'weekly' | 'monthly'): Promise<MarkdownDocumentListItem[]> => {
       return deps.vaultManager.listDocuments(kind);
     }
   );
@@ -50,7 +50,7 @@ export function registerMarkdownIpcHandlers(deps: IpcDependencies): void {
     trackRegisteredChannel(IPC_CHANNELS.MARKDOWN_SAVE_USER_ZONE),
     async (
       _event,
-      kind: 'daily' | 'monthly',
+      kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
       expectedSha256?: string

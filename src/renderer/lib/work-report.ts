@@ -1,4 +1,4 @@
-import type { SummaryKind } from '@shared/types';
+import type { ReportKind } from '@shared/types';
 import { workReportPath } from '@shared/work-report';
 
 export interface WorkReport {
@@ -13,7 +13,7 @@ export function workReportLabel(report: WorkReport) {
 
 // Keep the report separate from the editable main document and its conflict hash.
 export function readWorkReport(
-  kind: SummaryKind,
+  kind: ReportKind,
   period: string,
   read: (path: string) => Promise<{ content: string } | null>,
   publish: (report: WorkReport) => void,
@@ -28,7 +28,7 @@ export function readWorkReport(
   return () => { active = false; };
 }
 
-export function reportView(kind: SummaryKind, personal: string, report?: WorkReport) {
+export function reportView(kind: ReportKind, personal: string, report?: WorkReport) {
   if (report) {
     return {
       content: report.content ?? '',
@@ -40,7 +40,7 @@ export function reportView(kind: SummaryKind, personal: string, report?: WorkRep
   const placeholder = monthly ? '_暂未生成月度 AI 总结_' : '_暂未生成 AI 总结_';
   return {
     content: personal.trim() === placeholder ? '' : personal,
-    emptyTitle: monthly ? '本月还没有生成月度大总结' : '今天还没有生成复盘简报',
-    emptyAction: monthly ? '立即生成月度总结' : '立即生成今日复盘'
+    emptyTitle: kind === 'weekly' ? '本周还没有生成总结' : monthly ? '本月还没有生成月度大总结' : '今天还没有生成复盘简报',
+    emptyAction: kind === 'weekly' ? '生成本周总结' : monthly ? '立即生成月度总结' : '立即生成今日复盘'
   };
 }

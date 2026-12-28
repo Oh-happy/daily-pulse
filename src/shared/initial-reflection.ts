@@ -9,6 +9,7 @@ export const initialReflection = {
     '## 🌱 个人成长感悟',
     '',
   ].join('\n'),
+  weekly: ['## ✍️ 本周反思与总结', '', '', '## 🎯 下周行动与决策', ''].join('\n'),
   monthly: [
     '## ✍️ 本月自评与复盘',
     '',

@@ -106,6 +106,7 @@ export interface IpcDependencies {
   appTracker?: AppTrackerService;
   aiRouter?: AiRouter;
   dailyPipeline?: DailyPipeline;
+  weeklyPipeline?: import('../pipeline/weekly.pipeline').WeeklyPipeline;
   monthlyPipeline?: MonthlyPipeline;
   summaryRepo?: SummaryRepository;
   growthRepo?: GrowthRepository;
@@ -164,7 +165,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     registerReadingIpcHandlers(deps.aiRouter);
     registerReviewChatIpcHandlers(deps, deps.aiRouter);
   }
-  if (deps.dailyPipeline || deps.monthlyPipeline || deps.summaryRepo || deps.growthRepo) {
+  if (deps.weeklyPipeline || deps.dailyPipeline || deps.monthlyPipeline || deps.summaryRepo || deps.growthRepo) {
     registerPipelineIpcHandlers(deps);
   }
 }

@@ -5,12 +5,14 @@ import type { ApplyInput, ChatInput, ChatResult, Scene } from '@shared/types/rev
 import type { AiRouter } from '../ai';
 import { requireWorkspace } from '../feishu/workspace.service';
 import { isValidDailyPeriodKey, isValidMonthlyPeriodKey } from '../markdown';
+import { validWeek } from '@shared/iso-week';
 import { trackRegisteredChannel, wrapIpc, type IpcDependencies } from './index';
 
 const rewrite =
   '用户要求改写时直接输出可替换 AI 总结区的干净 Markdown，不包含解释、边界标记或手写区。';
 const prompts: Record<Scene, string> = {
   daily: '帮助复盘日报，突出成果与明日行动。' + rewrite,
+  weekly: '帮助复盘周总结，基于事实回顾进展、得失与下周行动。' + rewrite,
   monthly: '帮助复盘月报，对照长期目标分析偏差。' + rewrite,
   goal: '诊断目标卡点。拆解时只列出可执行、可验收的关键步骤，每行一项。',
   browser:
@@ -80,7 +82,9 @@ export async function applyChat(deps: IpcDependencies, input: ApplyInput) {
   if (
     !(kind === 'daily'
       ? isValidDailyPeriodKey(period)
-      : kind === 'monthly' && isValidMonthlyPeriodKey(period))
+      : kind === 'weekly'
+        ? validWeek(period)
+        : kind === 'monthly' && isValidMonthlyPeriodKey(period))
   )
     invalid();
   const mode =
@@ -108,6 +112,8 @@ export async function applyChat(deps: IpcDependencies, input: ApplyInput) {
       const workspace = requireWorkspace(deps.feishuWorkspaceService);
       if (kind === 'daily')
         await workspace.writeDailyAiZone(period, content, undefined, expectedRevisionId, expectedDocumentId);
+      else if (kind === 'weekly')
+        throw new AppError(ERROR_CODES.FEISHU_WORKSPACE_NOT_CONFIGURED, '周总结已保存到本地，飞书周报同步尚未配置');
       else await workspace.writeMonthlyAiZone(period, content, undefined, expectedRevisionId, expectedDocumentId);
     } catch (e) {
       if (mode === 'feishu') throw e;

@@ -36,6 +36,15 @@ export function buildDailyTemplate(
   ].join('\n');
 }
 
+export function buildWeeklyTemplate(week: string, ai: string, title?: string) {
+  return [
+    '---', 'type: weekly', `week: ${week}`, 'generated_by: DailyPulse', '---', '',
+    title ?? `# ${week} 周总结`, '',
+    AI_ZONE_START, ai.trim() || '_暂未生成 AI 总结_', AI_ZONE_END, '', '---', '',
+    USER_ZONE_START, initialReflection.weekly, USER_ZONE_END, ''
+  ].join('\n');
+}
+
 export function buildMonthlyTemplate(
   month: string,
   aiContent = '',

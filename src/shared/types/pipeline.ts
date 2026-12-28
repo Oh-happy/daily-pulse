@@ -7,6 +7,15 @@ import type { GrowthMilestoneStatus } from './growth';
 
 export type SummaryKind = 'daily' | 'monthly';
 
+export type ReportKind = SummaryKind | 'weekly';
+export interface WeeklyPipelineRequest {
+  targetWeek: string;
+  reportMode?: ReportMode;
+}
+export type WeeklyPipelineResult = Pick<MonthlyPipelineResult,
+  'filePath' | 'relativePath' | 'dailyCountIncluded' | 'providerUsed' | 'modelUsed' |
+  'generatedAt' | 'externalPushResults' | 'feishuSyncWarning'> & { targetWeek: string };
+
 export type ReportMode = 'personal_review' | 'work_report';
 
 export type PipelineStage =
@@ -19,7 +28,7 @@ export type PipelineStage =
   | 'failed';
 
 export interface PipelineProgressEvent {
-  kind: SummaryKind;
+  kind: ReportKind;
   periodKey: string;
   stage: PipelineStage;
   message: string;

@@ -1,5 +1,5 @@
 import type { AiProviderKind } from './ai';
-export type Scene = 'daily' | 'monthly' | 'goal' | 'browser' | 'global';
+export type Scene = 'daily' | 'weekly' | 'monthly' | 'goal' | 'browser' | 'global';
 export interface ChatMessage {
   role: 'assistant' | 'user';
   content: string;
@@ -30,7 +30,7 @@ export interface ChatResult extends Route {
   fallbackUsed: boolean;
 }
 export interface ApplyInput {
-  kind: 'daily' | 'monthly';
+  kind: 'daily' | 'weekly' | 'monthly';
   period: string;
   content: string;
   expectedSha256?: string | null;

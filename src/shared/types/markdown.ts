@@ -1,5 +1,5 @@
 import type { StorageBackendMode } from './feishu-workspace';
-export type MarkdownDocKind = 'daily' | 'monthly' | 'roadmap' | 'milestones';
+export type MarkdownDocKind = 'daily' | 'weekly' | 'monthly' | 'roadmap' | 'milestones';
 
 export type DualZoneIntegrityErrorCode =
   | 'UNMATCHED_START'

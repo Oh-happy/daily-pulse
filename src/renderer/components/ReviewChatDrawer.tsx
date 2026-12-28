@@ -1,5 +1,6 @@
 import { newGoalSteps, workspaceKey } from '../lib/review-context';
 import { scrubSensitiveText } from '@shared/web-safety';
+import { weekDates, weekStart } from '@shared/iso-week';
 import { useEffect, useRef, useState } from 'react';
 import type { BrowserCapture, StorageBackendMode } from '@shared/types';
 import type { ApplyInput, ChatMessage, Scene } from '@shared/types/review-chat';
@@ -9,7 +10,7 @@ import { Markdown } from './Markdown';
 import { collectArticle } from './ReadingLibrary';
 
 export type ChatTarget = { key: string; title: string } & (
-  | { scene: 'daily' | 'monthly' | 'global' }
+  | { scene: 'daily' | 'weekly' | 'monthly' | 'global' }
   | { scene: 'browser'; page: BrowserCapture }
   | { scene: 'goal'; steps: string[]; body: string; append: (text: string) => Promise<boolean> }
 );
@@ -19,6 +20,7 @@ const sessions = new Map<string, Turn[]>();
 export function clearReviewSessions() { sessions.clear(); }
 const suggestions: Record<Scene, string[]> = {
   daily: ['精简突出核心成果', '对照长期目标查偏差', '展开今日重点'],
+  weekly: ['总结本周关键进展', '对照上周决策查偏差', '规划下周行动'],
   monthly: ['精简突出核心成果', '对照长期目标查偏差', '展开本月重点'],
   goal: ['拆解可执行的关键步骤', '诊断目前的卡点'],
   browser: ['提炼核心论点', '结合我的长期目标，哪些行动可以落地？'],
@@ -70,9 +72,10 @@ async function loadContext(
       ].join('\n')
     };
   }
+  const dates = scene === 'weekly' ? weekDates(weekStart(key)) : undefined;
   const [file, cloud, notes] = await Promise.all([
     mode === 'feishu' ? null : ipc(api.markdown.readDocument(scene, key)),
-    mode === 'local'
+    mode === 'local' || scene === 'weekly'
       ? null
       : ipc(api.feishuWorkspace.readDoc(scene, key)).catch((error) => {
           if (mode === 'feishu') throw error;
@@ -83,6 +86,8 @@ async function loadContext(
       api.notes.list(
         scene === 'daily'
           ? { date: key }
+          : scene === 'weekly'
+            ? { fromDate: dates![0], toDate: dates![6] }
           : {
               fromDate: key + '-01',
               toDate:
@@ -100,7 +105,7 @@ async function loadContext(
       goals,
       '随手记\n' +
         notes
-          .filter((n) => n.noteDate.startsWith(key))
+          .filter((n) => scene === 'weekly' || n.noteDate.startsWith(key))
           .map((n) => scrubSensitiveText(n.content))
           .join('\n')
           .slice(0, 3200)

@@ -35,6 +35,7 @@ import {
   type GoalStep
 } from '../lib/goals';
 import { IpcClientError } from '../lib/ipc-client';
+import { weeklyGoalValues } from '../lib/week-quick-add';
 
 const GOALS_RELATIVE_PATH = 'Plans/goals.md';
 
@@ -80,6 +81,7 @@ function GoalModal({
   editingGoal,
   conflict,
   defaultHorizon,
+  initialDraft,
   busy,
   onClose,
   onSubmit
@@ -87,6 +89,7 @@ function GoalModal({
   editingGoal: GoalItem | null;
   conflict: boolean;
   defaultHorizon: GoalHorizon;
+  initialDraft?: Partial<GoalFormValues>;
   busy: boolean;
   onClose: () => void;
   onSubmit: (values: GoalFormValues, editingGoal: GoalItem | null) => Promise<boolean>;
@@ -106,9 +109,10 @@ function GoalModal({
             title: '',
             targetDate: '',
             motivation: '',
-            stepsText: ''
+            stepsText: '',
+            ...initialDraft
           },
-    [editingGoal, defaultHorizon]
+    [editingGoal, defaultHorizon, initialDraft]
   );
 
   const [horizon, setHorizon] = useState<GoalHorizon>(initial.horizon);
@@ -534,7 +538,7 @@ export default function GoalsPage({
   focusGoalId?: string;
   focusToken?: number;
 } = {}) {
-  const { vault, version, refresh, choose } = useSpace();
+  const { vault, version, refresh, choose, day } = useSpace();
   const [tab, setTab] = useState(0);
   const reviews = useReviewDays();
   const tabs = <Tabs items={['长期目标', '任务全景']} index={tab}
@@ -549,6 +553,7 @@ export default function GoalsPage({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingGoal, setEditingGoal] = useState<GoalItem | null>(null);
   const [modalKey, setModalKey] = useState(0);
+  const [initialDraft, setInitialDraft] = useState<Partial<GoalFormValues> | undefined>();
   const modalSnapshotShaRef = useRef<string | undefined>(undefined);
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
@@ -648,6 +653,21 @@ export default function GoalsPage({
 
   useEffect(() => {
     if (!focusGoalId || focusTokenRef.current === focusToken) return;
+    if (focusGoalId === 'new-week' || focusGoalId.startsWith('new-week:')) {
+      if (tab) { setTab(0); return; }
+      if (!loaded || busy || conflict) return;
+      focusTokenRef.current = focusToken;
+      modalSnapshotShaRef.current = shaRef.current;
+      let title = '';
+      if (focusGoalId.startsWith('new-week:')) {
+        try { title = decodeURIComponent(focusGoalId.slice(9)); } catch { /* An invalid target opens an empty draft. */ }
+      }
+      setEditingGoal(null);
+      setInitialDraft(weeklyGoalValues(day, title) ?? undefined);
+      setModalKey(key => key + 1);
+      setModalOpen(true);
+      return;
+    }
     if (tab) { setTab(0); return; }
     if (filter !== 'all') { setFilter('all'); return; }
     if (!loaded || !goals.some(g => g.id === focusGoalId)) return;
@@ -661,7 +681,7 @@ export default function GoalsPage({
       setHighlightId(null);
       highlightTimerRef.current = null;
     }, 6000);
-  }, [focusGoalId, focusToken, filter, loaded, goals, tab]);
+  }, [focusGoalId, focusToken, filter, loaded, goals, tab, busy, conflict, day]);
 
   useEffect(
     () => () => {
@@ -899,6 +919,7 @@ export default function GoalsPage({
           disabled={busy || conflict || !loaded}
           onClick={() => {
             modalSnapshotShaRef.current = shaRef.current;
+            setInitialDraft(undefined);
             setEditingGoal(null);
             setModalKey((k) => k + 1);
             setModalOpen(true);
@@ -1053,6 +1074,7 @@ export default function GoalsPage({
               highlighted={highlightId === goal.id}
               onEdit={(item) => {
                 modalSnapshotShaRef.current = shaRef.current;
+                setInitialDraft(undefined);
                 setEditingGoal(item);
                 setModalKey((k) => k + 1);
                 setModalOpen(true);
@@ -1074,10 +1096,12 @@ export default function GoalsPage({
           editingGoal={editingGoal}
           conflict={conflict}
           defaultHorizon={defaultModalHorizon}
+          initialDraft={initialDraft}
           busy={busy}
           onClose={() => {
             setModalOpen(false);
             setEditingGoal(null);
+            setInitialDraft(undefined);
             modalSnapshotShaRef.current = undefined;
           }}
           onSubmit={handleFormSubmit}

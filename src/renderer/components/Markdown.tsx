@@ -529,9 +529,10 @@ export function MarkdownDualEditor({
   emptyAction?: (label: string) => ReactNode;
 }) {
   const { vault, storageMode, version, refresh } = useSpace();
-  const dual = kind === 'daily' || kind === 'monthly';
+  const dual = kind === 'weekly' || kind === 'daily' || kind === 'monthly';
   const path = {
     daily: 'Daily/' + period + '.md',
+    weekly: 'Weekly/' + period + '.md',
     monthly: 'Monthly/' + period + '.md',
     roadmap: 'Plans/roadmap.md',
     milestones: 'Growth/milestones.md'
@@ -971,9 +972,9 @@ export function MarkdownDualEditor({
                     ＋ 插入待办
                   </button>
                 )}
-                {kind === 'daily' && !preview && (
+                {(kind === 'daily' || kind === 'weekly') && !preview && (
                   <button type="button" className="editorial-mini-btn" disabled={busy}
-                    onClick={() => updateDraftText(prev => prev + '\n\n## 核心复盘\n\n### 今天最重要的一件事是什么？\n\n### 最大情绪波动发生在什么时候？\n\n### 今天最关键的产出是什么？\n\n### 明日锚定哪一件事？\n\n')}>
+                    onClick={() => updateDraftText(prev => prev + (kind === 'weekly' ? '\n\n## 核心复盘\n\n### 本周最关键的产出是什么？\n\n### 哪些决策需要调整？\n\n### 下周最重要的一件事是什么？\n\n' : '\n\n## 核心复盘\n\n### 今天最重要的一件事是什么？\n\n### 最大情绪波动发生在什么时候？\n\n### 今天最关键的产出是什么？\n\n### 明日锚定哪一件事？\n\n'))}>
                     ✨ 核心复盘模板
                   </button>
                 )}

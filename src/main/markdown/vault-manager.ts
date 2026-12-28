@@ -22,7 +22,9 @@ import {
 
 const DAILY_PERIOD_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTHLY_PERIOD_RE = /^\d{4}-\d{2}$/;
-const VAULT_SUBDIRS = ['Daily', 'Monthly', 'Plans', 'Growth'] as const;
+import { validWeek } from '@shared/iso-week';
+
+const VAULT_SUBDIRS = ['Daily', 'Weekly', 'Monthly', 'Plans', 'Growth'] as const;
 const BACKUP_DIR = '.dailypulse-backups';
 const MAX_SYMLINK_HOPS = 40;
 
@@ -448,6 +450,11 @@ export class VaultManager {
         }
         return `Daily/${periodKey}.md`;
       }
+      case 'weekly':
+        if (!periodKey || !validWeek(periodKey)) {
+          throw new VaultError(ERROR_CODES.INVALID_PERIOD_KEY, '无效周次，请使用 YYYY-Www');
+        }
+        return `Weekly/${periodKey}.md`;
       case 'monthly': {
         if (!periodKey || !isValidMonthlyPeriodKey(periodKey)) {
           throw new VaultError(
@@ -479,7 +486,7 @@ export class VaultManager {
   }
 
   async writeAiZone(
-    kind: 'daily' | 'monthly',
+    kind: 'daily' | 'weekly' | 'monthly',
     periodKey: string,
     aiMarkdown: string,
     expectedSha256?: string | null
@@ -532,7 +539,7 @@ export class VaultManager {
     });
   }
 
-  async writeWorkReport(kind: 'daily' | 'monthly', periodKey: string, content: string) {
+  async writeWorkReport(kind: 'daily' | 'weekly' | 'monthly', periodKey: string, content: string) {
     this.getRelativePath(kind, periodKey); // Validate the period before constructing the sibling path.
     const relativePath = workReportPath(kind, periodKey);
     const filePath = this.resolveSafePath(relativePath);
@@ -541,7 +548,7 @@ export class VaultManager {
   }
 
   async writeUserZone(
-    kind: 'daily' | 'monthly',
+    kind: 'daily' | 'weekly' | 'monthly',
     periodKey: string,
     userMarkdown: string,
     expectedSha256?: string
@@ -686,15 +693,15 @@ export class VaultManager {
     });
   }
 
-  async listDocuments(kind: 'daily' | 'monthly'): Promise<MarkdownDocumentListItem[]> {
+  async listDocuments(kind: 'daily' | 'weekly' | 'monthly'): Promise<MarkdownDocumentListItem[]> {
     const vaultRoot = this.requireExistingVaultPath();
-    const subdir = kind === 'daily' ? 'Daily' : 'Monthly';
+    const subdir = kind === 'daily' ? 'Daily' : kind === 'weekly' ? 'Weekly' : 'Monthly';
     const dirPath = path.join(vaultRoot, subdir);
     if (!fs.existsSync(dirPath)) {
       return [];
     }
 
-    const validator = kind === 'daily' ? isValidDailyPeriodKey : isValidMonthlyPeriodKey;
+    const validator = kind === 'daily' ? isValidDailyPeriodKey : kind === 'weekly' ? validWeek : isValidMonthlyPeriodKey;
     const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
     const items: MarkdownDocumentListItem[] = [];
 

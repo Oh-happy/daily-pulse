@@ -2546,3 +2546,64 @@ button.detail-card:is(:hover,:focus-visible) { border-color: var(--accent); }
 .detail-heading { position: sticky; top: 0; background: var(--surface); padding: 18px 0; z-index: 1; }
 .detail-dialog [role=alert] { color: var(--danger); }
 .detail-dialog .entry h3 { font-weight: 600; margin: 5px 0; }
+
+/* In-app quick capture and weekly planning */
+.memo-shade { place-items: stretch end; }
+.memo-drawer {
+  width: min(580px, 96vw);
+  height: 100dvh;
+  max-height: none;
+  padding: 24px;
+  gap: 14px;
+  overflow: hidden;
+  border-radius: 18px 0 0 18px;
+  box-shadow: -12px 0 44px #0817252b;
+}
+.memo-heading { flex-wrap: nowrap; }
+.memo-heading h2 { font-size: 20px; }
+.memo-heading small { margin-top: 4px; }
+.memo-composer { flex-shrink: 0; }
+.memo-composer textarea { min-height: 86px; resize: vertical; }
+.memo-category { gap: 6px; }
+.memo-category button { border-radius: 999px; padding: 4px 12px; }
+.memo-filter { flex-wrap: nowrap; color: var(--muted); }
+.memo-filter input { padding: 7px 10px; }
+.memo-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 3px;
+}
+.memo-card {
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.memo-card[data-pinned='true'] { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
+.memo-card-meta { flex-wrap: nowrap; }
+.memo-card-meta button { border: 0; background: transparent; padding: 4px; }
+.memo-body { font-size: 14px; line-height: 1.75; white-space: pre-wrap; }
+.memo-todo { flex-direction: row; align-items: flex-start; gap: 8px; cursor: pointer; }
+.memo-todo input { width: 16px; height: 16px; margin-top: 5px; accent-color: var(--accent); flex-shrink: 0; }
+.memo-todo:has(:checked) span { text-decoration: line-through; color: var(--muted); }
+.memo-tags { display: block; margin-top: 7px; }
+.memo-empty { text-align: center; padding: 32px 16px; }
+.memo-footer { flex-shrink: 0; text-align: center; }
+.week-quick-add { padding: 12px 14px; gap: 6px; }
+.week-quick-add-row { flex-wrap: nowrap; }
+.week-quick-add-row > input[type='date'] { width: 145px; flex-shrink: 0; }
+.week-quick-add-row > svg { color: var(--accent); }
+.week-quick-add-row button { white-space: nowrap; }
+.week-quick-add-error { color: var(--danger); }
+@media (max-width: 800px) {
+  .memo-drawer { width: 100vw; border-radius: 0; padding: 18px; }
+  .week-quick-add-row { flex-wrap: wrap; }
+  .week-quick-add-row > input.grow { flex-basis: 100%; }
+  .week-quick-add-row > input[type='date'] { flex: 1; }
+}

@@ -19,6 +19,7 @@ import { WeChatCollector } from './collectors/wechat';
 import { GitCollector } from './collectors/git.collector';
 import { NotesCollector } from './collectors/notes.collector';
 import { CollectorRegistry } from './collectors/registry';
+import { WeeklyPipeline } from './pipeline/weekly.pipeline';
 import { DailyPipeline, MonthlyPipeline } from './pipeline';
 import { CollectorRepository } from './storage/repositories/collector.repo';
 import { AppUsageRepository } from './storage/repositories/app-usage.repo';
@@ -768,6 +769,7 @@ if (!startupAborted && !smokeFinished) {
           aiRouter,
           dailyPipeline,
           monthlyPipeline,
+          weeklyPipeline: new WeeklyPipeline({ aiRouter, vaultManager, appUsageRepo, notesRepo, settingsRepo, onProgress: emitPipelineProgress }),
           summaryRepo,
           growthRepo,
           databasePath,
