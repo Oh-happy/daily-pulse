@@ -260,14 +260,22 @@ export async function writeSummary(
   kind: Kind,
   key: string,
   s: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  scope?: { expectedVaultPath?: string; checkWriteScope?: () => void; localOnly?: boolean }
 ) {
-  const local = mode === 'feishu' ? null : await vault.writeAiZone(kind, key, s);
+  scope?.checkWriteScope?.();
+  const local = mode === 'feishu' ? null : await (scope
+    ? vault.writeAiZone(kind, key, s, undefined, scope)
+    : vault.writeAiZone(kind, key, s));
   let feishuDoc: FeishuWriteResult | undefined, feishuSyncWarning: string | undefined;
   if (mode !== 'local') {
     try {
+      if (scope?.localOnly || local?.localOnly) {
+        throw new AppError(E.WORKDESK_PRIVATE_VAULT, '本地个人复盘不能同步到飞书。');
+      }
       const workspace = requireWorkspace(service);
       if (mode === 'hybrid') await workspace.requireReady();
+      scope?.checkWriteScope?.();
       feishuDoc =
         kind === 'daily'
           ? await workspace.writeDailyAiZone(key, s, signal)

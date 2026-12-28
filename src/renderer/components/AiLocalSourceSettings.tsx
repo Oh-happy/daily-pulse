@@ -7,7 +7,7 @@ type Detection = AiLocalPaths | null | undefined;
 type Patch = (config: Partial<AiSessionsCollectorConfig>) => void;
 
 export const AI_CODING_SOURCES: Partial<Record<Source, string>> = {
-  orca: 'Orca', claudeCode: 'Claude Code', codex: 'Codex', cursor: 'Cursor',
+  orca: 'Orca', claudeCode: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', cursor: 'Cursor',
   workbuddy: 'WorkBuddy / CodeBuddy', trae: 'Trae', windsurf: 'Windsurf',
   qwenCode: 'Qwen Code', geminiCli: 'Gemini CLI', opencode: 'OpenCode'
 };
@@ -29,7 +29,7 @@ function SourceGroup({ title, labels, config, patch, paths }: {
       {(Object.keys(labels) as Source[]).map((source) => {
         const label = labels[source]!;
         const customPath = config.customLogPaths?.[source];
-        const detectedPath = paths?.[source].detectedPath;
+        const detectedPath = paths?.[source]?.detectedPath;
         const title = '选择 ' + label + ' 日志目录';
         const setPath = (path: string) =>
           patch({ customLogPaths: { ...config.customLogPaths, [source]: path } });
@@ -37,7 +37,7 @@ function SourceGroup({ title, labels, config, patch, paths }: {
           ? '自定义路径：' + customPath
           : detectedPath
             ? '已自动发现：' + detectedPath
-            : paths
+            : paths?.[source]
               ? '未检测到默认目录（默认：' + paths[source].defaultPaths.join('、') + '）'
               : paths === null ? '探测失败，点击选择日志目录' : '正在探测日志目录…';
         return (
@@ -85,6 +85,7 @@ export function AiLocalSourceSettings({ config, patch }: { config: AiSessionsCol
     <>
       <SourceGroup title="编程与 Agent 工具" labels={AI_CODING_SOURCES} config={config} patch={patch} paths={paths} />
       <SourceGroup title="桌面 AI 办公助手" labels={AI_DESKTOP_SOURCES} config={config} patch={patch} paths={paths} />
+      <small>Antigravity 优先读取本地日志中有时间的当天会话内容；仅有会话索引时只记录活动时间，不导入历史标题、预览和累计步骤。</small>
       <small>纯云端加密会话的桌面端（如豆包、千问办公）若本地无明文日志，会自动通过『App 活动追踪』统计使用时长与窗口任务。</small>
     </>
   );

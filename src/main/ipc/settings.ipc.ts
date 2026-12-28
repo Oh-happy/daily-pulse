@@ -1,5 +1,5 @@
 import { apiDestination } from '@shared/constants/ai-presets';
-import { safeCliArg, validateCliBinary } from '../ai/cli.provider';
+import { safeCliArg, validateCliBinary, validateCliModel, buildCliArgs } from '../ai/cli.provider';
 import { saveCollectors } from './app-tracker.ipc';
 import { validatePromptsConfig } from './ai.ipc';
 import { requireInput } from './collector.ipc';
@@ -13,6 +13,7 @@ import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
   AppError,
   fallbackProblem,
+  isReasoningEffort,
   syncTopLevelFromActiveProfile,
   validateGitSync,
   ERROR_CODES,
@@ -71,6 +72,9 @@ function validateMagpieSection(
         );
       }
       next.selectedModel = val.trim();
+    } else if (field === 'reasoningEffort') {
+      requireInput(val === undefined || val === '' || isReasoningEffort(val), 'Magpie 推理强度无效');
+      next.reasoningEffort = val as MagpieProviderConfig['reasoningEffort'];
     } else if (field === 'gatewaySecretRef') {
       if (val === '' || val === undefined) {
         delete next.gatewaySecretRef;
@@ -83,6 +87,9 @@ function validateMagpieSection(
         `Unsupported ai.config.magpie field: ${field}`
       );
     }
+  }
+  if (!next.selectedModel || (next.selectedModel !== base.selectedModel && !('reasoningEffort' in raw))) {
+    delete next.reasoningEffort;
   }
   return next;
 }
@@ -216,6 +223,12 @@ function validateCliSection(raw: unknown, base: CliProviderConfig): CliProviderC
         throw new AppError(ERROR_CODES.INVALID_INPUT, 'cli.tool must be claude, codex or dsh.');
       }
       next.tool = tool;
+    } else if (field === 'model') {
+      if (val === undefined) delete next.model;
+      else next.model = validateCliModel(val);
+    } else if (field === 'reasoningEffort') {
+      requireInput(val === undefined || val === '' || isReasoningEffort(val), 'CLI 推理强度无效');
+      next.reasoningEffort = val as CliProviderConfig['reasoningEffort'];
     } else if (field === 'binaryPath') {
       if (val === undefined || (typeof val === 'string' && !val.trim())) {
         delete next.binaryPath;
@@ -251,6 +264,11 @@ function validateCliSection(raw: unknown, base: CliProviderConfig): CliProviderC
       throw new AppError(ERROR_CODES.INVALID_INPUT, `Unsupported ai.config.cli field: ${field}`);
     }
   }
+  if (next.tool !== base.tool && !Object.prototype.hasOwnProperty.call(raw, 'model')) {
+    delete next.model;
+  }
+  if ((next.tool !== base.tool || next.model !== base.model) && !('reasoningEffort' in raw)) delete next.reasoningEffort;
+  buildCliArgs(next); // Validate conflict/unsupported model at save time as well as invocation.
   return next;
 }
 
@@ -482,12 +500,13 @@ export function validateAiConfig(raw: Record<string, unknown>, prev: AiConfig): 
       isNonEmptyPlainObject(f) &&
         Object.getPrototypeOf(f) === Object.prototype &&
         Object.keys(f).every((k) =>
-          ['enabled', 'mode', 'magpieModel', 'provider', 'providerModelOverride'].includes(k)
+          ['enabled', 'mode', 'magpieModel', 'provider', 'providerModelOverride', 'magpieReasoningEffort'].includes(k)
         ) &&
         typeof f.enabled === 'boolean' &&
         (f.mode === 'magpie_model' || f.mode === 'provider') &&
         typeof f.magpieModel === 'string' &&
         f.magpieModel.length <= 512 &&
+        (f.magpieReasoningEffort === undefined || f.magpieReasoningEffort === '' || isReasoningEffort(f.magpieReasoningEffort)) &&
         typeof f.provider === 'string' &&
         VALID_AI_PROVIDERS.includes(f.provider as AiProviderKind) &&
         (f.providerModelOverride === undefined ||
@@ -495,6 +514,9 @@ export function validateAiConfig(raw: Record<string, unknown>, prev: AiConfig): 
       '备用引擎配置无效'
     );
     next.fallback = { ...f } as unknown as AiConfig['fallback'];
+    if (next.fallback && (!next.fallback.magpieModel || (next.fallback.magpieModel !== prev.fallback?.magpieModel && !('magpieReasoningEffort' in f)))) {
+      delete next.fallback.magpieReasoningEffort;
+    }
   }
 
   next = syncTopLevelFromActiveProfile(next);
@@ -524,6 +546,7 @@ const VALID_SYSTEM_CONFIG_KEYS = new Set<keyof SystemConfig>([
   'minimizeToTray',
   'autoStart',
   'quickNoteShortcut',
+  'quickNotePasteShortcut',
   'theme',
   'language'
 ]);
@@ -578,6 +601,12 @@ function validateAndMergeSystemConfig(
           );
         }
         merged.quickNoteShortcut = fieldValue.trim();
+        break;
+      case 'quickNotePasteShortcut':
+        if (typeof fieldValue !== 'string' || fieldValue.length > 96) {
+          throw new AppError(ERROR_CODES.INVALID_INPUT, '粘贴快捷键格式无效。');
+        }
+        merged.quickNotePasteShortcut = fieldValue.trim();
         break;
       case 'theme':
         if (
@@ -700,10 +729,15 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
         })) as AppSettingsMap[K];
       }
       if (key === 'vault.config') {
-        valueToSave = validateVaultConfig(
+        const nextVault = validateVaultConfig(
           value as Record<string, unknown>,
           deps.settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
-        ) as AppSettingsMap[K];
+        );
+        if (nextVault.gitSync?.enabled) deps.workdesk?.assertVaultShareable?.(nextVault.vaultPath, 'git');
+        if (nextVault.storageMode && nextVault.storageMode !== 'local') {
+          deps.workdesk?.assertVaultShareable?.(nextVault.vaultPath, 'cloud');
+        }
+        valueToSave = nextVault as AppSettingsMap[K];
       } else if (key === 'ai.config') {
         const prevAiConfig = deps.settingsRepo.getSection(
           'ai.config',
@@ -739,6 +773,15 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
                   : prevSystemConfig.quickNoteShortcut
             };
           }
+        }
+        if (
+          merged.quickNotePasteShortcut !== (prevSystemConfig.quickNotePasteShortcut ?? '') &&
+          deps.setQuickNotePasteShortcut
+        ) {
+          const configured = merged.quickNotePasteShortcut ?? '';
+          const result = deps.setQuickNotePasteShortcut(configured);
+          merged.quickNotePasteShortcut = result.registered || !configured
+            ? result.shortcut : (prevSystemConfig.quickNotePasteShortcut ?? '');
         }
         valueToSave = merged as AppSettingsMap[K];
       }

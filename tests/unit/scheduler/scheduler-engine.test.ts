@@ -817,3 +817,24 @@ describe('SchedulerEngine & RunnerRegistry', () => {
     });
   });
 });
+
+it.each(['native','wasm'] as const)('erases history but preserves catch-up checks with %s', async (driver) => {
+  const store = await DailyPulseDatabase.open({filePath:':memory:',engine:driver});
+  const runs = new SchedulerRepository(store);
+  const scheduler = new SchedulerEngine(runs,registry);
+  try {
+    await scheduler.start({skipCronTimers:true,skipCatchUp:true});
+    const jobId=BUILTIN_DAILY_SUMMARY_JOB_ID;
+    const periodKey='2026-12-28';
+    const {id}=await runs.createRun({jobId,periodKey,triggerType:'scheduled',startedAt:'2026-12-28T13:00:00Z'});
+    expect(await scheduler.deleteRun(id)).toBe(false);
+    await runs.completeRun(id,{status:'success',finishedAt:'2026-12-28T13:01:00Z',durationMs:60000,summaryText:'test',detail:{extra:'private'}});
+    expect(await scheduler.deleteRun(id)).toBe(true);
+    expect(await scheduler.deleteRun(id)).toBe(false);
+    expect(await scheduler.listRuns({jobId})).toEqual([]);
+    expect(await scheduler.getRunDetail(id)).toBeNull();
+    expect(runs.hasRunForPeriod(jobId,periodKey,{statuses:['success'],triggerTypes:['scheduled']})).toBe(true);
+    expect(store.get('select summary_text,detail_json from job_runs where id=?',[id])).toEqual({summary_text:null,detail_json:'null'});
+    expect((await scheduler.listJobs()).some(job=>job.id===jobId)).toBe(true);
+  } finally {await scheduler.stop();await store.close();}
+});

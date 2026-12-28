@@ -31,7 +31,7 @@ const statuses = ['待开始', '进行中', '已完成'];
 const short = (s: unknown, n: number) => typeof s === 'string' && s.length <= n;
 const draft = (raw: unknown) =>
   raw === undefined ? undefined : validateFeishuWorkspaceConfig(raw);
-export function registerFeishuWorkspaceIpcHandlers(service: FeishuWorkspaceService) {
+export function registerFeishuWorkspaceIpcHandlers(service: FeishuWorkspaceService, assertLocalVaultShareable?: (plan: UpsertFeishuPlanInput) => void) {
   wrapIpc(track(C.FEISHU_WORKSPACE_GET_STATUS), () => service.getStatus());
   wrapIpc(track(C.FEISHU_WORKSPACE_TEST_CONNECTION), (_, raw?: unknown) =>
     service.testConnection(draft(raw))
@@ -76,6 +76,8 @@ export function registerFeishuWorkspaceIpcHandlers(service: FeishuWorkspaceServi
     );
     if (p.recordId !== undefined) id(p.recordId);
     if (p.sourceId !== undefined) id(p.sourceId);
+    // Hybrid mirroring receives plain display text from the renderer; never rely on its filters.
+    assertLocalVaultShareable?.(p);
     return service.tables().upsertPlan(p);
   });
   wrapIpc(track(C.FEISHU_WORKSPACE_DELETE_PLAN), (_, record: string) => {

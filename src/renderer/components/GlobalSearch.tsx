@@ -238,8 +238,11 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
           space.openTodo?.(target.date ?? undefined, target.index);
           onClose();
           break;
-        case 'archive':
         case 'roadmap':
+          space.openTodo?.();
+          onClose();
+          break;
+        case 'archive':
           space.openMonthly?.(undefined, hit.bodyTerms.join(' '), target.kind);
           onClose();
           break;

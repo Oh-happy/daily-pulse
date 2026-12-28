@@ -321,7 +321,7 @@ export function indexDocuments(documents: SearchInputDocuments): IndexedRecord[]
   const tasks = parseRoadmapTasks(roadmap);
   const taskLines = new Set(tasks.map(task => task.index));
   const prose = roadmap.split(/\r?\n/).filter((_, i) => !taskLines.has(i)).join('\n');
-  if (prose.trim()) add({ id: 'roadmap', category: 'roadmap', title: '未来计划路线图',
+  if (prose.trim()) add({ id: 'roadmap', category: 'roadmap', title: '历史路线图备注',
     target: { kind: 'roadmap' } }, prose);
   for (const task of tasks) {
     const subtitle = [task.group, task.dueDate, task.done ? '已完成' : '未完成'].filter(Boolean).join(' · ');

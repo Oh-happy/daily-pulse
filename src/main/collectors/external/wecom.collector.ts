@@ -319,7 +319,8 @@ export class WeComCollector implements CollectorPlugin<WeComCollectorConfig> {
       const row = rawItems[i];
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
       const obj = row as Record<string, unknown>;
-      const title = sanitizeSensitiveText(String(obj.title ?? obj.summary ?? obj.name ?? obj.content ?? '').trim());
+      const explicitWorkTitle = typeof obj.title === 'string' && obj.title.trim() || typeof obj.name === 'string' && obj.name.trim() || undefined;
+      const title = sanitizeSensitiveText(String(explicitWorkTitle ?? obj.summary ?? obj.content ?? '').trim());
       if (!title) continue;
       const dateRaw = String(obj.date ?? obj.localDate ?? obj.startTime ?? obj.dueDate ?? '').trim();
       if (dateRaw && /^\d{4}-\d{2}-\d{2}/.test(dateRaw) && !dateRaw.startsWith(range.targetDate)) {
@@ -335,7 +336,8 @@ export class WeComCollector implements CollectorPlugin<WeComCollectorConfig> {
         category,
         title: title.slice(0, 120),
         summary: summary.slice(0, 1000),
-        timestamp: typeof obj.timestamp === 'string' ? obj.timestamp : undefined,
+        timestamp: typeof obj.timestamp === 'string' ? obj.timestamp : dateRaw || undefined,
+        metrics: { explicitWorkTitle: explicitWorkTitle ? 1 : 0 },
         projectOrContext: typeof obj.project === 'string' ? sanitizeSensitiveText(obj.project) : 'wecom'
       });
     }

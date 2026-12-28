@@ -757,6 +757,7 @@ describe('Task 6 End-to-End Smoke Integration Tests', () => {
       'out/renderer/**/*',
       'out/mobile/**/*',
       'package.json',
+      '!node_modules/@libsql/**/*',
       'node_modules/sql.js/dist/sql-wasm.js',
       'node_modules/sql.js/dist/sql-wasm.wasm',
       '!node_modules/sql.js/dist/*.zip',
@@ -767,7 +768,7 @@ describe('Task 6 End-to-End Smoke Integration Tests', () => {
       '!node_modules/sql.js/dist/*inline*'
     ]);
     expect(pkg.build.files).not.toContain('out/**/*');
-    expect(Object.keys(pkg.dependencies).sort()).toEqual(['croner', 'sql.js']);
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['croner', 'libsql', 'sql.js']);
     expect(pkg.devDependencies).toHaveProperty('react');
     expect(pkg.devDependencies).toHaveProperty('react-dom');
     expect(pkg.devDependencies).toHaveProperty('lucide-react');

@@ -21,3 +21,5 @@ export * from './app-tracker';
 export * from './ai';
 export * from './pipeline';
 export * from './feishu-workspace';
+
+export * from './workdesk';

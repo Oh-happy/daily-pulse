@@ -138,3 +138,20 @@ describe('WeChatCollector', () => {
     }
   });
 });
+
+
+it('keeps identical chat names and messages from different platforms separate',async()=>{
+  const db=await DailyPulseDatabase.open({filePath:':memory:'});
+  try {
+    const repo=new WeChatImportsRepository(db), day='2026-12-27';
+    for (const platform of ['wechat','feishu','unknown'] as const) {
+      await repo.create({platform,importDate:day,sourceType:'paste',chatName:'同名会话',messageCount:1,participants:['未知'],
+        messages:[{chatName:'同名会话',sender:'未知',localDate:day,content:'相同消息',msgType:'text'}],summaryPreview:'',contentSha256:'same'});
+    }
+    const out=await new WeChatCollector(repo).collect(dateRange(day),{...DEFAULT_WECHAT_CONFIG,enabled:true,exportDirs:[]},new AbortController().signal);
+    expect(out.items).toHaveLength(3);
+    expect(new Set(out.items.map(item=>item.id)).size).toBe(3);
+    expect(out.stats).toMatchObject({messages:3,chats:3,messages_wechat:1,messages_feishu:1,messages_unknown:1});
+    expect(out.items.find(item=>item.metrics?.platform==='feishu')).toMatchObject({title:expect.stringContaining('飞书会话'),summary:expect.stringContaining('用户手动选择，非自动识别')});
+  } finally { await db.close(); }
+});

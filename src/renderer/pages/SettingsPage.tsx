@@ -1,21 +1,28 @@
+import { MaterialPermissions } from '../components/MaterialPermissions';
+import { PromptLibrary as Prompts } from '../components/PromptLibrary';
+import { ReasoningEffortPicker } from '../components/ReasoningEffortPicker';
+import { WorkdeskPasteShortcutSettings } from '../components/WorkdeskPasteShortcutSettings';
+import { CliModelPicker } from '../components/CliModelPicker';
 import { MobileBridgeSettings } from '../components/MobileBridgeSettings';
 import { FeishuWorkspaceSettings } from '../components/FeishuWorkspaceSettings';
+import { MagpieFallbackModelPicker } from '../components/MagpieFallbackModelPicker';
 import { AiServicePresetPicker } from '../components/AiServicePresetPicker';
 import { useEffect, useRef, useState } from 'react';
 import {
   CLI_TOOL_NAMES,
+  applyMagpieFallbackModel,
   ensureAiProfiles,
   fallbackProblem,
   syncTopLevelFromActiveProfile,
   validateGitSync,
   type AiConfig,
   type AiModelOption,
+  type ReasoningEffort,
   type AiModelProfile,
   type AiProviderKind,
   type CcSwitchDetectResult,
   type CcSwitchProviderSummary,
   type DataLocationInfo,
-  type PromptsConfig,
   type SystemConfig
 } from '@shared/types';
 import { AI_SERVICE_PRESETS, changeApiDestination } from '@shared/constants/ai-presets';
@@ -127,13 +134,13 @@ function formatBytes(bytes?: number): string {
 function describeProfileModel(profile: AiModelProfile): string {
   switch (profile.provider) {
     case 'magpie':
-      return profile.magpie.selectedModel || '自动选择模型';
+      return (profile.magpie.selectedModel || '自动选择模型') + (profile.magpie.reasoningEffort ? ' · ' + profile.magpie.reasoningEffort : '');
     case 'cc_switch':
       return profile.ccSwitch.model || profile.ccSwitch.providerId || '未选择 Provider';
     case 'api':
       return `${profile.api.vendor.toUpperCase()} · ${profile.api.model || '未填模型'}`;
     case 'cli':
-      return `${CLI_TOOL_NAMES[profile.cli.tool]} CLI`;
+      return `${CLI_TOOL_NAMES[profile.cli.tool]} CLI${profile.cli.model?.trim() ? ` · ${profile.cli.model.trim()}` : ''}`;
   }
 }
 
@@ -195,6 +202,20 @@ function switchProfileProvider(profile: AiModelProfile, nextProvider: AiProvider
   };
 }
 
+function magpiePickerKey(profile: Extract<AiModelProfile, { provider: 'magpie' }>): string {
+  return JSON.stringify([profile.id, profile.magpie.gatewayUrlOverride, profile.magpie.gatewaySecretRef]);
+}
+
+function engineSyncKey(config: AiConfig): string {
+  return JSON.stringify({
+    p: config.profiles,
+    a: config.activeProfileId,
+    fp: config.fallbackProfileId,
+    f: config.fallback,
+    ap: config.activeProvider
+  });
+}
+
 function Engine() {
   const { settings, refresh } = useSpace();
   const saved = settings['ai.config'];
@@ -208,6 +229,7 @@ function Engine() {
   const [fallback, setFallback] = useState(
     saved.fallback ?? DEFAULT_APP_SETTINGS['ai.config'].fallback!
   );
+  const [fallbackModelEdit, setFallbackModelEdit] = useState<{ profileId: string; model: string; effort?: ReasoningEffort | '' } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(ensured.activeProfileId);
   const [draft, setDraft] = useState<AiModelProfile | null>(() => {
     return ensured.profiles.find((p) => p.id === ensured.activeProfileId) ?? ensured.profiles[0] ?? null;
@@ -220,6 +242,7 @@ function Engine() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
+  const preserveDraftAt = useRef<string>();
 
   useEffect(() => {
     mounted.current = true;
@@ -228,24 +251,32 @@ function Engine() {
     };
   }, []);
 
-  const syncKey = JSON.stringify({
-    p: saved.profiles,
-    a: saved.activeProfileId,
-    fp: saved.fallbackProfileId,
-    f: saved.fallback,
-    ap: saved.activeProvider
-  });
+  const syncKey = engineSyncKey(saved);
   useEffect(() => {
     const next = ensureAiProfiles(saved);
     setProfiles(next.profiles);
     setActiveProfileId(next.activeProfileId);
     setFallbackProfileId(next.fallbackProfileId);
+    setFallbackModelEdit(null);
     setFallback(saved.fallback ?? DEFAULT_APP_SETTINGS['ai.config'].fallback!);
-    if (editingId) {
+    if (preserveDraftAt.current === syncKey) {
+      preserveDraftAt.current = undefined;
+    } else if (editingId) {
       const match = next.profiles.find((p) => p.id === editingId);
       if (match) setDraft(match);
     }
   }, [syncKey]);
+
+  // Read the saved draft's own gateway catalog, never another active profile's list.
+  const savedMagpie = draft?.provider === 'magpie' ? profiles.find(p => p.id === draft.id && p.provider === 'magpie') : undefined;
+  const savedMagpieKey = savedMagpie?.provider === 'magpie' && draft?.provider === 'magpie' &&
+    savedMagpie.magpie.gatewayUrlOverride === draft.magpie.gatewayUrlOverride ? magpiePickerKey(savedMagpie) : '';
+  useEffect(() => {
+    if (!savedMagpieKey || !savedMagpie) return;
+    let current = true;
+    void ipc(api.ai.listProfileModels(savedMagpie.id)).then(options => { if (current) setModels(options); }).catch(() => {});
+    return () => { current = false; };
+  }, [savedMagpieKey]);
 
   const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
   const fallbackProfile = fallbackProfileId
@@ -256,6 +287,7 @@ function Engine() {
     JSON.stringify(profiles) !== JSON.stringify(ensured.profiles) ||
       activeProfileId !== ensured.activeProfileId ||
       fallbackProfileId !== ensured.fallbackProfileId ||
+      fallbackModelEdit !== null ||
       JSON.stringify(fallback) !==
         JSON.stringify(saved.fallback ?? DEFAULT_APP_SETTINGS['ai.config'].fallback!) ||
       (draft &&
@@ -293,13 +325,18 @@ function Engine() {
     nextActiveId: string,
     nextFallbackId: string | null,
     nextFallback: typeof fallback,
-    toastText?: string
+    toastText?: string,
+    keepProfileDraft = false
   ): Promise<AiConfig> {
     const payload = buildConfigPayload(nextProfiles, nextActiveId, nextFallbackId, nextFallback);
     const problem = fallbackProblem(payload);
     if (problem) throw new Error(problem);
     const savedNext = await ipc(api.settings.updateSection('ai.config', payload));
     if (mounted.current) {
+      if (keepProfileDraft) {
+        const savedKey = engineSyncKey(savedNext);
+        preserveDraftAt.current = savedKey !== syncKey ? savedKey : undefined;
+      }
       const normalized = ensureAiProfiles(savedNext);
       setProfiles(normalized.profiles);
       setActiveProfileId(normalized.activeProfileId);
@@ -353,14 +390,10 @@ function Engine() {
       if (mounted.current) setDraft(persistedDraft);
 
       if (actionType === 'detect_magpie') {
-        const r = await ipc(api.ai.detectMagpie());
+        const options = await ipc(api.ai.listProfileModels(persistedDraft.id));
         if (mounted.current) {
-          setModels(r.models);
-          setMessage(
-            [r.available ? 'Magpie 运行中' : 'Magpie 未连接', r.gatewayUrl, r.version, r.error]
-              .filter(Boolean)
-              .join(' · ')
-          );
+          setModels(options);
+          setMessage(`当前档案的 Magpie 已连接 · ${options.length} 个可用模型`);
         }
       } else if (actionType === 'detect_cc' && persistedDraft.provider === 'cc_switch') {
         const r = await ipc(api.ai.detectCcSwitch(persistedDraft.ccSwitch.dbPath));
@@ -460,8 +493,9 @@ function Engine() {
     }
   }
 
+  const fallbackSelection = fallbackModelEdit?.profileId === fallbackProfileId ? fallbackModelEdit : null;
   const currentPayloadForFallback = buildConfigPayload(
-    profiles,
+    applyMagpieFallbackModel(profiles, fallbackSelection),
     activeProfileId,
     fallbackProfileId,
     fallback
@@ -765,7 +799,7 @@ function Engine() {
                 value={draft.magpie.gatewayUrlOverride}
                 hint="留空自动探测本机网关"
                 set={(gatewayUrlOverride) =>
-                  setDraft({ ...draft, magpie: { ...draft.magpie, gatewayUrlOverride } })
+                  (setModels([]), setDraft({ ...draft, magpie: { ...draft.magpie, gatewayUrlOverride, reasoningEffort: '' } }))
                 }
               />
               <div className="row end">
@@ -773,7 +807,7 @@ function Engine() {
                   label="模型 ID"
                   value={draft.magpie.selectedModel}
                   set={(selectedModel) =>
-                    setDraft({ ...draft, magpie: { ...draft.magpie, selectedModel } })
+                    setDraft({ ...draft, magpie: { ...draft.magpie, selectedModel, reasoningEffort: '' } })
                   }
                 />
                 {!!models.length && (
@@ -784,7 +818,7 @@ function Engine() {
                       onChange={(e) =>
                         setDraft({
                           ...draft,
-                          magpie: { ...draft.magpie, selectedModel: e.target.value }
+                          magpie: { ...draft.magpie, selectedModel: e.target.value, reasoningEffort: '' }
                         })
                       }
                     >
@@ -798,6 +832,8 @@ function Engine() {
                   </label>
                 )}
               </div>
+              <ReasoningEffortPicker model={draft.magpie.selectedModel} models={models} value={draft.magpie.reasoningEffort ?? ''}
+                onChange={(reasoningEffort) => setDraft({...draft, magpie: {...draft.magpie, reasoningEffort}})} disabled={busy}/>
               <div className="row">
                 <Action run={() => saveDraft('detect_magpie')}>保存并探测本机 Magpie</Action>
                 <Action run={() => saveDraft('list')}>保存并拉取模型列表</Action>
@@ -1033,9 +1069,12 @@ function Engine() {
                 }}
                 value={draft.cli.tool}
                 set={(tool) =>
-                  setDraft({ ...draft, cli: { ...draft.cli, tool, binaryPath: '' } })
+                  setDraft({ ...draft, cli: { ...draft.cli, tool, binaryPath: '', model: '', reasoningEffort: '', extraArgs: undefined } })
                 }
               />
+              <CliModelPicker key={draft.cli.tool} tool={draft.cli.tool} value={draft.cli.model ?? ''}
+                onChange={(model) => setDraft({ ...draft, cli: { ...draft.cli, model, reasoningEffort: '' } })}
+                effort={draft.cli.reasoningEffort ?? ''} onEffortChange={(reasoningEffort) => setDraft({...draft,cli:{...draft.cli, reasoningEffort}})} />
               <aside className="cli-setup">
                 <strong>本机 CLI 可选，普通用户无需安装</strong>
                 <span>切换到自定义 API，填写 DeepSeek、通义千问、智谱、OpenAI 等服务的 API Key，或连接本地 Ollama。</span>
@@ -1134,10 +1173,12 @@ function Engine() {
             <label>
               选择备用兜底档案
               <select
+                disabled={busy}
                 value={fallbackProfileId ?? ''}
                 onChange={(e) => {
                   const id = e.target.value || null;
                   setFallbackProfileId(id);
+                  setFallbackModelEdit(null);
                   if (id) {
                     const target = profiles.find((p) => p.id === id);
                     if (target) {
@@ -1156,6 +1197,20 @@ function Engine() {
                   ))}
               </select>
             </label>
+            {fallbackProfile?.provider === 'magpie' && (
+              <>
+                <MagpieFallbackModelPicker
+                  key={magpiePickerKey(fallbackProfile)}
+                  profileId={fallbackProfile.id}
+                  value={fallbackSelection?.model ?? fallbackProfile.magpie.selectedModel}
+                  onChange={(model) => setFallbackModelEdit({ profileId: fallbackProfile.id, model, effort: '' })}
+                  effort={fallbackSelection ? fallbackSelection.effort ?? '' : fallbackProfile.magpie.reasoningEffort ?? ''}
+                  onEffortChange={(effort) => setFallbackModelEdit({ profileId: fallbackProfile.id, model: fallbackSelection?.model ?? fallbackProfile.magpie.selectedModel, effort })}
+                  disabled={busy}
+                />
+                <small>选择将更新此备用档案的模型，不修改主引擎或 Magpie 全局设置。</small>
+              </>
+            )}
             {!fallbackProfileId && (
               <>
                 {activeProfile?.provider === 'magpie' && (
@@ -1170,11 +1225,22 @@ function Engine() {
                   />
                 )}
                 {fallback.mode === 'magpie_model' && activeProfile?.provider === 'magpie' ? (
-                  <Field
-                    label="备用模型 ID"
-                    value={fallback.magpieModel}
-                    set={(magpieModel) => setFallback({ ...fallback, magpieModel })}
-                  />
+                  <>
+                    <MagpieFallbackModelPicker
+                      key={magpiePickerKey(activeProfile)}
+                      profileId={activeProfile.id}
+                      value={fallback.magpieModel}
+                      effort={fallback.magpieReasoningEffort ?? ''}
+                      onEffortChange={(magpieReasoningEffort) => setFallback({ ...fallback, magpieReasoningEffort })}
+                      onChange={(magpieModel) => setFallback({ ...fallback, magpieModel, magpieReasoningEffort: '' })}
+                      disabled={busy}
+                    />
+                    <Field
+                      label="备用模型 ID（也可手动填写）"
+                      value={fallback.magpieModel}
+                      set={(magpieModel) => setFallback({ ...fallback, magpieModel, magpieReasoningEffort: '' })}
+                    />
+                  </>
                 ) : (
                   <Pick
                     label="备用引擎"
@@ -1184,7 +1250,7 @@ function Engine() {
                         .filter((p) => p !== activeProfile?.provider)
                         .map((p) => [p, providerLabels[p]])
                     ) as Record<AiProviderKind, string>}
-                    set={(provider) => setFallback({ ...fallback, provider })}
+                    set={(provider) => setFallback({ ...fallback, mode: 'provider', provider })}
                   />
                 )}
               </>
@@ -1195,14 +1261,40 @@ function Engine() {
             <div className="row">
               <Action
                 className="primary"
+                disabled={busy || Boolean(fallbackProblem(currentPayloadForFallback))}
                 run={async () => {
-                  await persistConfig(
-                    mergeDraftIntoProfiles(draft),
-                    activeProfileId,
-                    fallbackProfileId,
-                    fallback,
-                    '主备兜底设置已保存'
-                  );
+                  setBusy(true);
+                  try {
+                    const savedConfig = await persistConfig(
+                      applyMagpieFallbackModel(profiles, fallbackSelection),
+                      activeProfileId,
+                      fallbackProfileId,
+                      fallback,
+                      '主备兜底设置已保存',
+                      true
+                    );
+                    if (!mounted.current) return;
+                    const updatedBackup = savedConfig.profiles?.find((p) => p.id === fallbackSelection?.profileId);
+                    if (updatedBackup?.provider === 'magpie') {
+                      // Refresh the saved model in the editor without saving any other profile edits.
+                      setDraft((current) =>
+                        current?.id === updatedBackup.id && current.provider === 'magpie'
+                          ? {
+                              ...current,
+                              magpie: {
+                                ...current.magpie,
+                                selectedModel: updatedBackup.magpie.selectedModel,
+                                reasoningEffort: updatedBackup.magpie.reasoningEffort
+                              },
+                              updatedAt: updatedBackup.updatedAt
+                            }
+                          : current
+                      );
+                    }
+                    setFallbackModelEdit(null);
+                  } finally {
+                    if (mounted.current) setBusy(false);
+                  }
                 }}
               >
                 保存兜底设置
@@ -1213,79 +1305,6 @@ function Engine() {
       </div>
 
       {message && <div className="notice">{message}</div>}
-    </section>
-  );
-}
-
-function Prompts() {
-  const prompts = useRead(api.ai.getPrompts, []);
-  const [data, set] = useState<PromptsConfig>(),
-    [tab, select] = useState(0),
-    [dirty, mark] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const value = data ?? prompts,
-    key = tab ? 'monthlyTemplate' : 'dailyTemplate';
-  if (!value) return <small>读取模板中…</small>;
-  return (
-    <section data-dirty={dirty}>
-      <div className="row">
-        <Tabs items={['每日总结模板', '月度成长大总结模板']} index={tab} set={select} />
-        {dirty && <em>未保存</em>}
-      </div>
-      <small>
-        可用变量 ·{' '}
-        {(tab
-          ? 'month daily_summaries user_reflections previous_month_summary monthly_app_stats roadmap existing_milestones'
-          : 'date weekday collected_context user_notes existing_roadmap'
-        )
-          .split(' ')
-          .map((k) => '{{' + k + '}}')
-          .join(' ')}
-      </small>
-      <textarea
-        className="editor"
-        value={value[key]}
-        onChange={(e) => {
-          set({ ...value, [key]: e.target.value });
-          mark(true);
-        }}
-      />
-      <div className="row">
-        <Action
-          className="primary"
-          disabled={!dirty}
-          run={async () => {
-            const next = await ipc(api.ai.savePrompts(value));
-            if (mounted.current) {
-              set(next);
-              mark(false);
-            }
-            notify('模板已保存');
-          }}
-        >
-          保存模板
-        </Action>
-        <Action
-          run={async () => {
-            if (confirm('同时恢复每日与月度默认模板？')) {
-              const next = await ipc(api.ai.resetPrompts());
-              if (mounted.current) {
-                set(next);
-                mark(false);
-              }
-              notify('已恢复默认模板');
-            }
-          }}
-        >
-          恢复默认模板（日与月）
-        </Action>
-      </div>
     </section>
   );
 }
@@ -1595,6 +1614,17 @@ function Desktop() {
       </FeishuWorkspaceSettings>
       <MobileBridgeSettings />
       <DataLocationCard />
+      <section className="stack">
+        <h2>内嵌浏览器缓存</h2>
+        <small>清理网页资源和离线缓存，保留 Cookie、站点本地存储和阅读记录。打开的网页可能重新生成缓存。</small>
+        <div className="row">
+          <Action run={async () => {
+            if (!confirm('清理内嵌浏览器的网页缓存？离线资源将被移除，下次打开网页时可能需要重新联网加载。')) return;
+            await ipc(api.browser.clearCache());
+            notify('已清理内嵌浏览器的网页缓存');
+          }}>清理网页缓存</Action>
+        </div>
+      </section>
       <section>
         <h2>桌面偏好</h2>
         <Toggle
@@ -1692,6 +1722,8 @@ function Desktop() {
             {status?.error || status?.shortcut}
           </small>
         )}
+        <WorkdeskPasteShortcutSettings configured={sys.quickNotePasteShortcut ?? ''}
+          version={version} refresh={refresh} keyName={normalizeShortcutKey} />
         <small>
           快捷集成：支持文档「右键 → 打开方式 → DailyPulse」（MD / PDF / DOCX / TXT / HTML）自动导入总结，并支持{' '}
           <code>dailypulse://note?text=...&amp;category=memo&amp;tags=...</code> 与{' '}
@@ -1703,10 +1735,10 @@ function Desktop() {
 }
 
 export default function Preferences() {
-  const [index, set] = useState(() => (sessionStorage.getItem('vault-settings') ? 2 : 0));
+  const [index, set] = useState(() => (sessionStorage.getItem('vault-settings') ? 3 : 0));
   useEffect(() => {
     sessionStorage.removeItem('vault-settings');
-    const open = () => set(2);
+    const open = () => set(3);
     window.addEventListener('vault-settings', open);
     return () => window.removeEventListener('vault-settings', open);
   }, []);
@@ -1714,13 +1746,13 @@ export default function Preferences() {
     <>
       <h1>系统设置</h1>
       <Tabs
-        items={['AI 引擎', 'Prompt 模板', '知识库与桌面']}
+        items={['AI 引擎', 'Prompt 模板', '素材授权', '知识库与桌面']}
         index={index}
         set={(i) => {
           if (i !== index && canLeave()) set(i);
         }}
       />
-      {[<Engine />, <Prompts />, <Desktop />][index]}
+      {[<Engine />, <Prompts />, <MaterialPermissions />, <Desktop />][index]}
     </>
   );
 }

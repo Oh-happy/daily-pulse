@@ -248,10 +248,8 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
     </div>
   );
 }
-function Detail({ id }: { id: string }) {
-  const { version, vault } = useSpace();
-  const r = useRead(() => scheduler.getRunDetail(id), [id, version]);
-  if (!r) return null;
+function Detail({ run: r }: { run: JobRunRecord }) {
+  const { vault } = useSpace();
   const file = typeof r.detail.relativePath === 'string' ? r.detail.relativePath : '';
   const fullPath =
     file && vault.exists && vault.vaultPath ? joinVaultPath(vault.vaultPath, file) : '';
@@ -265,11 +263,11 @@ function Detail({ id }: { id: string }) {
     statsObj && typeof statsObj === 'object' ? Object.entries(statsObj) : [];
   return (
     <div className="stack" style={{ gap: 8, marginTop: 8 }}>
-      <div className="row">
+      {(providerUsed || modelUsed || fullPath) && <div className="row">
         {providerUsed && <em>Provider · {providerUsed}</em>}
         {modelUsed && <em>模型 · {modelUsed}</em>}
         {fullPath && <Action run={() => ipc(api.system.openPath(fullPath))}>{file}</Action>}
-      </div>
+      </div>}
       {collectorEntries.length > 0 && (
         <div className="row" style={{ gap: 6 }}>
           {collectorEntries.map(([name, info]) => (
@@ -279,12 +277,11 @@ function Detail({ id }: { id: string }) {
           ))}
         </div>
       )}
-      {(r.errorMessage || r.errorStack) && (
-        <pre className="warn">
-          {[r.errorMessage, r.errorStack].filter(Boolean).join('\n')}
-        </pre>
-      )}
-      <pre>{JSON.stringify(r.detail, null, 2)}</pre>
+      {r.summaryText && r.summaryText !== r.errorMessage && <small>{r.summaryText}</small>}
+      {r.errorMessage && <small className="warn">{r.errorMessage}</small>}
+      {r.errorStack && r.errorStack !== r.errorMessage && <details>
+        <summary>技术详情</summary><pre>{r.errorStack}</pre>
+      </details>}
     </div>
   );
 }
@@ -305,7 +302,7 @@ function History() {
     () =>
       scheduler.listRuns({
         ...(jobFilter ? { jobId: jobFilter } : {}),
-        limit,
+        limit: limit + 1,
         offset
       }),
     [version, offset, jobFilter]
@@ -332,26 +329,42 @@ function History() {
         </select>
       </div>
       {!list?.length && <small>任务运行后，可在这里查看耗时与执行详情。</small>}
-      {list?.map((r) => (
-        <div key={r.id} className="entry">
-          <div className="row">
-            <button className="grow" onClick={() => open(id === r.id ? '' : r.id)}>
-              {stamp(r.startedAt)} · {r.jobName || r.jobId} · {triggers[r.triggerType]} · {r.periodKey}
-            </button>
-            <em data-status={r.status}>{status[r.status]}</em>
-            <small>{r.durationMs === null ? '—' : r.durationMs + ' ms'}</small>
-            {r.status === 'failed' && (
-              <Action run={() => execute(scheduler.retryRun(r.id), refresh)}>重试本次执行</Action>
-            )}
-          </div>
-          <small>{r.summaryText || r.errorMessage}</small>
-          {r.id === id && <Detail id={id} />}
-        </div>
-      ))}
-      <div className="row">
-        {offset > 0 && <button onClick={() => more(offset - limit)}>上一页</button>}
-        {list?.length === limit && <button onClick={() => more(offset + limit)}>更多记录</button>}
-      </div>
+      {!!list?.length && <div className="run-history-scroll" key={jobFilter + ':' + offset} role="region" aria-label="任务执行记录" tabIndex={0}>
+        {list.slice(0,limit).map(r => {
+          const label = [stamp(r.startedAt), r.jobName || r.jobId, triggers[r.triggerType], r.periodKey].filter(Boolean).join(' · ');
+          const message = r.errorMessage || r.summaryText || '';
+          const canExpand = Boolean(message || r.errorStack || r.detail?.relativePath || r.detail?.providerUsed ||
+            r.detail?.modelUsed || Object.keys(r.detail?.collectorStats ?? r.detail?.collectors ?? {}).length);
+          return <div key={r.id} className="entry run-history-entry">
+            <div className="run-history-head">
+              <button type="button" className="run-history-link" aria-expanded={r.id === id}
+                title={label} disabled={!canExpand} onClick={() => open(id === r.id ? '' : r.id)}>
+                <span aria-hidden="true">{canExpand ? id === r.id ? '▾' : '▸' : ''}</span>
+                <span>{label}</span>
+              </button>
+              {id !== r.id && <small className="run-brief" title={message}>{message}</small>}
+              <div className="run-history-meta">
+                <em data-status={r.status}>{status[r.status]}</em>
+                <small>{r.durationMs == null ? '—' : r.durationMs < 1000 ? r.durationMs + ' ms' : (r.durationMs / 1000).toFixed(1) + ' 秒'}</small>
+                {r.status === 'failed' && <Action run={() => execute(scheduler.retryRun(r.id), refresh)}>重试</Action>}
+                {r.status !== 'running' && <Action className="run-delete" title={'删除运行记录 · ' + label} run={async () => {
+                  if (!confirm('删除这条运行记录？\n' + label + '\n不会删除定时任务或已生成的文件。删除后无法从此记录重试。')) return;
+                  const deleted = await ipc(scheduler.deleteRun(r.id));
+                  if (id === r.id) open('');
+                  if (offset && list.length === 1) more(offset - limit);
+                  refresh();
+                  notify(deleted ? '已删除运行记录' : '记录已不存在或正在运行');
+                }}>删除</Action>}
+              </div>
+            </div>
+            {r.id === id && <Detail run={r} />}
+          </div>;
+        })}
+      </div>}
+      {(offset > 0 || (list?.length ?? 0) > limit) && <div className="row">
+        {offset > 0 && <button onClick={() => { open(''); more(offset - limit); }}>上一页</button>}
+        {(list?.length ?? 0) > limit && <button onClick={() => { open(''); more(offset + limit); }}>更多记录</button>}
+      </div>}
     </section>
   );
 }

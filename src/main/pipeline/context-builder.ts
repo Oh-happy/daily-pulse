@@ -1,8 +1,12 @@
+import { stripGoalPlanMetadata } from '@shared/goal-plan-privacy';
 import { scrubSensitiveText as scrubContextText } from '@shared/web-safety';
 import { hasSubstantiveReflection, type ReflectionPeriodKind } from '@shared/reflection-form';
 import { parseReadingMarkdown } from '@shared/reading';
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from '@shared/constants/markers';
 import { detectAiProduct } from '@shared/constants/ai-products';
+import { AI_SESSION_DATE_EVIDENCE_VERSION, parseAiEventTime } from '../collectors/ai-sessions/date-evidence';
+import { dateRange } from '../collectors/registry';
+import { evidenceSummary } from '../collectors/ai-sessions/conversation-evidence';
 import {
   type AppUsageReport,
   type CollectorId,
@@ -27,7 +31,7 @@ const COLLECTOR_LABELS: Record<CollectorId, string> = {
   ai_sessions: 'AI 编程助手会话',
   app_tracker: '电脑前台 App 专注时长',
   quick_notes: '每日随手记',
-  wechat: '微信聊天记录',
+  wechat: '消息记录（手动导入及微信导出）',
   wecom: '企业微信摘要',
   feishu: '飞书日程/任务/文档',
   notion: 'Notion 页面与待办',
@@ -77,9 +81,9 @@ function formatRoadmapAndGoals(
   const cleanRoadmap = roadmap?.trim() ? scrubContextText(roadmap.trim().replace(/ <!-- plan-id:[a-f0-9-]{36} -->/gi, '')) : '';
   const hasContent = goals?.split(/\r?\n/).some(line => {
     const value = line.trim();
-    return value && !/^(?:# 未来目标与长期计划|## (?:长期愿景|季度目标|本月重点)|> 本文件由 DailyPulse 与 Obsidian 双向同步，并自动纳入每日总结与月度成长的 AI 上下文。)$/.test(value);
+    return value && !/^(?:# 未来目标与长期计划|## (?:长期愿景|季度目标|本月重点)|> 本文件由 DailyPulse 与 Obsidian 双向同步，并自动纳入每日总结与月度成长的 AI 上下文。|> 目标与计划使用 Markdown 保存。工作汇报只使用为当前汇报确认的工作素材。)$/.test(value);
   });
-  const cleanGoals = goals && hasContent ? scrubContextText(goals.trim()) : '';
+  const cleanGoals = goals && hasContent ? scrubContextText(stripGoalPlanMetadata(goals).trim()) : '';
 
   if (!cleanGoals) {
     return cleanRoadmap
@@ -165,6 +169,8 @@ function formatCollectorSection(snapshot: CollectorResult, perSourceBudget: numb
 
   const lines: string[] = [`#### ${label}（共 ${snapshot.items.length} 条，状态：${snapshot.status}）`];
   if (aiCollaboration) lines.push(aiCollaboration);
+  if (snapshot.collectorId === 'ai_sessions')
+    lines.push('- 会话按角色标注：当日请求仅表示当天询问/指派/跟进；当日助手回复只是当日文本，未独立核实；工具记录只证明出现调用或错误，不代表交付完成。对历史事项的讨论、回顾、只读审查、计划、失败和中间尝试，不得写成今日完成；只有另有当天直接交付证据才可归入核心成果，其他一律作为待核实的活动或进展。');
   if (snapshot.warnings.length > 0) {
     lines.push(`- 警告：${scrubContextText(snapshot.warnings.join('；'))}`);
   }
@@ -173,13 +179,31 @@ function formatCollectorSection(snapshot: CollectorResult, perSourceBudget: numb
   let includedCount = 0;
 
   for (const item of snapshot.items) {
-    const parts: string[] = [`- **[${item.category}] ${scrubContextText(item.title)}**`];
-    if (item.projectOrContext) {
+    const metadataOnly = snapshot.collectorId === 'ai_sessions' && item.metrics?.dateEvidence === 'metadata';
+    const title = metadataOnly ? String(item.metrics?.agent ?? 'AI') + ' 当日会话活动（仅时间，具体事项未知）' : item.title;
+    const isDialogue = snapshot.collectorId === 'ai_sessions' && item.metrics?.dateEvidence === 'event';
+    const units: string[] = [];
+    if (isDialogue) {
+      for (const [key, label] of [['requests', '请求'], ['replies', '助手回复'], ['toolCalls', '工具发起记录'], ['toolResults', '工具返回记录'], ['errors', '明确协议错误']] as const) {
+        const count = item.metrics?.[key];
+        if (typeof count === 'number' && count > 0) units.push(label + ' ' + count);
+      }
+    }
+    const titleLabel = isDialogue ? '当日会话主题（非交付证据）' : item.category;
+    const parts: string[] = [`- **[${titleLabel}] ${scrubContextText(title)}**`];
+    if (units.length) parts.push('【协议计数：' + units.join('，') + '】');
+    if (!metadataOnly && item.projectOrContext) {
       parts.push(`（${scrubContextText(item.projectOrContext)}）`);
     }
-    if (item.summary && item.summary !== item.title) {
-      const compactSummary = scrubContextText(item.summary).replace(/\s+/g, ' ').slice(0, 280);
-      parts.push(`：${compactSummary}`);
+    if (!metadataOnly && item.summary && item.summary !== item.title) {
+      const compactSummary = isDialogue
+        ? evidenceSummary(
+            [scrubContextText(String(item.metrics?.requestExcerpt ?? ''))],
+            [scrubContextText(String(item.metrics?.replyExcerpt ?? ''))], 280).replace(/\s+/g, ' ')
+        : scrubContextText(item.summary).replace(/\s+/g, ' ').slice(0, 280);
+      // New AI dialogue records are rendered only from the independently
+      // bounded request/reply excerpts, never a free-form aggregate summary.
+      if (compactSummary) parts.push(`：${compactSummary}`);
     }
     const line = parts.join('');
     if (usedChars + line.length + 1 > perSourceBudget) {
@@ -234,11 +258,28 @@ export function buildDailyContext(input: BuildDailyContextInput): DailyContextOu
   const notesBudget = Math.floor(budget * 0.2);
   const collectorsBudget = Math.max(2_000, budget - roadmapBudget - notesBudget);
 
-  const activeSnapshots = input.snapshots.filter((s) => s.status !== 'skipped');
+  const range = dateRange(input.targetDate);
+  const activeSnapshots = input.snapshots.filter((s) => s.status !== 'skipped').map(s => {
+    if (s.collectorId !== 'ai_sessions') return s;
+    if (s.targetDate !== input.targetDate || s.stats.dateEvidenceVersion !== AI_SESSION_DATE_EVIDENCE_VERSION) {
+      // Preserve the historical snapshot in storage, but never silently reuse
+      // unverified whole-session snippets in the prompt of a new daily review.
+      return { ...s, items: [], stats: {}, status: s.status === 'failed' ? 'failed' as const : 'partial' as const,
+        warnings: ['AI 会话旧缓存未通过当日归属校验；请重新采集后生成，不用于本次总结。'] };
+    }
+    const items = s.items.filter(item => {
+      if (item.category === 'ai_usage') return item.id.startsWith('ccswitch:' + input.targetDate + ':');
+      if (!['event', 'metadata'].includes(String(item.metrics?.dateEvidence))) return false;
+      const time = parseAiEventTime(item.timestamp);
+      return time >= Date.parse(range.startIso) && time <= Date.parse(range.endIso);
+    });
+    return items.length === s.items.length ? s : { ...s, items, status: 'partial' as const,
+      warnings: [...s.warnings, '无可靠当日时间或日期不符的 AI 会话内容已排除。'] };
+  });
   const totalItems = activeSnapshots.reduce((sum, s) => sum + s.items.length, 0);
 
   let collectedContext: string;
-  if (activeSnapshots.length === 0 || (totalItems === 0 && activeSnapshots.every((s) => s.status !== 'failed'))) {
+  if (activeSnapshots.length === 0 || (totalItems === 0 && activeSnapshots.every((s) => s.status !== 'failed' && !s.warnings.length))) {
     collectedContext = '当日无自动采集记录（请在生成总结中如实说明，并引导用户在手写区补充）。';
   } else {
     const perSourceBudget = Math.max(

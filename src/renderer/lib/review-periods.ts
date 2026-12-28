@@ -21,7 +21,7 @@ export function scoreSummary(scores: Record<string, number> = {}, day: string, s
 
 export function growthTab(section?: string) {
   if (section === 'archive') return 1;
-  if (section === 'roadmap') return 2;
+  if (section === 'roadmap' || section === 'goals') return 2;
   if (section === 'reading' || section?.startsWith('reading:')) return 3;
   if (section === 'reflections') return 4;
   return 0;

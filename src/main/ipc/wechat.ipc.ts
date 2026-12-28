@@ -4,6 +4,7 @@ import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
   AppError,
   ERROR_CODES,
+  isMessageImportPlatform,
   type ListWeChatImportsFilter,
   type ParsedWeChatMessage,
   type WeChatImportInput,
@@ -15,7 +16,7 @@ import {
 import {
   WECHAT_SUPPORTED_EXTENSIONS,
 } from '../collectors/wechat';
-import { parseWeChatFileContent, parseWeChatPastedText } from '../collectors/wechat/parsers';
+import { parseGenericTextFallback, parseWeChatFileContent, parseWeChatPastedText } from '../collectors/wechat/parsers';
 import { redactWeChatText } from '../collectors/wechat/redactor';
 import { isValidDailyPeriodKey } from '../markdown';
 import { readConfig } from './collector.ipc';
@@ -27,6 +28,7 @@ const MAX_PREVIEW_SAMPLES = 20;
 const ALLOWED_IMPORT_KEYS = new Set([
   'rawText',
   'sourceType',
+  'platform',
   'fileName',
   'defaultDate',
   'chatName',
@@ -45,11 +47,11 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function validateImportInput(raw: unknown): WeChatImportInput {
   if (!isPlainObject(raw)) {
-    throw new AppError(ERROR_CODES.INVALID_INPUT, '微信导入参数必须为对象。');
+    throw new AppError(ERROR_CODES.INVALID_INPUT, '消息导入参数必须为对象。');
   }
   for (const key of Object.keys(raw)) {
     if (!ALLOWED_IMPORT_KEYS.has(key)) {
-      throw new AppError(ERROR_CODES.INVALID_INPUT, `微信导入参数包含不支持的字段：${key}`);
+      throw new AppError(ERROR_CODES.INVALID_INPUT, `消息导入参数包含不支持的字段：${key}`);
     }
   }
 
@@ -57,6 +59,9 @@ function validateImportInput(raw: unknown): WeChatImportInput {
   if (sourceType !== 'paste' && sourceType !== 'file_drop') {
     throw new AppError(ERROR_CODES.INVALID_INPUT, 'sourceType 仅支持 paste 或 file_drop。');
   }
+
+  const platform = raw.platform === undefined ? 'wechat' : raw.platform;
+  if (!isMessageImportPlatform(platform)) throw new AppError(ERROR_CODES.INVALID_INPUT, '不支持的消息来源平台。');
 
   if (typeof raw.rawText !== 'string' || raw.rawText.includes('\0') || raw.rawText.trim().length === 0) {
     throw new AppError(ERROR_CODES.INVALID_INPUT, '导入内容不能为空且不得包含空字节。');
@@ -103,7 +108,7 @@ function validateImportInput(raw: unknown): WeChatImportInput {
     if (!WECHAT_SUPPORTED_EXTENSIONS.has(ext)) {
       throw new AppError(
         ERROR_CODES.INVALID_INPUT,
-        `不支持的微信导出文件格式：${ext || '无扩展名'}（仅支持 .txt/.md/.json/.csv/.html/.htm）`
+        `不支持的消息导入文件格式：${ext || '无扩展名'}（仅支持 .txt/.md/.json/.csv/.html/.htm）`
       );
     }
   }
@@ -126,6 +131,7 @@ function validateImportInput(raw: unknown): WeChatImportInput {
   return {
     rawText: raw.rawText,
     sourceType: sourceType as WeChatImportSourceType,
+    platform,
     fileName,
     defaultDate,
     chatName,
@@ -176,12 +182,23 @@ function parseAndRedact(
   const parseOpts = {
     defaultDate: input.defaultDate,
     defaultChatName: input.chatName,
-    forceDate: input.forceDate
+    forceDate: input.forceDate,
+    genericText: input.platform !== 'wechat'
   };
-  const parsed =
+  // Redact common sensitive tokens before splitting generic raw text; per-message
+  // redaction below still applies configured custom patterns and structured data.
+  const rawText = parseOpts.genericText && !/\.(?:json|csv)$/i.test(input.fileName ?? '')
+    ? redactWeChatText(input.rawText, wechatConfig)
+    : input.rawText;
+  let parsed =
     input.sourceType === 'file_drop'
-      ? parseWeChatFileContent(input.rawText, input.fileName, parseOpts)
-      : parseWeChatPastedText(input.rawText, parseOpts);
+      ? parseWeChatFileContent(rawText, input.fileName, parseOpts)
+      : parseWeChatPastedText(rawText, parseOpts);
+
+  if (parseOpts.genericText && !parsed.messages.length && input.rawText.trim()) {
+    const fallback = parseGenericTextFallback(redactWeChatText(input.rawText, wechatConfig), parseOpts);
+    parsed = { ...fallback, warnings: [...parsed.warnings.map(w => w.replace(/，已跳过该文件$/u, '，改用原文归档')), ...fallback.warnings] };
+  }
 
   const sanitizedMessages: ParsedWeChatMessage[] = parsed.messages
     .map((msg) => {
@@ -247,6 +264,7 @@ export function registerWeChatIpcHandlers(deps: IpcDependencies): void {
       }
 
       return {
+        platform: input.platform,
         totalMessages: messages.length,
         dateDistribution,
         chats: [...chatsSet],
@@ -284,7 +302,7 @@ export function registerWeChatIpcHandlers(deps: IpcDependencies): void {
 
       for (const group of groups.values()) {
         const sha256 = computeGroupSha256(group.date, group.chatName, group.messages);
-        if (repo.findByDateAndHash(group.date, sha256)) {
+        if (repo.findByDateAndHash(group.date, sha256, input.platform)) {
           skippedDuplicates += 1;
           continue;
         }
@@ -292,6 +310,7 @@ export function registerWeChatIpcHandlers(deps: IpcDependencies): void {
         const created = await repo.create({
           importDate: group.date,
           sourceType: input.sourceType,
+          platform: input.platform,
           sourceName: input.fileName ?? '',
           chatName: group.chatName,
           messageCount: group.messages.length,

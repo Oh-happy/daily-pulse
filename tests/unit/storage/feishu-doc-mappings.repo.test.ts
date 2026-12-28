@@ -4,7 +4,7 @@ it('upgrades v1 through v3 and preserves WeChat rows on v2 upgrade and rerun', a
   const db = await DailyPulseDatabase.open({ filePath: ':memory:' });
   try {
     db.execRaw(
-      'DROP TABLE feishu_doc_mappings; DROP TABLE wechat_imports; DELETE FROM schema_migrations WHERE version>1;'
+      'DROP TABLE feishu_doc_mappings; DROP TABLE wechat_imports; DROP TABLE material_permission_overrides; DROP TABLE material_source_policies; DROP TABLE material_policy_revisions; DROP TABLE ai_work_summary_cache; DELETE FROM schema_migrations WHERE version>1;'
     );
     expect(runMigrations(db)).toBe(true);
     db.run(
@@ -18,7 +18,11 @@ it('upgrades v1 through v3 and preserves WeChat rows on v2 upgrade and rerun', a
       { version: 1 },
       { version: 2 },
       { version: 3 },
-      { version: 4 }
+      { version: 4 },
+      { version: 5 },
+      { version: 6 },
+      { version: 7 },
+      { version: 8 }
     ]);
   } finally {
     await db.close();

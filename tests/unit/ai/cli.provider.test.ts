@@ -367,3 +367,133 @@ describe('CLI launch boundaries', () => {
     expect(deps.spawn).not.toHaveBeenCalled();
   });
 });
+
+it('discovers only Claude-visible Magpie models through the read-only command and passes the selected ID to Claude per run', async () => {
+  const calls: Array<{ command: string; args: string[]; prompt: string }> = [];
+  const provider = new CliProvider({
+    platform: 'linux', isExecutable: () => false,
+    spawn: (command, args, options) => {
+      expect(options.shell).toBe(false);
+      const child = createFakeChild();
+      let prompt = '';
+      child.stdin.on('data', chunk => { prompt += chunk.toString(); });
+      child.stdin.on('end', () => {
+        calls.push({ command, args, prompt });
+        child.stdout.write(command === 'magpie'
+          ? '  My Claude\n  my-claude/glm-5.4   GLM-5.4  low/high/max\n  my-claude/MiniMax/MiniMax-M4  MiniMax M4  high\n  My Claude: 3 more models in its list, not exposed: my-claude/hidden\n  http://127.0.0.1:3425/v1\n'
+          : 'mock answer');
+        child.stdout.end();
+        child.emit('close', 0);
+      });
+      return child;
+    }
+  });
+  expect(await provider.listClaudeModels()).toEqual([
+    { id: 'my-claude/glm-5.4', name: 'GLM-5.4', provider: 'cli', reasoningEfforts:['low','high','max'] },
+    { id: 'my-claude/MiniMax/MiniMax-M4', name: 'MiniMax M4', provider: 'cli', reasoningEfforts:['high'] }
+  ]);
+  expect(calls[0]).toEqual({ command: 'magpie', args: ['models', 'claude'], prompt: '' });
+  const result = await provider.generate(
+    { systemPrompt: 'sys', userPrompt: 'mock only' },
+    { tool: 'claude', model: 'my-claude/glm-5.4[1m]', timeoutMs: 5000 }
+  );
+  expect(calls[1]).toMatchObject({ command: 'claude', args: ['-p','--output-format','text','--model','my-claude/glm-5.4[1m]'] });
+  expect(result).toMatchObject({ provider: 'cli', model: 'my-claude/glm-5.4[1m]', content: 'mock answer' });
+  await provider.generate({systemPrompt:'sys',userPrompt:'mock'}, {tool:'claude',model:'my-claude/glm-5.4',reasoningEffort:'high',timeoutMs:5000});
+  expect(calls[2]).toMatchObject({command:'magpie',args:['models','claude'],prompt:''});
+  expect(calls[3]).toMatchObject({command:'claude',args:['-p','--output-format','text','--model','my-claude/glm-5.4','--effort','high']});
+  await expect(provider.generate({systemPrompt:'sys',userPrompt:'mock'}, {tool:'claude',model:'my-claude/glm-5.4',reasoningEffort:'medium',timeoutMs:5000})).rejects.toThrow(/推理强度/);
+  expect(calls).toHaveLength(5); // Invalid model level only reads catalog, no model request.
+
+});
+
+it('uses explicit Codex model flag only if configured, rejects unsupported DSH and conflicting arguments', () => {
+  expect(buildCliArgs({ tool: 'codex', timeoutMs: 5000, model:'gpt-6.2-sol' })).toEqual(['exec','-m','gpt-6.2-sol','-']);
+  expect(buildCliArgs({ tool: 'claude', timeoutMs: 5000, model:'' })).toEqual(['-p','--output-format','text']);
+  expect(buildCliArgs({ tool: 'dsh', timeoutMs: 5000 })).toEqual(['--profile','headless','-']);
+  expect(() => buildCliArgs({ tool: 'dsh', timeoutMs: 5000, model:'foo' })).toThrow();
+  expect(() => buildCliArgs({ tool: 'claude', timeoutMs: 5000, model:'foo', extraArgs:['--model','bar'] })).toThrow();
+  for (const model of ['--model','x\n--other','x y','x;touch','x\0a']) {
+    expect(() => buildCliArgs({ tool:'claude',timeoutMs:5000,model })).toThrow();
+  }
+});
+
+it('reads Claude model catalog through a configured local Windows Magpie executable without invoking a model', async () => {
+  const binary='D:\\software\\Magpie\\magpie.exe';
+  const spawn=vi.fn((_command:string,_args:string[])=>{
+    const child=createFakeChild();
+    child.stdin.on('end',()=>{child.stdout.write('  my-claude/glm-5.4  GLM-5.4  high\n');child.emit('close',0)});
+    child.stdin.resume();
+    return child;
+  });
+  const provider=new CliProvider({platform:'win32',spawn:spawn as never});
+  await expect(provider.listClaudeModels(undefined,binary)).resolves.toEqual([{id:'my-claude/glm-5.4',name:'GLM-5.4',provider:'cli',reasoningEfforts:['high']}]);
+  expect(spawn.mock.calls[0].slice(0,2)).toEqual([binary,['models','claude']]);
+  await expect(provider.listClaudeModels(undefined,'C:\\Windows\\cmd.exe')).rejects.toThrow();
+  expect(spawn).toHaveBeenCalledTimes(1);
+});
+
+describe('Governed report CLI boundary', () => {
+  const help = '--safe-mode --restricted --tools --strict-mcp-config --mcp-config --setting-sources --settings --disable-slash-commands --no-session-persistence --no-chrome --permission-mode --permission-prompts';
+
+  function fixture() {
+    const calls: Array<{args:string[]; cwd?:string; stdin:string; env: NodeJS.ProcessEnv}> = [];
+    const provider = new CliProvider({
+      platform: 'linux', isExecutable: () => false, home: '/tmp/dp-test-fake-home',
+      env: { PATH: '/usr/bin', ANTHROPIC_API_KEY:'mock-key', CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: '1' },
+      spawn: (_bin,args,opts) => {
+        const child = createFakeChild();
+        const row = { args, cwd:opts.cwd, stdin:'',env:opts.env };
+        calls.push(row);
+        child.stdin.on('data', chunk=>{row.stdin+=String(chunk)});
+        child.stdin.on('end',()=>{
+          child.stdout.write(args.includes('--help') ? help:'mock summary');
+          child.emit('close',0);
+        });
+        return child;
+      }
+    });
+    return { calls, provider };
+  }
+
+  it('isolates approved prompts and sends no facts to the capability probe', async () => {
+    const { calls, provider } = fixture();
+    await provider.generate({ systemPrompt:'rule',userPrompt:'SELECTED FACT ONLY',beforeSend:()=>{} },
+      { tool:'claude', model:'selected-model',timeoutMs:5000 });
+    expect(calls).toHaveLength(2);
+    expect(calls[0].args).toEqual(['--help']);
+    expect(calls[0].stdin).toBe('');
+    expect(calls[1].args).toContain('--safe-mode');
+    expect(calls[1].args).toContain('--restricted');
+    expect(calls[1].args[calls[1].args.indexOf('--tools')+1]).toBe('');
+    expect(calls[1].args[calls[1].args.indexOf('--mcp-config')+1]).toBe('{"mcpServers":{}}');
+    expect(calls[1].args).toContain('--strict-mcp-config');
+    expect(calls[1].args).toContain('--no-session-persistence');
+    expect(calls[1].args.join(' ')).not.toContain('SELECTED FACT ONLY');
+    expect(calls[1].stdin).toContain('SELECTED FACT ONLY');
+    expect(calls[1].cwd).toBe(calls[0].cwd);
+    expect(calls[1].cwd).toContain('daily-pulse-report-cli-');
+    expect(fs.existsSync(calls[1].cwd!)).toBe(false);
+    expect(calls[1].env.ANTHROPIC_API_KEY).toBe('mock-key');
+    expect(calls[1].env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING).toBeUndefined();
+  });
+
+  it('rejects governed Codex/DSH and CLI overrides without launching any process', async () => {
+    const { calls, provider } = fixture();
+    const request = { systemPrompt:'rule',userPrompt:'private',beforeSend:()=>{} };
+    for (const config of [
+      { tool:'codex' as const,timeoutMs:5000 },
+      { tool:'dsh' as const,timeoutMs:5000 },
+      { tool:'claude' as const,timeoutMs:5000,extraArgs:['--plugin-dir','/tmp/plugin'] }
+    ]) await expect(provider.generate(request,config)).rejects.toMatchObject({code:ERROR_CODES.INVALID_INPUT});
+    expect(calls).toHaveLength(0);
+  });
+
+  it('revalidates again after the help probe and never hands stale material to a CLI', async () => {
+    const { calls, provider } = fixture();
+    const request = { systemPrompt:'rule',userPrompt:'private',beforeSend:()=>{ throw new Error('revoked'); }};
+    await expect(provider.generate(request,{tool:'claude',timeoutMs:5000})).rejects.toThrow('revoked');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].stdin).toBe('');
+  });
+});

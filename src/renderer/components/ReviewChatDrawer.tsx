@@ -48,11 +48,10 @@ async function loadContext(
         ? ipc(api.feishuWorkspace.listPlans()).then((rows) =>
             rows.filter((r) => r.status !== '已完成').map((r) => r.title + ' ' + r.period)
           )
-        : read('Plans/roadmap.md').then((text) =>
-            tasks(text)
-              .filter((t) => !t.done)
-              .map((t) => t.name + ' ' + (t.dueDate ?? ''))
-          )
+        : api.workdesk?.modelRoadmap
+          ? ipc(api.workdesk.modelRoadmap()).catch(() => null).then(text => tasks(text ?? '')
+              .filter(t => !t.done).map(t => t.displayName + ' ' + (t.dueDate ?? '')))
+          : Promise.resolve([])
     ]);
     const counts = snapshots.map((s) => [s.collectorId, s.items.length, s.stats]);
     return {

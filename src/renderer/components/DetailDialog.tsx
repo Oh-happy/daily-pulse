@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
-export function DetailDialog({ title, close, children }: {
+export function DetailDialog({ title, close, children, headingActions }: {
   title: string;
   close: () => void;
   children: ReactNode;
+  headingActions?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -34,6 +35,7 @@ export function DetailDialog({ title, close, children }: {
       <div className="detail-inner">
         <div className="row detail-heading">
           <h2 id={heading}>{title}</h2>
+          {headingActions}
           <button type="button" aria-label="关闭详情" onClick={close}><X /></button>
         </div>
         {notice && <small role="status">{notice}</small>}

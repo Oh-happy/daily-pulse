@@ -1,3 +1,4 @@
+import { smartCapture } from '../ai/capture-split';
 import path from 'node:path';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
@@ -10,13 +11,16 @@ import {
   type ImportCcSwitchProfileInput,
   type ImportCcSwitchProfileResult,
   type MagpieDetectResult,
-  type PromptsConfig
+  type PromptsConfig,
+  type PromptsUpdate
 } from '@shared/types';
 import type { AiRouter } from '../ai';
 import { trackRegisteredChannel, wrapIpc, type IpcDependencies } from './index';
 
+import { validatePromptUpdate } from '../ai/prompts';
+export { validatePromptsConfig } from '../ai/prompts';
+
 const VALID_PROVIDERS = new Set<AiProviderKind>(['magpie', 'cc_switch', 'api', 'cli']);
-const MAX_PROMPT_CHARS = 100_000;
 
 function requireAiRouter(deps: IpcDependencies): AiRouter {
   if (!deps.aiRouter) {
@@ -116,32 +120,9 @@ function validateImportCcSwitchInput(raw: unknown): ImportCcSwitchProfileInput {
   };
 }
 
-export function validatePromptsConfig(raw: unknown): PromptsConfig {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new AppError(ERROR_CODES.INVALID_INPUT, 'Prompt 模板配置必须为对象。');
-  }
-  const obj = raw as Record<string, unknown>;
-  for (const key of Object.keys(obj)) {
-    if (key !== 'dailyTemplate' && key !== 'monthlyTemplate') {
-      throw new AppError(ERROR_CODES.INVALID_INPUT, `不支持的 Prompt 字段：${key}`);
-    }
-  }
-  if (typeof obj.dailyTemplate !== 'string' || typeof obj.monthlyTemplate !== 'string') {
-    throw new AppError(ERROR_CODES.INVALID_INPUT, 'dailyTemplate 与 monthlyTemplate 必须为字符串。');
-  }
-  if (obj.dailyTemplate.length > MAX_PROMPT_CHARS || obj.monthlyTemplate.length > MAX_PROMPT_CHARS) {
-    throw new AppError(
-      ERROR_CODES.INVALID_INPUT,
-      `Prompt 模板长度不得超过 ${MAX_PROMPT_CHARS} 字符。`
-    );
-  }
-  return {
-    dailyTemplate: obj.dailyTemplate,
-    monthlyTemplate: obj.monthlyTemplate
-  };
-}
-
 export function registerAiIpcHandlers(deps: IpcDependencies): void {
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.AI_SPLIT_CAPTURE), (_event, content: string, at: string) =>
+    smartCapture(deps.aiRouter, content, at));
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.AI_DETECT_MAGPIE),
     async (): Promise<MagpieDetectResult> => {
@@ -170,6 +151,10 @@ export function registerAiIpcHandlers(deps: IpcDependencies): void {
     }
   );
 
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.AI_LIST_CLAUDE_MODELS),
+    async (): Promise<AiModelOption[]> => requireAiRouter(deps).listClaudeModels()
+  );
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.AI_LIST_PROFILE_MODELS),
     async (_event, profileId: string): Promise<AiModelOption[]> => {
@@ -200,8 +185,8 @@ export function registerAiIpcHandlers(deps: IpcDependencies): void {
 
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.AI_SAVE_PROMPTS),
-    async (_event, input: PromptsConfig): Promise<PromptsConfig> => {
-      const validated = validatePromptsConfig(input);
+    async (_event, input: PromptsUpdate): Promise<PromptsConfig> => {
+      const validated = validatePromptUpdate(input);
       return requireAiRouter(deps).savePrompts(validated);
     }
   );

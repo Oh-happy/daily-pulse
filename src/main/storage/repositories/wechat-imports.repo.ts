@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
+import { isMessageImportPlatform } from '@shared/types';
 import type {
   ListWeChatImportsFilter,
   LocalDateString,
+  MessageImportPlatform,
   ParsedWeChatMessage,
   WeChatImportRecord,
   WeChatImportSourceType
@@ -12,6 +14,7 @@ interface WeChatImportRow {
   id: string;
   import_date: string;
   source_type: string;
+  platform: string;
   source_name: string;
   chat_name: string;
   message_count: number;
@@ -26,6 +29,7 @@ interface WeChatImportRow {
 export interface CreateWeChatImportInput {
   importDate: LocalDateString;
   sourceType: WeChatImportSourceType;
+  platform?: MessageImportPlatform;
   sourceName?: string;
   chatName?: string;
   messageCount: number;
@@ -38,7 +42,7 @@ export interface CreateWeChatImportInput {
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 const SELECT_COLS =
-  'id, import_date, source_type, source_name, chat_name, message_count, participants_json, messages_json, summary_preview, content_sha256, created_at, updated_at';
+  'id, import_date, source_type, platform, source_name, chat_name, message_count, participants_json, messages_json, summary_preview, content_sha256, created_at, updated_at';
 
 function parseParticipants(raw: string): string[] {
   try {
@@ -76,6 +80,7 @@ function toRecord(row: WeChatImportRow): WeChatImportRecord {
     id: row.id,
     importDate: row.import_date,
     sourceType: normalizeSourceType(row.source_type),
+    platform: isMessageImportPlatform(row.platform) ? row.platform : 'unknown',
     sourceName: row.source_name,
     chatName: row.chat_name,
     messageCount: Number(row.message_count) || 0,
@@ -98,6 +103,8 @@ export class WeChatImportsRepository {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const sourceType: WeChatImportSourceType = input.sourceType === 'file_drop' ? 'file_drop' : 'paste';
+    const platform = input.platform === undefined ? 'wechat' : input.platform;
+    if (!isMessageImportPlatform(platform)) throw new Error('无效的消息来源平台');
     const sourceName = (input.sourceName ?? '').trim().slice(0, 255);
     const chatName = (input.chatName ?? '').trim().slice(0, 128) || '未命名会话';
     const participants = Array.isArray(input.participants)
@@ -112,13 +119,14 @@ export class WeChatImportsRepository {
     this.db.transaction(() => {
       this.db.run(
         `INSERT INTO wechat_imports (
-          id, import_date, source_type, source_name, chat_name, message_count,
+          id, import_date, source_type, platform, source_name, chat_name, message_count,
           participants_json, messages_json, summary_preview, content_sha256, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           input.importDate,
           sourceType,
+          platform,
           sourceName,
           chatName,
           messageCount,
@@ -137,6 +145,7 @@ export class WeChatImportsRepository {
       id,
       importDate: input.importDate,
       sourceType,
+      platform,
       sourceName,
       chatName,
       messageCount,
@@ -148,13 +157,13 @@ export class WeChatImportsRepository {
     };
   }
 
-  findByDateAndHash(importDate: LocalDateString, sha256: string): WeChatImportRecord | null {
+  findByDateAndHash(importDate: LocalDateString, sha256: string, platform: MessageImportPlatform = 'wechat'): WeChatImportRecord | null {
     const row = this.db.get<WeChatImportRow>(
       `SELECT ${SELECT_COLS}
        FROM wechat_imports
-       WHERE import_date = ? AND content_sha256 = ?
+       WHERE import_date = ? AND content_sha256 = ? AND platform = ?
        LIMIT 1`,
-      [importDate, sha256]
+      [importDate, sha256, platform]
     );
     return row ? toRecord(row) : null;
   }

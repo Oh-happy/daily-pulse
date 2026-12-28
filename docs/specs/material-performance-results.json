@@ -1,0 +1,238 @@
+[
+  {
+    "node": "v26.13.1",
+    "arch": "arm64",
+    "platform": "darwin",
+    "paddedMiB": 100,
+    "fileBytes": 118571008,
+    "seedMs": 446.96025000000003,
+    "openMs": 60.813458000000026,
+    "openRSSMiB": 124.5,
+    "policyReadMs": [
+      15.43,
+      14.4,
+      13.93
+    ],
+    "queryPlan": [
+      "SEARCH workdesk_candidates USING INDEX idx_workdesk_candidates_date (workspace_id=? AND date>? AND date<?)",
+      "USE TEMP B-TREE FOR RIGHT PART OF ORDER BY"
+    ],
+    "measurements": [
+      {
+        "n": 100,
+        "rangeQueryMs": [
+          0.22,
+          0.12,
+          0.12
+        ],
+        "lookupPolicyMs": [
+          0.18,
+          0.08,
+          0.09
+        ],
+        "buildResolverMs": [
+          1.44,
+          1.33,
+          1.52
+        ],
+        "projectionMs": [
+          8.96,
+          2.4,
+          2.2
+        ],
+        "cacheReadMs": [
+          1.02,
+          0.73,
+          0.71
+        ],
+        "writeMs": 0.8822910000000093,
+        "rollbackMs": 0.6521669999999631,
+        "rssMiB": 161.6
+      },
+      {
+        "n": 1000,
+        "rangeQueryMs": [
+          1.25,
+          1.14,
+          1.12
+        ],
+        "lookupPolicyMs": [
+          0.97,
+          0.79,
+          0.76
+        ],
+        "buildResolverMs": [
+          1.34,
+          1.4,
+          1.36
+        ],
+        "projectionMs": [
+          9.52,
+          8.09,
+          7.56
+        ],
+        "cacheReadMs": [
+          7.03,
+          6.68,
+          6.56
+        ],
+        "writeMs": 3.812750000000051,
+        "rollbackMs": 3.3920000000000528,
+        "rssMiB": 184.4
+      },
+      {
+        "n": 10000,
+        "rangeQueryMs": [
+          12.18,
+          11.27,
+          11.51
+        ],
+        "lookupPolicyMs": [
+          10.54,
+          11.16,
+          7.35
+        ],
+        "buildResolverMs": [
+          1.47,
+          1.49,
+          1.52
+        ],
+        "projectionMs": [
+          70.25,
+          72.84,
+          70.12
+        ],
+        "cacheReadMs": [
+          71.13,
+          68.34,
+          70.08
+        ],
+        "writeMs": 33.69979199999989,
+        "rollbackMs": 32.938083000000006,
+        "rssMiB": 366.8
+      }
+    ],
+    "integrityMs": 49.07716699999992,
+    "integrity": "ok",
+    "reopenCounts": "10000 candidates, policies, cache entries; rollback verified",
+    "peakRssMiB": 556.9375
+  },
+  {
+    "node": "v26.13.1",
+    "arch": "arm64",
+    "platform": "darwin",
+    "paddedMiB": 1024,
+    "fileBytes": 1088720896,
+    "seedMs": 1152.547542,
+    "openMs": 72.43383400000016,
+    "openRSSMiB": 124.8,
+    "policyReadMs": [
+      18.51,
+      14.53,
+      14.15
+    ],
+    "queryPlan": [
+      "SEARCH workdesk_candidates USING INDEX idx_workdesk_candidates_date (workspace_id=? AND date>? AND date<?)",
+      "USE TEMP B-TREE FOR RIGHT PART OF ORDER BY"
+    ],
+    "measurements": [
+      {
+        "n": 100,
+        "rangeQueryMs": [
+          0.24,
+          0.12,
+          0.12
+        ],
+        "lookupPolicyMs": [
+          0.22,
+          0.09,
+          0.09
+        ],
+        "buildResolverMs": [
+          1.63,
+          1.41,
+          1.57
+        ],
+        "projectionMs": [
+          12.51,
+          2.72,
+          2.5
+        ],
+        "cacheReadMs": [
+          1.1,
+          0.7,
+          0.71
+        ],
+        "writeMs": 0.8989579999999933,
+        "rollbackMs": 0.6838330000000497,
+        "rssMiB": 159.8
+      },
+      {
+        "n": 1000,
+        "rangeQueryMs": [
+          1.33,
+          1.16,
+          1.15
+        ],
+        "lookupPolicyMs": [
+          1.5,
+          0.8,
+          0.75
+        ],
+        "buildResolverMs": [
+          1.46,
+          1.45,
+          1.42
+        ],
+        "projectionMs": [
+          10.59,
+          9.08,
+          8.14
+        ],
+        "cacheReadMs": [
+          7.19,
+          6.78,
+          6.77
+        ],
+        "writeMs": 3.958082999999988,
+        "rollbackMs": 3.749584000000141,
+        "rssMiB": 181.5
+      },
+      {
+        "n": 10000,
+        "rangeQueryMs": [
+          12.74,
+          11.87,
+          11.83
+        ],
+        "lookupPolicyMs": [
+          11.48,
+          11.42,
+          7.4
+        ],
+        "buildResolverMs": [
+          1.44,
+          1.56,
+          1.74
+        ],
+        "projectionMs": [
+          72.48,
+          73.18,
+          68.64
+        ],
+        "cacheReadMs": [
+          70.5,
+          71.45,
+          67.64
+        ],
+        "writeMs": 34.94662500000004,
+        "rollbackMs": 33.40845899999999,
+        "rssMiB": 367.3
+      }
+    ],
+    "integrityMs": 163.24925000000007,
+    "integrity": "ok",
+    "reopenCounts": "10000 candidates, policies, cache entries; rollback verified",
+    "peakRssMiB": 559.8125
+  }
+]

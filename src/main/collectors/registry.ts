@@ -30,7 +30,7 @@ export function result(collectorId: CollectorId, range: CollectDateRange,
 export class CollectorRegistry {
   private plugins = new Map<CollectorId, CollectorPlugin>();
   constructor(private repo: CollectorRepository, private config: (id: CollectorId) => unknown,
-    private timeoutMs = 30000) {}
+    private timeoutMs = 30000, private materialWorkspace?: () => string) {}
 
   register(plugin: CollectorPlugin) {
     if (this.plugins.has(plugin.id)) throw new Error('重复的采集器');
@@ -99,6 +99,7 @@ export class CollectorRegistry {
   async runOne(id: CollectorId, date: string, signal?: AbortSignal) {
     const plugin = this.get(id);
     const range = dateRange(date);
+    const workspaceAtStart = this.materialWorkspace?.();
     let output = result(id, range);
     try {
       const config = this.config(id);
@@ -108,6 +109,13 @@ export class CollectorRegistry {
     } catch (e) {
       output.status = 'failed';
       output.errorMessage = formatSafeError(e);
+    }
+    if (workspaceAtStart !== undefined) {
+      // Do not return the old workspace's content after a switch, or overwrite
+      // another workspace's globally keyed collector/date slot.
+      if (workspaceAtStart !== this.materialWorkspace?.())
+        return { ...result(id, range), status: 'failed' as const, errorMessage: '采集期间工作区已切换，请重新采集' };
+      output.materialWorkspaceId = workspaceAtStart;
     }
     return this.repo.save(output);
   }

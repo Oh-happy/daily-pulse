@@ -92,6 +92,11 @@ export function registerSchedulerIpcHandlers(deps: IpcDependencies): void {
   );
 
   wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.SCHEDULER_DELETE_RUN),
+    (_event, runId: string) => requireSchedulerEngine(deps).deleteRun(requireNonEmptyString(runId, 'runId'))
+  );
+
+  wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.SCHEDULER_GET_RUN_DETAIL),
     async (_event, runId: string): Promise<JobRunRecord | null> => {
       const normalizedId = requireNonEmptyString(runId, 'runId');

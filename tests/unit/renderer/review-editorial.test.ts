@@ -229,7 +229,7 @@ describe('review single-column, dual-reports and suggested actions rendering', (
       const html = renderToStaticMarkup(
         React.createElement(MarkdownDualEditor, props as React.ComponentProps<typeof MarkdownDualEditor>)
       );
-      expect(html).toContain('系统打开');
+      expect(html).toContain(props.kind === 'roadmap' ? '打开路线图原文' : '系统打开');
       expect(html).toContain('Obsidian');
       expect(html).not.toContain('<textarea');
       expect(html).not.toContain('Markdown 原文');
@@ -284,4 +284,38 @@ describe('review single-column, dual-reports and suggested actions rendering', (
     expect(html).not.toContain('<!--');
     expect(html).not.toContain('Markdown');
   });
+});
+
+it('keeps the selected report in sync without a second version picker', () => {
+  const render = (activeReportMode:string,content:string) => renderToStaticMarkup(
+    React.createElement(MarkdownDualEditor, {
+      kind:'daily', period:'2026-12-28', activeReportMode,
+      initialDraft:{base:{body:'',ai:'私人复盘内容',sha:'sha'},text:'',conflict:false},
+      workReport:{path:'Daily/test.report.md',content}
+    }));
+  const empty=render('work_report','');
+  expect(empty).toContain('还没有生成工作汇报版');
+  expect(empty).not.toContain('私人复盘内容');
+  expect(empty).not.toContain('写个人反思');
+  expect(empty).not.toContain('并排对照');
+  const work=render('work_report','工作交付说明');
+  expect(work).toContain('工作交付说明');
+  expect(work).not.toContain('私人复盘内容');
+  expect(work).toContain('并排对照');
+  expect(work).not.toContain('aria-label="报告视图"');
+  expect(render('personal_review','工作交付说明')).not.toContain('工作交付说明');
+});
+
+it('renders controlled comparison before either or both versions exist with compact tools', () => {
+  const html = renderToStaticMarkup(React.createElement(MarkdownDualEditor, {
+    kind:'daily', period:'2026-12-28', activeReportMode:'personal_review', compareReports:true, compactReportTools:true,
+    initialDraft:{base:{body:'',ai:'私人复盘已生成',sha:'sha'},text:'',conflict:false},
+    workReport:{path:'Daily/test.report.md',content:''}
+  }));
+  expect(html).toContain('editorial-sheet dual-reports');
+  expect(html).toContain('私人复盘已生成');
+  expect(html).toContain('还没有生成工作汇报版');
+  expect(html).not.toContain('并排对照</button>');
+  expect(html).not.toContain('追问 AI');
+  expect(html).toContain('更多操作');
 });

@@ -81,7 +81,8 @@ describe('dashboard daily Bento workbench', () => {
   it('keeps header generation, import, navigation and long-content preview containers', () => {
     const html = renderToStaticMarkup(React.createElement(Dashboard));
     expect(html).toContain('日周月切换');
-    expect(html).toContain('导入微信记录');
+    expect(html).toContain('导入消息记录');
+    expect(html).not.toContain('导入微信记录');
     expect(html).toContain('采集今日数据');
     expect(html).toContain('复盘总结');
     expect(html.match(/class="preview"/g)).toHaveLength(2);

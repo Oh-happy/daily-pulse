@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, FileUp, MessageSquare, Trash2, Upload } from 'lucide-react';
+import { MESSAGE_IMPORT_PLATFORMS, MESSAGE_IMPORT_PLATFORM_LABELS } from '@shared/types';
 import type {
   CollectorsConfig,
+  MessageImportPlatform,
   WeChatImportPreviewResult,
   WeChatImportRecord,
   WeChatImportSourceType
@@ -24,22 +26,36 @@ export function WeChatImportPanel({
   onImported?: () => void;
 }) {
   const { settings, version, refresh } = useSpace();
-  const wechatEnabled = Boolean(settings['collectors.config'].wechat?.enabled);
+  const wechatEnabled = Boolean(settings['collectors.config']?.wechat?.enabled);
 
   const [targetDate, setTargetDate] = useState(defaultDate);
   const [chatName, setChatName] = useState('');
   const [forceDate, setForceDate] = useState(false);
+  const [platform, setPlatform] = useState<MessageImportPlatform>('unknown');
   const [sourceType, setSourceType] = useState<WeChatImportSourceType>('paste');
   const [fileName, setFileName] = useState('');
   const [rawText, setRawText] = useState('');
   const [dragging, setDragging] = useState(false);
-  const [preview, setPreview] = useState<WeChatImportPreviewResult | null>(null);
-  const [previewError, setPreviewError] = useState('');
-  const [previewing, setPreviewing] = useState(false);
+  const [previewResult, setPreviewResult] = useState<{ key: string; data?: WeChatImportPreviewResult; error?: string }>();
+  const [importing, setImporting] = useState(false);
   const [imports, setImports] = useState<WeChatImportRecord[]>([]);
   const [expandedId, setExpandedId] = useState('');
   const [importVersion, setImportVersion] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // An import must correspond to the exact current successful preview, including the chosen
+  // platform. Old previews cannot authorize a newly edited or re-labelled message.
+  const input = {
+    rawText, sourceType, platform,
+    ...(sourceType === 'file_drop' && fileName ? { fileName } : {}),
+    defaultDate: targetDate,
+    ...(chatName.trim() ? { chatName: chatName.trim() } : {}),
+    forceDate
+  };
+  const previewKey = JSON.stringify(input);
+  const currentPreview = previewResult?.key === previewKey ? previewResult : undefined;
+  const preview = currentPreview?.data;
+  const previewError = currentPreview?.error ?? '';
+  const previewing = !!rawText.trim() && !currentPreview;
 
   useEffect(() => {
     setTargetDate(defaultDate);
@@ -61,51 +77,31 @@ export function WeChatImportPanel({
 
   useEffect(() => {
     if (!rawText.trim()) {
-      setPreview(null);
-      setPreviewError('');
-      setPreviewing(false);
+      setPreviewResult(undefined);
       return;
     }
-
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setPreviewing(true);
-      setPreviewError('');
-      ipc(
-        api.wechat.previewImport({
-          rawText,
-          sourceType,
-          ...(sourceType === 'file_drop' && fileName ? { fileName } : {}),
-          defaultDate: targetDate,
-          ...(chatName.trim() ? { chatName: chatName.trim() } : {}),
-          forceDate
-        })
-      )
-        .then((res) => {
-          if (!cancelled) {
-            setPreview(res);
+      ipc(api.wechat.previewImport(input))
+        .then(res => {
+          if (cancelled) return;
+          if (res.platform !== platform) {
+            setPreviewResult({ key: previewKey, error: '当前预览未确认消息来源，请更新应用后重试。' });
+            return;
           }
+          setPreviewResult({ key: previewKey, data: res });
         })
-        .catch((err) => {
-          if (!cancelled) {
-            setPreview(null);
-            setPreviewError(err instanceof Error ? err.message : String(err));
-          }
-        })
-        .finally(() => {
-          if (!cancelled) setPreviewing(false);
+        .catch(err => {
+          if (!cancelled) setPreviewResult({ key: previewKey, error: err instanceof Error ? err.message : String(err) });
         });
     }, 300);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [rawText, sourceType, fileName, targetDate, chatName, forceDate]);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [previewKey]);
 
   async function loadDroppedFile(file: File) {
+    if (importing) return;
     if (!hasAllowedExtension(file.name)) {
-      notify('仅支持 .txt / .md / .json / .csv / .html / .htm 格式的微信导出文件');
+      notify('仅支持 .txt / .md / .json / .csv / .html / .htm 格式的文本导出文件');
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
@@ -129,26 +125,36 @@ export function WeChatImportPanel({
           目标日期
           <input
             type="date"
+            disabled={importing}
             value={targetDate}
             onChange={(e) => setTargetDate(e.target.value || defaultDate)}
           />
+        </label>
+        <label style={{ minWidth: 125, maxWidth: 180 }}>
+          消息来源
+          <select aria-label="消息来源" value={platform} disabled={importing}
+            onChange={e => setPlatform(e.target.value as MessageImportPlatform)}>
+            {MESSAGE_IMPORT_PLATFORMS.map(value => <option value={value} key={value}>{MESSAGE_IMPORT_PLATFORM_LABELS[value]}</option>)}
+          </select>
         </label>
         <label className="grow">
           会话 / 群聊名称（选填，留空自动识别）
           <input
             type="text"
             value={chatName}
+            disabled={importing}
             placeholder="例如：产品研发群"
             onChange={(e) => setChatName(e.target.value)}
           />
         </label>
-        <Toggle label="强制全部归属到上述目标日期" value={forceDate} set={setForceDate} />
+        <Toggle label="强制全部归属到上述目标日期" value={forceDate} set={value => { if (!importing) setForceDate(value); }} />
       </div>
 
+      <small>来源由你手动选择，未指定的记录标记为未知来源；不会自动读取聊天数据库或登录消息平台。</small>
       {!wechatEnabled && (
         <div className="notice row">
           <span className="grow">
-            记录可正常导入保存；如需纳入每日 AI 日报汇总，请启用「微信记录」采集器。
+            记录可正常导入保存；如需纳入每日 AI 日报汇总，请启用「消息记录」采集器。
           </span>
           <Action
             run={async () => {
@@ -158,13 +164,21 @@ export function WeChatImportPanel({
                 } as unknown as CollectorsConfig)
               );
               refresh();
-              notify('已启用微信记录采集');
+              notify('已启用消息记录采集');
             }}
           >
-            立即启用微信记录采集
+            立即启用消息记录采集
           </Action>
         </div>
       )}
+
+      <details>
+        <summary>消息记录怎么导入？（Mac / Windows）</summary>
+        <p>在微信、飞书、钉钉、企业微信等消息应用中复制需要保留的文字，粘贴到下方，或导入可读的通用文本文件。手动选择实际来源，核对日期和脱敏预览后，点击「确认导入」。</p>
+        <p>支持常见 TXT、Markdown、JSON、CSV 和 HTML 文本格式，不保证兼容各平台所有专有导出格式，也不支持聊天数据库或加密备份，图片和文件只处理文字占位符。</p>
+        <p>DailyPulse Mac 版内置微信分享测试，无需另装。用测试文字 DPTEST123 和一张无敏感信息的图片，在微信多选后点「合并转发 → 其他应用 → DailyPulse」。分享扩展只显示检测结果，不会导入记录。</p>
+        <p>Windows 版暂未接入系统分享。如果菜单里找不到分享扩展，请用上面的粘贴或文件导入方式。</p>
+      </details>
 
       <div
         className="composer stack"
@@ -192,11 +206,12 @@ export function WeChatImportPanel({
           <small className="grow">
             {sourceType === 'file_drop' && fileName
               ? `已加载文件：${fileName}（通过浏览器安全读取文本，不传递本地路径）`
-              : '直接粘贴微信电脑端「多选 → 复制」文本，或将导出文件拖入此处'}
+              : '复制聊天、群聊或邮件文字粘贴到此处，或拖入通用文本导出文件'}
           </small>
           <input
             ref={fileInputRef}
             type="file"
+            disabled={importing}
             accept=".txt,.md,.json,.csv,.html,.htm"
             style={{ display: 'none' }}
             onChange={(e) => {
@@ -205,19 +220,19 @@ export function WeChatImportPanel({
               e.target.value = '';
             }}
           />
-          <button type="button" onClick={() => fileInputRef.current?.click()}>
+          <button type="button" disabled={importing} onClick={() => fileInputRef.current?.click()}>
             <FileUp />
             选择导出文件
           </button>
           {rawText && (
             <button
               type="button"
+              disabled={importing}
               onClick={() => {
                 setRawText('');
                 setFileName('');
                 setSourceType('paste');
-                setPreview(null);
-                setPreviewError('');
+                setPreviewResult(undefined);
               }}
             >
               清空
@@ -226,8 +241,10 @@ export function WeChatImportPanel({
         </div>
         <textarea
           rows={5}
-          placeholder="例如：&#10;张三 2026-12-27 10:00:00&#10;明天上午评审方案&#10;&#10;支持 .txt / .md / .json / .csv / .html 拖拽或选择导入（落库前自动脱敏手机号/身份证/银行卡/Token）"
+          disabled={importing}
+          placeholder="例如：&#10;张三 2026-12-27 10:00:00&#10;明天上午评审方案&#10;&#10;支持常见 .txt / .md / .json / .csv / .html 文本拖拽或选择导入（落库前自动脱敏手机号/身份证/银行卡/Token）"
           value={rawText}
+          aria-label="消息记录文本"
           onChange={(e) => {
             setSourceType('paste');
             setFileName('');
@@ -241,35 +258,33 @@ export function WeChatImportPanel({
               : previewError
                 ? `预览失败：${previewError}`
                 : preview
-                  ? `已识别 ${preview.totalMessages} 条消息 · 会话：${preview.chats.join('、') || '未命名会话'}`
+                  ? `来源：${MESSAGE_IMPORT_PLATFORM_LABELS[preview.platform ?? 'unknown']} · 已识别 ${preview.totalMessages} 条消息 · 会话：${preview.chats.join('、') || '未命名会话'}`
                   : '支持多行消息、日期分隔行与 [图片]/[文件]/[链接] 占位符'}
           </small>
           <Action
             className="primary"
-            disabled={!rawText.trim() || previewing || Boolean(previewError)}
+            disabled={!preview || !preview.totalMessages || importing || previewing || Boolean(previewError)}
             run={async () => {
-              const saved = await ipc(
-                api.wechat.importPasted({
-                  rawText,
-                  sourceType,
-                  ...(sourceType === 'file_drop' && fileName ? { fileName } : {}),
-                  defaultDate: targetDate,
-                  ...(chatName.trim() ? { chatName: chatName.trim() } : {}),
-                  forceDate
-                })
-              );
-              setRawText('');
-              setFileName('');
-              setSourceType('paste');
-              setPreview(null);
-              setImportVersion((v) => v + 1);
-              refresh();
-              onImported?.();
-              notify(
-                saved.skippedDuplicates > 0
-                  ? `已导入 ${saved.imports.length} 组会话（${saved.totalMessages} 条消息），跳过 ${saved.skippedDuplicates} 组重复内容`
-                  : `已导入 ${saved.imports.length} 组会话（${saved.totalMessages} 条消息）`
-              );
+              if (!preview || !preview.totalMessages) return;
+              setImporting(true);
+              try {
+                const saved = await ipc(api.wechat.importPasted(input));
+                setRawText('');
+                setFileName('');
+                setSourceType('paste');
+                setPlatform('unknown');
+                setPreviewResult(undefined);
+                setImportVersion((v) => v + 1);
+                refresh();
+                onImported?.();
+                notify(
+                  saved.skippedDuplicates > 0
+                    ? `已导入 ${saved.imports.length} 组会话（${saved.totalMessages} 条消息），跳过 ${saved.skippedDuplicates} 组重复内容`
+                    : `已导入 ${saved.imports.length} 组会话（${saved.totalMessages} 条消息）`
+                );
+              } finally {
+                setImporting(false);
+              }
             }}
           >
             <Upload />
@@ -281,6 +296,7 @@ export function WeChatImportPanel({
       {preview && (
         <div className="stack" style={{ gap: 8 }}>
           <div className="row">
+            <em>来源：{MESSAGE_IMPORT_PLATFORM_LABELS[preview.platform ?? 'unknown']}</em>
             <em>识别总数：{preview.totalMessages} 条</em>
             {Object.entries(preview.dateDistribution)
               .sort(([a], [b]) => a.localeCompare(b))
@@ -311,15 +327,16 @@ export function WeChatImportPanel({
 
       <div className="stack" style={{ gap: 8 }}>
         <div className="row">
-          <h3>已导入微信记录（{targetDate} · {imports.length} 组）</h3>
+          <h3>已导入消息记录（{targetDate} · {imports.length} 组）</h3>
         </div>
-        {imports.length === 0 && <small>该日期暂无软件内导入的微信聊天记录。</small>}
+        {imports.length === 0 && <small>该日期暂无手动导入的消息记录。</small>}
         {imports.map((rec) => {
           const isOpen = expandedId === rec.id;
           return (
             <div key={rec.id} className="entry stack" style={{ gap: 6 }}>
               <div className="row">
                 <b>{rec.chatName}</b>
+                <em>{MESSAGE_IMPORT_PLATFORM_LABELS[rec.platform ?? 'wechat']}</em>
                 <em>{rec.sourceType === 'file_drop' ? '文件导入' : '粘贴导入'}</em>
                 <small>
                   {rec.messageCount} 条 · {stamp(rec.createdAt)}
@@ -340,7 +357,7 @@ export function WeChatImportPanel({
                       await ipc(api.wechat.deleteImport(rec.id));
                       setImportVersion((v) => v + 1);
                       refresh();
-                      notify('已删除微信导入记录');
+                      notify('已删除消息导入记录');
                     }
                   }}
                 >

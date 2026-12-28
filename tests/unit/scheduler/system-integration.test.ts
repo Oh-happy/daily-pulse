@@ -313,12 +313,14 @@ describe('System integration (AutoStart, Shortcuts, PowerMonitor, Tray) and Sche
     let autoStartEnabled = false;
     const onOpenMainWindow = vi.fn();
     const onOpenQuickNote = vi.fn();
+    const onPasteQuickNote = vi.fn();
     const onRunDailySummaryNow = vi.fn(async () => undefined);
     const onQuit = vi.fn();
 
     const trayManager = new TrayManager({
       onOpenMainWindow,
       onOpenQuickNote,
+      onPasteQuickNote,
       onRunDailySummaryNow,
       isAppTrackerPaused: () => paused,
       onToggleAppTrackerPaused: () => {
@@ -345,6 +347,10 @@ describe('System integration (AutoStart, Shortcuts, PowerMonitor, Tray) and Sche
 
     expect(findItem('打开 DailyPulse 主界面')).toBeDefined();
     expect(findItem('随手记（快速记录）')).toBeDefined();
+    expect(onPasteQuickNote).not.toHaveBeenCalled();
+    findItem('粘贴并新建随手记')?.click?.({} as Electron.MenuItem, undefined, {} as Electron.KeyboardEvent);
+    expect(onPasteQuickNote).toHaveBeenCalledTimes(1);
+    expect(onOpenQuickNote).not.toHaveBeenCalled();
     expect(findItem('立即生成今日日报')).toBeDefined();
     expect(findItem('暂停 App 活动追踪')).toBeDefined();
     expect(findItem('开机自启')).toMatchObject({ type: 'checkbox', checked: false });
@@ -385,6 +391,8 @@ describe('System integration (AutoStart, Shortcuts, PowerMonitor, Tray) and Sche
     const shortcutManager = new GlobalShortcutManager();
     const shortcutTrigger = vi.fn();
     shortcutManager.registerQuickNoteShortcut('CommandOrControl+Shift+N', shortcutTrigger);
+    const pasteManager = new GlobalShortcutManager();
+    const pasteTrigger = vi.fn();
     const watcher = new VaultWatcher(() => {});
     const onAutoStartChanged = vi.fn();
     const openQuickNoteWindow = vi.fn();
@@ -411,6 +419,10 @@ describe('System integration (AutoStart, Shortcuts, PowerMonitor, Tray) and Sche
         getQuickNoteShortcutStatus: () => shortcutManager.getStatus(),
         setQuickNoteShortcut: (shortcut) =>
           shortcutManager.registerQuickNoteShortcut(shortcut, shortcutTrigger),
+        getQuickNotePasteShortcutStatus: () => pasteManager.getStatus(),
+        setQuickNotePasteShortcut: (shortcut) => shortcut.trim()
+          ? pasteManager.registerQuickNoteShortcut(shortcut, pasteTrigger) : pasteManager.clearRegistration(),
+        takeQuickNotePaste: () => null,
         onAutoStartChanged
       });
 
@@ -502,6 +514,28 @@ describe('System integration (AutoStart, Shortcuts, PowerMonitor, Tray) and Sche
         expect(setShortcutConflict.data.registered).toBe(false);
         expect(setShortcutConflict.data.error).toContain('已恢复');
       }
+
+      const pasteShortcut = 'CommandOrControl+Alt+Shift+N';
+      expect(await invokeHandler(IPC_CHANNELS.SYSTEM_TAKE_QUICK_NOTE_PASTE)).toEqual({ ok: true, data: null });
+      expect(pasteTrigger).not.toHaveBeenCalled();
+      expect(await invokeHandler(IPC_CHANNELS.SYSTEM_SET_QUICK_NOTE_PASTE_SHORTCUT, pasteShortcut)).toEqual({
+        ok: true, data: { shortcut: pasteShortcut, registered: true }
+      });
+      expect(pasteTrigger).not.toHaveBeenCalled();
+      electronMock.shortcuts.get(pasteShortcut)?.();
+      expect(pasteTrigger).toHaveBeenCalledTimes(1);
+      const busyPasteShortcut = 'CommandOrControl+Shift+Z';
+      const rejectedPaste = await invokeHandler<{ registered: boolean }>(
+        IPC_CHANNELS.SYSTEM_SET_QUICK_NOTE_PASTE_SHORTCUT, busyPasteShortcut
+      );
+      expect(rejectedPaste).toMatchObject({ ok: true, data: { registered: false } });
+      expect((await settingsRepo.getAll())['system.config'].quickNotePasteShortcut).toBe(pasteShortcut);
+      expect(await invokeHandler(IPC_CHANNELS.SYSTEM_SET_QUICK_NOTE_PASTE_SHORTCUT, '')).toEqual({
+        ok: true, data: { shortcut: '', registered: false }
+      });
+      expect(electronMock.shortcuts.has(pasteShortcut)).toBe(false);
+      expect(electronMock.shortcuts.has('CommandOrControl+Alt+Q')).toBe(true);
+      expect((await settingsRepo.getAll())['system.config'].quickNotePasteShortcut).toBe('');
 
       // Partial system.config update merges cleanly and preserves quickNoteShortcut
       const partialUpdate = await invokeHandler<{

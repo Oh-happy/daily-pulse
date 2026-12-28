@@ -1,3 +1,4 @@
+import { isPersonalLocalReview } from '@shared/work-report';
 import {randomUUID} from 'node:crypto'
 import {type JobRunRecord,type NotesChangedEvent,type MobileWsEvent,type QuickNoteCategory,type SummaryKind,ERROR_CODES,sanitizeSensitiveText} from '@shared/types'
 import type {AppUsageRepository} from '../storage/repositories/app-usage.repo'
@@ -16,6 +17,7 @@ export interface MobileServices {
  vaultManager:VaultManager; vaultGitSync:VaultGitSyncService; collectorRegistry:CollectorRegistry
  cloud:()=>FeishuWorkspaceService|undefined
  onNotesChanged:(event:NotesChangedEvent)=>void
+ assertRoadmapShareable?:()=>string|void
 }
 type Body=Record<string,unknown>
 function check(value:unknown):asserts value {if(!value)throw new HttpError(400,'INVALID_INPUT')}
@@ -41,9 +43,19 @@ const road='Plans/roadmap.md'
 export class MobileRoutes{
  private running=new Set<string>()
  constructor(private s:MobileServices,private emit:(event:MobileWsEvent)=>void){}
+ private checkShareableRoadmap(expectedScope?:string|void){
+ try{
+ const scope=this.s.assertRoadmapShareable?.()
+ if(expectedScope!==undefined&&scope!==expectedScope)throw new Error()
+ return scope
+ }
+ catch{throw new HttpError(403,ERROR_CODES.WORKDESK_PRIVATE_VAULT)}
+ }
  private async roadmap(){
+ const scope=this.checkShareableRoadmap()
  if(this.s.cloud())throw new HttpError(409,'LOCAL_VAULT_REQUIRED')
  const file=await this.s.vaultManager.readRawFile(road)
+ this.checkShareableRoadmap(scope)
  const content=file?.content??''
  return {content,sha256:file?.sha256??computeSha256(''),exists:!!file,groups:groups(content),tasks:tasks(content)}
  }
@@ -55,6 +67,7 @@ export class MobileRoutes{
  return {aiContent,userContent,revisionId,sha256:computeSha256(JSON.stringify([revisionId,aiContent,userContent]))}
  }
  const doc=await this.s.vaultManager.readDocument(kind,key)
+ if(isPersonalLocalReview(doc?.raw))throw new HttpError(403,ERROR_CODES.WORKDESK_PRIVATE_VAULT)
  return doc&&{aiContent:doc.aiContent,userContent:doc.userContent,sha256:doc.sha256,revisionId:null}
  }
  private async write(load:()=>Promise<unknown>,save:()=>Promise<void>){
@@ -138,10 +151,15 @@ export class MobileRoutes{
  if(route==='PUT /roadmap'){
  const sha=expected(b),text=b.content;check(typeof text==='string')
  return this.write(()=>this.roadmap(),async()=>{
+ const scope=this.checkShareableRoadmap()
  const current=await this.roadmap()
  if(current.sha256!==sha)throw new HttpError(409,'MARKDOWN_CONFLICT',current)
  if(sanitizeSensitiveText(current.content)!==current.content)throw new HttpError(403,'REDACTED_READ_ONLY')
- await s.vaultManager.writeRawFile(road,text,sha,{exclusiveCreate:!current.exists})
+ this.checkShareableRoadmap(scope)
+ await s.vaultManager.writeRawFile(road,text,sha,{
+ exclusiveCreate:!current.exists,expectedVaultPath:s.vaultManager.getVaultStatus().vaultPath??undefined,
+ checkWriteScope:()=>{this.checkShareableRoadmap(scope)}
+ })
  })
  }
  if(route==='GET /milestones')return s.growthRepo.list(q.has('month')?{periodKey:period(q.get('month'),'monthly')}:{status:'accepted'}).filter(i=>i.status!=='dismissed')

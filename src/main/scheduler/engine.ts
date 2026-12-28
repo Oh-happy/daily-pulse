@@ -480,6 +480,11 @@ export class SchedulerEngine {
     return Promise.resolve(this.repo.listRuns(normalizedFilter));
   }
 
+  async deleteRun(runId: string): Promise<boolean> {
+    if (typeof runId !== 'string' || !runId.trim()) throw new AppError(ERROR_CODES.INVALID_INPUT, '请选择运行记录');
+    return this.repo.deleteRun(runId.trim());
+  }
+
   getRunDetail(runId: string): Promise<JobRunRecord | null> {
     if (typeof runId !== 'string' || runId.trim().length === 0) {
       return Promise.reject(new AppError(ERROR_CODES.INVALID_INPUT, 'runId 必须为非空字符串。'));

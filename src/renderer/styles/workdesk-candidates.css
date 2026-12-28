@@ -1,0 +1,45 @@
+.workdesk-auto-candidates { display:grid; gap:10px; border:1px solid var(--line); border-radius:12px; padding:14px; min-width:0; }
+.workdesk-auto-candidates h2 { margin:0 0 3px; display:flex; align-items:center; gap:7px; }
+.workdesk-auto-candidates h2 svg { color:var(--accent); }
+.workdesk-candidate-heading,.workdesk-candidate-controls,.workdesk-candidate-count { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.workdesk-candidate-controls { align-items:flex-end; }
+.workdesk-candidate-controls label { flex:0 1 220px; }
+.workdesk-candidate-controls input { box-sizing:border-box; }
+.workdesk-candidate-list { display:grid; gap:0; max-height:min(38vh,350px); overflow:auto; overscroll-behavior:contain; padding-inline-end:3px; border-top:1px solid var(--line); }
+.workdesk-candidate-item { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); }
+.workdesk-candidate-info { min-width:0; display:grid; gap:5px; }
+.workdesk-candidate-meta { display:block; overflow-wrap:anywhere; }
+.workdesk-candidate-badge { display:inline-block; border:1px solid var(--line); border-radius:5px; padding:0 5px; font-size:11px; font-weight:600; color:var(--text); }
+.workdesk-candidate-badge[data-kind='timed'] { border-color:#b88a4f; color:#946025; background:#b88a4f16; }
+.workdesk-candidate-badge[data-kind='event'] { border-color:#6f8eb6; color:#446ba0; background:#6f8eb616; }
+:root[data-theme='dark'] .workdesk-candidate-badge[data-kind='timed'] { color:#e9bb6d; }
+:root[data-theme='dark'] .workdesk-candidate-badge[data-kind='event'] { color:#a9c5f5; }
+@media(prefers-color-scheme:dark) {
+  :root:not([data-theme='light']) .workdesk-candidate-badge[data-kind='timed'] { color:#e9bb6d; }
+  :root:not([data-theme='light']) .workdesk-candidate-badge[data-kind='event'] { color:#a9c5f5; }
+}
+.workdesk-candidate-title { overflow-wrap:anywhere; }
+.workdesk-candidate-time { display:flex; gap:5px; align-items:center; }
+.workdesk-candidate-time svg { width:14px;height:14px; }
+.workdesk-candidate-actions { display:flex; gap:7px; justify-content:flex-end; flex-wrap:wrap; }
+.workdesk-candidate-actions button { min-height:34px; }
+.workdesk-candidate-pages { display:flex; justify-content:flex-end; align-items:center; gap:7px; }
+.workdesk-candidate-empty { color:var(--muted); margin:0; }
+.workdesk-candidate-review { display:grid; gap:11px; min-width:0; }
+.workdesk-candidate-review > .notice { margin:0; overflow-wrap:anywhere; }
+.workdesk-candidate-review > .notice p { margin:3px 0; }
+.workdesk-candidate-review fieldset { margin:0; padding:0; border:0; border-radius:0; box-shadow:none; }
+.workdesk-candidate-review :is(input,select,textarea) { box-sizing:border-box; }
+.workdesk-candidate-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr)); gap:8px; }
+.workdesk-candidate-review .workdesk-task-form { min-width:0; }
+@media(max-width:680px) {
+  .workdesk-candidate-list { max-height:min(34vh,300px); }
+  .workdesk-candidate-item { grid-template-columns:minmax(0,1fr); gap:7px; }
+  .workdesk-candidate-controls label { flex:1 1 100%; }
+  .workdesk-candidate-controls > button { align-self:flex-start; }
+  .detail-dialog:has(.workdesk-candidate-review) { width:calc(100vw - 16px); max-height:92vh; }
+  .detail-dialog:has(.workdesk-candidate-review) .detail-inner { padding:0 14px 14px; }
+}
+.workdesk-candidate-source { display:grid; gap:10px; min-width:0; }
+.workdesk-candidate-source :is(p,h3,pre,.notice) { margin:0; overflow-wrap:anywhere; }
+.workdesk-candidate-source pre { white-space:pre-wrap; user-select:text; padding:10px; border-radius:8px; background:var(--rail); max-height:60vh; overflow:auto; font-family:inherit; }

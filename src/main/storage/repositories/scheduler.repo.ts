@@ -379,8 +379,21 @@ export class SchedulerRepository {
     return this.getRunDetail(runId);
   }
 
+  // detail_json normally holds an object. JSON null marks an erased run.
+  // Leave the scheduling key for hasRunForPeriod, including across restarts.
+  async deleteRun(id: string): Promise<boolean> {
+    const changed = this.db.transaction(() => {
+      this.db.run(`UPDATE job_runs SET detail_json='null', summary_text=NULL, error_message=NULL,
+        error_stack=NULL, retry_of_run_id=NULL, finished_at=NULL, duration_ms=NULL
+        WHERE id=? AND status <> 'running' AND detail_json <> 'null'`, [id]);
+      return this.db.get<{ n: number }>('SELECT changes() AS n')?.n === 1;
+    });
+    if (changed) await this.db.persist();
+    return changed;
+  }
+
   listRuns(filter?: ListJobRunsFilter): JobRunRecord[] {
-    const clauses: string[] = [];
+    const clauses: string[] = ["r.detail_json <> 'null'"];
     const params: unknown[] = [];
 
     if (filter?.jobId) {
@@ -409,7 +422,7 @@ export class SchedulerRepository {
   }
 
   getRunDetail(runId: string): JobRunRecord | null {
-    const row = this.db.get<JobRunRow>(`${RUN_SELECT_SQL} WHERE r.id = ?`, [runId]);
+    const row = this.db.get<JobRunRow>(`${RUN_SELECT_SQL} WHERE r.id = ? AND r.detail_json <> 'null'`, [runId]);
     return row ? toJobRunRecord(row) : null;
   }
 

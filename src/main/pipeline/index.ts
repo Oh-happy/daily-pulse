@@ -20,3 +20,6 @@ export type {
   MonthlyContextOutput,
   ParsedCandidateMilestone
 } from './context-builder';
+export { YearlyPipeline } from './yearly.pipeline';
+export type { YearlyPipelineDeps } from './yearly.pipeline';
+export { WeeklyPipeline } from './weekly.pipeline';

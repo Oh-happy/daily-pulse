@@ -6,6 +6,7 @@ import { formatSafeError, type AutoStartStatus } from '@shared/types';
 export interface TrayManagerDependencies {
   onOpenMainWindow: () => void;
   onOpenQuickNote: () => void;
+  onPasteQuickNote?: () => void;
   onRunDailySummaryNow: () => Promise<unknown> | unknown;
   isAppTrackerEnabled?: () => boolean;
   isAppTrackerPaused: () => boolean;
@@ -112,6 +113,10 @@ export class TrayManager {
       {
         type: 'separator'
       },
+      ...(this.deps.onPasteQuickNote ? [{
+        label: '粘贴并新建随手记',
+        click: () => this.deps.onPasteQuickNote?.()
+      }, { type: 'separator' as const }] : []),
       {
         label: '立即生成今日日报',
         click: () => {

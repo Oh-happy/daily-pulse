@@ -182,7 +182,8 @@ export function createMainWindow(options?: { showOnReady?: boolean }): BrowserWi
 }
 
 const QUICK_NOTE_WIDTH = 480;
-const QUICK_NOTE_HEIGHT = 320;
+// Keep the caption, capture controls and default save actions visible in the quick window.
+const QUICK_NOTE_HEIGHT = 440;
 
 export function positionQuickNoteWindow(win: BrowserWindow): void {
   const cursorPoint = screen.getCursorScreenPoint();

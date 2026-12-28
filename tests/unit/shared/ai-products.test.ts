@@ -20,7 +20,7 @@ describe('mainstream AI presets and product detection', () => {
 
   it('enables every local source for legacy defaults and covers all listed products', () => {
     expect(Object.keys(AI_SESSION_LOCAL_SOURCES)).toEqual([
-      'orca', 'claudeCode', 'codex', 'cursor', 'workbuddy', 'trae', 'windsurf',
+      'orca', 'claudeCode', 'codex', 'antigravity', 'cursor', 'workbuddy', 'trae', 'windsurf',
       'qwenCode', 'geminiCli', 'opencode', 'doubao', 'qianwen', 'chatgpt', 'claudeDesktop'
     ]);
     expect(Object.values(AI_SESSION_LOCAL_SOURCES).every(Boolean)).toBe(true);
@@ -29,7 +29,7 @@ describe('mainstream AI presets and product detection', () => {
       ['Moonshot Kimi', 'kimi'], ['深度求索', 'deepseek'], ['智谱清言', 'zhipu'],
       ['文小言', 'wenxin'], ['秘塔 AI', 'metaso'], ['ChatGPT', 'chatgpt'],
       ['Claude Desktop', 'claude'], ['Trae', 'trae'], ['Windsurf', 'windsurf'],
-      ['Antigravity', 'orca'], ['Perplexity', 'perplexity'], ['NotebookLM', 'notebooklm'],
+      ['Antigravity', 'antigravity'], ['agy.exe', 'antigravity'], ['Perplexity', 'perplexity'], ['NotebookLM', 'notebooklm'],
       ['Gemini', 'gemini'], ['GitHub Copilot', 'copilot'], ['Qwen Code', 'qwenCode'],
       ['Gemini CLI', 'geminiCli'], ['OpenCode', 'opencode']
     ] as const) expect(detectAiProduct(appName)?.id).toBe(id);

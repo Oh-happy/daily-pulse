@@ -1,4 +1,4 @@
-import { workReportPath } from '@shared/work-report';
+import { isPersonalLocalReview, markPersonalLocalReview, WORKDESK_LOCAL_REPORT_MARKER, workReportPath } from '@shared/work-report';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +34,15 @@ export class VaultError extends AppError {
   constructor(code: string, message: string, details?: unknown) {
     super(code, message, details);
     this.name = 'VaultError';
+  }
+}
+
+/** A renamed local-only work report must never become an ordinary dual-zone document. */
+function assertOrdinaryDocument(raw: string | null): void {
+  const text = raw?.replace(/^\uFEFF/, '');
+  if (text?.startsWith(WORKDESK_LOCAL_REPORT_MARKER)) {
+    throw new VaultError(ERROR_CODES.WORKDESK_PRIVATE_VAULT,
+      '该文件为仅本地的工作台汇报，不能作为普通复盘读取或改写。请恢复原工作汇报文件名。');
   }
 }
 
@@ -137,7 +146,8 @@ async function atomicWriteFile(
   filePath: string,
   content: string,
   beforeRename?: () => (() => void) | void,
-  exclusive = false
+  exclusive = false,
+  beforeFallbackCreate?: () => void
 ): Promise<{ mtimeMs: number }> {
   const dir = path.dirname(filePath);
   await fs.promises.mkdir(dir, { recursive: true });
@@ -160,6 +170,7 @@ async function atomicWriteFile(
           throw error;
         }
         // Without hard links, wx still prevents overwriting a concurrent creator.
+        beforeFallbackCreate?.();
         await fs.promises.writeFile(filePath, content, { encoding: 'utf8', flag: 'wx' });
       }
       await fs.promises.unlink(tmpPath).catch(() => undefined);
@@ -190,12 +201,20 @@ function formatBackupTimestamp(date: Date = new Date()): string {
   return date.toISOString().replace(/[:.]/g, '-');
 }
 
+export interface RoadmapCommittedEvent {
+  vaultPath: string;
+  previous: string | null;
+  content: string;
+  sha256: string;
+}
+
 export type SelfWriteHandler = (relativePath: string, sha256: string) => (() => void) | void;
 
 export class VaultManager {
   private readonly getVaultPath: () => string | null;
   private readonly fileLocks = new Map<string, Promise<void>>();
   private onSelfWrite?: SelfWriteHandler;
+  private onRoadmapCommitted?: (event: RoadmapCommittedEvent) => void;
 
   constructor(
     getVaultPath: () => string | null,
@@ -208,6 +227,10 @@ export class VaultManager {
 
   setOnSelfWrite(handler?: SelfWriteHandler): void {
     this.onSelfWrite = handler;
+  }
+
+  setOnRoadmapCommitted(handler?: (event: RoadmapCommittedEvent) => void): void {
+    this.onRoadmapCommitted = handler;
   }
 
   private normalizeLockKey(filePath: string): string {
@@ -482,6 +505,7 @@ export class VaultManager {
       return null;
     }
     const raw = await fs.promises.readFile(filePath, 'utf8');
+    assertOrdinaryDocument(raw);
     return parseDualZoneMarkdown(raw);
   }
 
@@ -489,22 +513,36 @@ export class VaultManager {
     kind: 'daily' | 'weekly' | 'monthly',
     periodKey: string,
     aiMarkdown: string,
-    expectedSha256?: string | null
+    expectedSha256?: string | null,
+    options?: { expectedVaultPath?: string; checkWriteScope?: () => void; localOnly?: boolean }
   ): Promise<{
     filePath: string;
     relativePath: string;
     strategy: DualZoneReplaceResult['strategy'];
     sha256: string;
+    localOnly?: true;
   }> {
+    const assertScope = () => {
+      options?.checkWriteScope?.();
+      const current = this.getVaultStatus().vaultPath;
+      if (options?.expectedVaultPath !== undefined &&
+          (!current || path.resolve(current) !== options.expectedVaultPath))
+        throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT, '知识库已切换，请重试。');
+    };
+    assertScope();
     this.requireExistingVaultPath();
     const relativePath = normalizeSlashes(this.getRelativePath(kind, periodKey));
     const filePath = this.resolveSafePath(relativePath);
 
     return this.withFileLock(filePath, async () => {
+      assertScope();
       await this.ensureVaultStructure();
+      assertScope();
       const existingRaw = fs.existsSync(filePath)
         ? await fs.promises.readFile(filePath, 'utf8')
         : null;
+      assertOrdinaryDocument(existingRaw);
+      assertOrdinaryDocument(aiMarkdown);
 
       if (expectedSha256 !== undefined &&
           expectedSha256 !== (existingRaw === null ? null : computeSha256(existingRaw))) {
@@ -521,12 +559,18 @@ export class VaultManager {
         throw error;
       }
 
+      const localOnly = options?.localOnly || isPersonalLocalReview(existingRaw);
+      if (localOnly) result.content = markPersonalLocalReview(result.content);
       const sha256 = computeSha256(result.content);
       const { mtimeMs } = await atomicWriteFile(
         filePath,
         result.content,
-        () => this.onSelfWrite?.(relativePath, sha256),
-        expectedSha256 === null
+        () => {
+          assertScope();
+          return this.onSelfWrite?.(relativePath, sha256);
+        },
+        expectedSha256 === null,
+        assertScope
       );
       this.onCommitted?.({ relativePath, sha256, mtimeMs });
 
@@ -534,16 +578,26 @@ export class VaultManager {
         filePath,
         relativePath,
         strategy: result.strategy,
+        ...(localOnly && { localOnly: true }),
         sha256
       };
     });
   }
 
-  async writeWorkReport(kind: 'daily' | 'weekly' | 'monthly', periodKey: string, content: string) {
-    this.getRelativePath(kind, periodKey); // Validate the period before constructing the sibling path.
+  async writeWorkReport(kind: 'daily' | 'weekly' | 'monthly' | 'yearly' | 'quarterly', periodKey: string, content: string,
+    options?: { expectedVaultPath?: string; checkWriteScope?: () => void }) {
+    if (kind === 'yearly') {
+      if (!/^[1-9]\d{3}$/.test(periodKey))
+        throw new VaultError(ERROR_CODES.INVALID_PERIOD_KEY, '无效的年度汇报年份。');
+    } else if (kind === 'quarterly') {
+      if (!/^[1-9]\d{3}-Q[1-4]$/.test(periodKey))
+        throw new VaultError(ERROR_CODES.INVALID_PERIOD_KEY, '无效的季度汇报期间。');
+    } else {
+      this.getRelativePath(kind, periodKey); // Validate before constructing the sibling path.
+    }
     const relativePath = workReportPath(kind, periodKey);
     const filePath = this.resolveSafePath(relativePath);
-    await this.writeRawFile(relativePath, content);
+    await this.writeRawFile(relativePath, content, undefined, options);
     return { relativePath, filePath };
   }
 
@@ -562,6 +616,7 @@ export class VaultManager {
       let existingRaw: string;
       if (fs.existsSync(filePath)) {
         existingRaw = await fs.promises.readFile(filePath, 'utf8');
+        assertOrdinaryDocument(existingRaw);
         const currentSha256 = computeSha256(existingRaw);
         if (expectedSha256 !== undefined && currentSha256 !== expectedSha256) {
           throw new VaultError(
@@ -589,6 +644,7 @@ export class VaultManager {
         existingRaw = replaceAiZone(null, '', { kind, periodKey }).content;
       }
 
+      assertOrdinaryDocument(userMarkdown);
       const nextContent = replaceUserZone(existingRaw, userMarkdown);
       const sha256 = computeSha256(nextContent);
       const { mtimeMs } = await atomicWriteFile(filePath, nextContent, () =>
@@ -621,9 +677,11 @@ export class VaultManager {
     relativePath: string,
     content: string,
     expectedSha256?: string,
-    options?: { exclusiveCreate?: boolean; expectedVaultPath?: string }
+    options?: { exclusiveCreate?: boolean; expectedVaultPath?: string; checkWriteScope?: () => void },
+    origin?: 'workdesk'
   ): Promise<{ sha256: string; mtimeMs: number }> {
     const checkVault = () => {
+      options?.checkWriteScope?.();
       const current = this.getVaultPath()?.trim();
       if (options?.expectedVaultPath !== undefined &&
           (!current || path.resolve(current) !== options.expectedVaultPath))
@@ -633,6 +691,12 @@ export class VaultManager {
     this.requireExistingVaultPath();
     const normalizedRel = normalizeSlashes(relativePath);
     const filePath = this.resolveSafePath(normalizedRel);
+    const initialVault = this.requireVaultPath();
+    const observer = normalizedRel === 'Plans/roadmap.md' && origin !== 'workdesk' ? this.onRoadmapCommitted : undefined;
+    const announceRoadmapCommit = (previous: string | null, sha256: string) => {
+      try { observer?.({ vaultPath: initialVault, previous, content, sha256 }); }
+      catch { /* A secondary observer cannot turn a committed write into a reported failure. */ }
+    };
 
     return this.withFileLock(filePath, async () => {
       checkVault();
@@ -647,7 +711,8 @@ export class VaultManager {
         const sha256 = computeSha256(content);
         try {
           const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
-            beforeRename(sha256), true);
+            beforeRename(sha256), true, checkVault);
+          announceRoadmapCommit(null, sha256);
           this.onCommitted?.({ relativePath: normalizedRel, sha256, mtimeMs });
           return { sha256, mtimeMs };
         } catch (error) {
@@ -656,8 +721,16 @@ export class VaultManager {
             'Markdown file already exists: ' + normalizedRel, { relativePath: normalizedRel });
         }
       }
-      if (fs.existsSync(filePath)) {
-        const existingRaw = await fs.promises.readFile(filePath, 'utf8');
+      let previous: string | null = null;
+      const validateExpected = (existingRaw: string | null) => {
+        if (existingRaw === null) {
+          if (expectedSha256 !== undefined) {
+            throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT,
+              'Markdown file no longer exists: ' + normalizedRel,
+              { relativePath: normalizedRel, currentSha256: null, currentContent: null });
+          }
+          return;
+        }
         const currentSha256 = computeSha256(existingRaw);
         if (expectedSha256 !== undefined && currentSha256 !== expectedSha256) {
           throw new VaultError(
@@ -670,23 +743,24 @@ export class VaultManager {
             }
           );
         }
-      } else if (expectedSha256 !== undefined) {
-        throw new VaultError(
-          ERROR_CODES.MARKDOWN_CONFLICT,
-          `Markdown file no longer exists: ${normalizedRel}`,
-          {
-            relativePath: normalizedRel,
-            currentSha256: null,
-            currentContent: null
-          }
-        );
-      }
+      };
+      if (fs.existsSync(filePath)) previous = await fs.promises.readFile(filePath, 'utf8');
+      validateExpected(previous);
 
       checkVault();
       const sha256 = computeSha256(content);
-      const { mtimeMs } = await atomicWriteFile(filePath, content, () =>
-        beforeRename(sha256)
-      );
+      const { mtimeMs } = await atomicWriteFile(filePath, content, () => {
+        if (expectedSha256 !== undefined) {
+          // Recheck immediately before rename: asynchronous temporary-file writes
+          // must not make an earlier compare-and-swap stale.
+          let latest: string | null = null;
+          try { latest = fs.readFileSync(filePath, 'utf8'); }
+          catch (error) { if (getFsErrorCode(error) !== 'ENOENT') throw error; }
+          validateExpected(latest);
+        }
+        return beforeRename(sha256);
+      });
+      announceRoadmapCommit(previous, sha256);
       this.onCommitted?.({ relativePath: normalizedRel, sha256, mtimeMs });
 
       return { sha256, mtimeMs };

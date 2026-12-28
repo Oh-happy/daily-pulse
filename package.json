@@ -72,6 +72,7 @@
       "out/renderer/**/*",
       "out/mobile/**/*",
       "package.json",
+      "!node_modules/@libsql/**/*",
       "node_modules/sql.js/dist/sql-wasm.js",
       "node_modules/sql.js/dist/sql-wasm.wasm",
       "!node_modules/sql.js/dist/*.zip",
@@ -152,6 +153,7 @@
   },
   "dependencies": {
     "croner": "^11.2.1",
+    "libsql": "0.5.29",
     "sql.js": "^1.12.0"
   },
   "devDependencies": {

@@ -54,6 +54,9 @@ import { MemoDrawer } from './components/MemoDrawer';
 import { GlobalSearchModal } from './components/GlobalSearch';
 import { ensurePipelineProgressSubscription } from './lib/pipeline-progress-store';
 import { validDate } from './lib/roadmap';
+import type { WorkdeskTodoTarget } from './lib/workdesk-tasks';
+import type { WorkdeskReminderNotice } from '@shared/types/workdesk';
+import { WorkdeskReminderBanner } from './components/WorkdeskReminderBanner';
 
 class Boundary extends Component<{ children: ReactNode }> {
   state = { broken: false };
@@ -338,7 +341,7 @@ function Desktop() {
   useEffect(() => {
     try { localStorage.setItem('dailyPulse.sidebar.mode', rail); } catch { /* Session only. */ }
   }, [rail]);
-  const [todoTarget, setTodoTarget] = useState<{ date?: string; index?: number; token: number }>();
+  const [todoTarget, setTodoTarget] = useState<{ date?: string; index?: number; token: number; workdesk?: WorkdeskTodoTarget }>();
   const [reviewTarget, setReviewTarget] = useState<{
     period?: string;
     query?: string;
@@ -353,6 +356,7 @@ function Desktop() {
   const [goalsTarget, setGoalsTarget] = useState<{ goalId?: string; token: number }>();
   const [chat, openChat] = useState<ChatTarget>();
   const [memoOpen, setMemoOpen] = useState(false);
+  const [taskReminders, setTaskReminders] = useState<WorkdeskReminderNotice[]>([]);
   const pendingBrowserUrl = useRef<string>();
   useEffect(() => {
     if (page === BROWSER_PAGE_INDEX && pendingBrowserUrl.current) {
@@ -432,6 +436,8 @@ function Desktop() {
       clearReviewSessions();
       openChat(undefined);
       setMemoOpen(false);
+      setTaskReminders([]);
+      setTodoTarget(undefined);
     }
     lastWorkspace.current = workspace;
   }, [workspace]);
@@ -459,6 +465,19 @@ function Desktop() {
       .catch(() => {});
     return off;
   }, [ready]);
+  useEffect(() => {
+    // Subscribe while Desktop is bootstrapping as well; catch-up notifications
+    // may arrive before the asynchronous workspace/settings reads finish.
+    const offReminders = api.workdesk?.onReminder?.(notices => {
+      setTaskReminders(previous => [...new Map([...previous, ...notices].map(item => [
+        ('eventId' in item ? 'event:' + item.eventId : 'task:' + item.planId) + ':' + item.triggerAt, item
+      ])).values()].slice(-30));
+      refresh();
+    });
+    const offOpen = api.workdesk?.onOpenTask?.(planId => openWorkdeskTodo({ view: 'tasks', planId }));
+    const offEvent = api.workdesk?.onOpenEvent?.(eventId => openWorkdeskTodo({ view: 'tasks', kind: 'event', eventId }));
+    return () => { offReminders?.(); offOpen?.(); offEvent?.(); };
+  }, [page, workspace, refresh]);
   const next = jobs
     .filter((j) => j.enabled && j.nextRunAt)
     .map((j) => Date.parse(j.nextRunAt!))
@@ -507,6 +526,15 @@ function Desktop() {
       setPage(TODO_PAGE_INDEX);
       document.querySelector('main')?.scrollTo(0, 0);
     }
+  }
+  function openWorkdeskTodo(target: WorkdeskTodoTarget) {
+    if (page !== TODO_PAGE_INDEX && !canLeave()) return false;
+    setTodoTarget({ token: ++todoTokenRef.current, workdesk: target });
+    if (page !== TODO_PAGE_INDEX) {
+      setPage(TODO_PAGE_INDEX);
+      document.querySelector('main')?.scrollTo(0, 0);
+    }
+    return true;
   }
   function openReport(period?: string, query?: string) {
     if (page !== REVIEW_PAGE_INDEX && !canLeave()) return;
@@ -580,6 +608,7 @@ function Desktop() {
         refresh,
         go,
         openTodo,
+        openWorkdeskTodo,
         openDaily,
         openMonthly,
         openGoals,
@@ -668,7 +697,7 @@ function Desktop() {
                       ? ai.profiles.find((p) => p.id === ai.activeProfileId)
                       : undefined;
                   if (activeProfile) {
-                    return activeProfile.name;
+                    return activeProfile.name + (activeProfile.provider === 'cli' && activeProfile.cli.model?.trim() ? ` · ${activeProfile.cli.model.trim()}` : '');
                   }
                   if (ai.activeProvider === 'magpie') {
                     return 'Magpie · ' + (ai.magpie.selectedModel || '本机');
@@ -682,7 +711,7 @@ function Desktop() {
                   if (ai.activeProvider === 'api') {
                     return ai.api.vendor + ' API';
                   }
-                  return ai.cli.tool + ' CLI';
+                  return ai.cli.tool + ' CLI' + (ai.cli.model?.trim() ? ` · ${ai.cli.model.trim()}` : '');
                 })()}
               </small>
               <small>{next ? '下次任务 · ' + formatCountdown(next - time) : '暂无计划任务'}</small>
@@ -761,6 +790,9 @@ function Desktop() {
             </Action>}
           </header>
           <div className="content">
+            <WorkdeskReminderBanner notices={taskReminders} open={target => {
+              if (openWorkdeskTodo(target)) setTaskReminders([]);
+            }} dismiss={() => setTaskReminders([])} />
             {storageMode === 'feishu' && !vault.feishuReady && (
               <div className="notice row">纯飞书基底尚未配置完成，请前往系统设置完成知识库与存储基底配置。
                 <Action run={storageSettings}>前往设置</Action>
@@ -777,14 +809,14 @@ function Desktop() {
               </div>
             )}
             <Boundary key={page === SETTINGS_PAGE_INDEX ? page : storageMode + page}>
-              {page === TODO_PAGE_INDEX && storageMode === 'feishu' ? (
-                <><h1>未来计划</h1><TableToolbar archive={false} /><FeishuPlansBoard /></>
-              ) : page === TODO_PAGE_INDEX ? (
+              {page === TODO_PAGE_INDEX ? (
                 <TodoPage
-                  key={vault.vaultPath}
+                  key={workspace}
                   initialDate={todoTarget?.date}
                   focusIndex={todoTarget?.index}
                   focusToken={todoTarget?.token}
+                  target={todoTarget?.workdesk}
+                  remoteTasks={storageMode === 'feishu' ? <><h1>未来计划</h1><TableToolbar archive={false} /><FeishuPlansBoard /></> : undefined}
                 />
               ) : page === REVIEW_PAGE_INDEX ? (
                 <ReviewPage

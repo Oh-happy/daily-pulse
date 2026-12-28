@@ -118,6 +118,12 @@ export class GlobalShortcutManager {
     }
   }
 
+  clearRegistration(): ShortcutRegistrationResult {
+    this.unregisterCurrent();
+    this.lastResult = null;
+    return this.getStatus();
+  }
+
   unregisterAll(): void {
     this.currentShortcut = null;
     this.currentCallback = null;

@@ -1,3 +1,19 @@
+import { WorkdeskTaskService } from './workdesk/tasks';
+import { assertWorkdeskDatabaseOutsideVault, assertWorkdeskVaultShareable } from './workdesk/share-policy';
+import { resolveWorkdeskWorkspace } from './workdesk/workspace';
+import {
+  completedTaskEvidence, isPrivateMaterialOrigin, materialSourceId, personalMiscEvidence,
+  projectReportMaterialEvidence, readReportSnapshots, scopedNoteEvidence, scopedSnapshotEvidence,
+  type ReportSnapshotRow, type ReportNoteRow, type ReportMaterialEvidence
+} from './workdesk/report-candidates';
+import { AiWorkSummaryCache, SqlMaterialOrganizationCache, collectAiReportEvidence } from './workdesk/ai-report-evidence';
+import { MaterialPolicyRepository } from './storage/repositories/material-policy.repo';
+import { createMaterialPermissionResolver } from '@shared/material-policy';
+import { materialContentFingerprint } from './workdesk/material-freshness';
+import { parseReadingMarkdown, READING_PATH } from '@shared/reading';
+import { parseGoalsMarkdown } from '../renderer/lib/goals';
+import { tasks as roadmapTasks } from '../renderer/lib/roadmap';
+import { formatMaterialsPreview, previewWorkdeskMaterials, readRoadmapForModel } from './workdesk/materials';
 import { MobileBridgeServer, safeRun } from './mobile-bridge';
 import { InAppBrowserManager } from './browser';
 import { readLocalDocument } from './browser/document-reader';
@@ -21,13 +37,13 @@ import { GitCollector } from './collectors/git.collector';
 import { NotesCollector } from './collectors/notes.collector';
 import { CollectorRegistry } from './collectors/registry';
 import { WeeklyPipeline } from './pipeline/weekly.pipeline';
-import { DailyPipeline, MonthlyPipeline } from './pipeline';
+import { DailyPipeline, MonthlyPipeline, YearlyPipeline } from './pipeline';
 import { CollectorRepository } from './storage/repositories/collector.repo';
 import { AppUsageRepository } from './storage/repositories/app-usage.repo';
 import { trackerConfig, pluginConfig } from './ipc/collector.ipc';
 import fs from 'node:fs';
 import path from 'node:path';
-import { app, BrowserWindow, powerMonitor } from 'electron';
+import { app, BrowserWindow, clipboard, Notification, powerMonitor } from 'electron';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
@@ -35,9 +51,13 @@ import {
   ERROR_CODES,
   formatSafeError,
   sanitizeSensitiveText,
-  type NotesChangedEvent
+  type NotesChangedEvent,
+  type ShortcutRegistrationResult,
+  type WorkdeskChange,
+  type WorkdeskMaterialsInput
 } from '@shared/types';
 import { registerIpcHandlers, unregisterIpcHandlers } from './ipc';
+import { normalizeQuickNotePasteShortcut, QuickNotePasteQueue, sameQuickNoteShortcut } from './system/quick-note-paste';
 import { summarizeArticle } from './ipc/reading.ipc';
 import {
   VaultGitSyncService,
@@ -58,6 +78,7 @@ import {
   SettingsRepository,
   SummaryRepository,
   WeChatImportsRepository,
+  WorkdeskRepository,
   createElectronSafeStorageAdapter,
   resolveSqlJsWasmPath,
   resolveStartupDataLocation
@@ -86,7 +107,9 @@ let quickNoteWindow: BrowserWindow | null = null;
 let database: DailyPulseDatabase | null = null;
 let vaultWatcher: VaultWatcher | null = null;
 let schedulerEngine: SchedulerEngine | null = null;
+let workdeskTaskService: WorkdeskTaskService | null = null;
 let shortcutManager: GlobalShortcutManager | null = null;
+const quickNotePaste = new QuickNotePasteQueue();
 let powerMonitorService: PowerMonitorService | null = null;
 let trayManager: TrayManager | null = null;
 let isQuitting = false;
@@ -252,10 +275,13 @@ function cleanupResources(): void {
   if (schedulerEngine) {
     void schedulerEngine.stop();
   }
+  workdeskTaskService?.stop();
+  workdeskTaskService = null;
   void mobileBridge?.stop();
   appTracker?.stop();
   powerMonitorService?.stop();
   shortcutManager?.unregisterAll();
+  quickNotePaste.clear();
   trayManager?.destroy();
   unregisterIpcHandlers();
   vaultWatcher?.stop();
@@ -460,7 +486,10 @@ if (!startupAborted && !smokeFinished) {
           isSmokeTest
         });
         const databasePath = startupLocation.databasePath;
-        database = await DailyPulseDatabase.open({ filePath: databasePath });
+        database = await DailyPulseDatabase.open({
+          filePath: databasePath,
+          engine: isSmokeTest && !process.argv.includes('--native-sqlite') ? 'wasm' : 'native'
+        });
 
         const settingsRepo = new SettingsRepository(database);
         cachedSettingsRepo = settingsRepo;
@@ -477,6 +506,7 @@ if (!startupAborted && !smokeFinished) {
           ensureGitIgnore: ensureVaultGitIgnore
         });
         const notesRepo = new NotesRepository(database);
+        const workdeskRepo = new WorkdeskRepository(database);
         const wechatImportsRepo = new WeChatImportsRepository(database);
         const schedulerRepo = new SchedulerRepository(database);
         const appUsageRepo = new AppUsageRepository(database);
@@ -484,7 +514,12 @@ if (!startupAborted && !smokeFinished) {
         const growthRepo = new GrowthRepository(database);
         const secretStore = new SecretStore(database, createElectronSafeStorageAdapter());
 
+        const assertVaultShareable = (vaultPath: string | null, mode: 'git' | 'cloud' | 'mobile') => {
+          assertWorkdeskVaultShareable(workdeskRepo, vaultPath, mode !== 'mobile');
+          if (mode === 'git') assertWorkdeskDatabaseOutsideVault(databasePath, vaultPath);
+        };
         const vaultGitSync = new VaultGitSyncService(settingsRepo, secretStore, {
+          assertVaultShareable: vaultPath => assertVaultShareable(vaultPath, 'git'),
           onStatusChanged(status) {
             mobileBridge?.broadcast({ type: 'vaultSync:statusChanged', payload: { state: status.state, lastSyncAt: status.lastSyncAt } });
             if (mainWindow && !mainWindow.isDestroyed())
@@ -509,6 +544,177 @@ if (!startupAborted && !smokeFinished) {
               mainWindow.webContents.send(IPC_CHANNELS.MARKDOWN_FILE_CHANGED, event);
             }
           }
+        );
+
+        const emitWorkdeskChange = (change: WorkdeskChange) => {
+          for (const win of new Set([mainWindow, quickNoteWindow])) {
+            if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+              win.webContents.send(IPC_CHANNELS.WORKDESK_CHANGED, change);
+            }
+          }
+        };
+        const workdeskWorkspace = () => resolveWorkdeskWorkspace(settingsRepo, vaultManager);
+        const workdeskTasks = new WorkdeskTaskService(workdeskRepo, {
+          settingsRepo, vaultManager,
+          onChange: () => emitWorkdeskChange({ kind: 'tasks' }),
+          onReminder: (notices) => {
+            let inAppDelivered = false;
+            const win = mainWindow;
+            if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && !win.webContents.isLoading()) {
+              try {
+                win.webContents.send(IPC_CHANNELS.WORKDESK_REMINDER, notices);
+                inAppDelivered = true;
+              } catch { /* fall back to the OS notification */ }
+            }
+            if (!Notification.isSupported()) return inAppDelivered;
+            const scopeAtNotify = workdeskWorkspace().id;
+            // Lock-screen OS banners must not contain private task titles, contacts or meeting contents.
+            const eventCount = notices.filter(notice => 'eventId' in notice).length;
+            const taskCount = notices.length - eventCount;
+            const counts = [taskCount ? `${taskCount} 项待办` : '', eventCount ? `${eventCount} 场会议` : ''].filter(Boolean).join('、');
+            const notification = new Notification({ title: 'DailyPulse · 提醒', body: `有 ${counts} 需要关注。打开 DailyPulse 查看。` });
+            notification.on('click', () => {
+              if (workdeskWorkspace().id !== scopeAtNotify) return;
+              showMainWindow(settingsRepo);
+              const target = mainWindow;
+              if (notices.length === 1 && target && !target.isDestroyed()) {
+                const notice = notices[0];
+                const send = () => {
+                  if (!target.isDestroyed() && workdeskWorkspace().id === scopeAtNotify) {
+                    if ('eventId' in notice) target.webContents.send(IPC_CHANNELS.WORKDESK_OPEN_EVENT, notice.eventId);
+                    else target.webContents.send(IPC_CHANNELS.WORKDESK_OPEN_TASK, notice.planId);
+                  }
+                };
+                if (target.webContents.isLoading()) target.webContents.once('did-finish-load', send);
+                else send();
+              }
+            });
+            if (inAppDelivered) {
+              try { notification.show(); } catch { /* in-app accepted */ }
+              return true;
+            }
+            return new Promise<boolean>(resolve => {
+              const timeout = setTimeout(() => resolve(false), 5000);
+              const finish = (shown: boolean) => { clearTimeout(timeout); resolve(shown); };
+              notification.once('show', () => finish(true));
+              notification.once('failed', () => finish(false));
+              try { notification.show(); } catch { finish(false); }
+            });
+          }
+        });
+        workdeskTaskService = workdeskTasks;
+        const reportDb = database;
+        const materialPolicies = new MaterialPolicyRepository(reportDb);
+        const currentMaterialContentRevision = () => {
+          const scope = workdeskWorkspace();
+          const config = settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']);
+          return materialContentFingerprint({ epoch: reportDb.materialContentRevision, workspaceId: scope.id,
+            vaultPath: scope.vaultPath ?? null, mode: config.storageMode ?? 'local',
+            gitEnabled: config.gitSync?.enabled, aiConfig: aiRouter.getAiConfig() });
+        };
+
+        const workdeskMaterials = async (input: WorkdeskMaterialsInput) => {
+          const scope = workdeskWorkspace();
+          const mode = settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']).storageMode ?? 'local';
+          const policy = materialPolicies.get(scope.id);
+          const contentRevision = currentMaterialContentRevision();
+          const audience = input.audience;
+          const data = await previewWorkdeskMaterials(
+            workdeskRepo, scope.canWriteTasks ? vaultManager : undefined, scope.id, input
+          );
+          if (audience !== 'local') {
+            const evidence: ReportMaterialEvidence[] = [];
+            const allow = createMaterialPermissionResolver(policy);
+            const warnings: string[] = [];
+            if (input.suggestions && mode !== 'feishu' && vaultManager.getVaultStatus().exists) {
+              const selectedSnapshots = reportDb.all<ReportSnapshotRow>(
+                "SELECT target_date,collector_id,payload_json FROM collector_snapshots WHERE target_date BETWEEN ? AND ? AND collector_id IN ('git','ics','feishu','wecom','app_tracker','ai_sessions') ORDER BY target_date DESC,collector_id",
+                [input.fromDate, input.toDate]);
+              const snapshots = readReportSnapshots(selectedSnapshots, scope.id);
+              if (snapshots.length < selectedSnapshots.length)
+                warnings.push('其他工作区、旧版无工作区标记或不可读的采集快照未使用；可在当前工作区重新采集。');
+              evidence.push(...scopedSnapshotEvidence(snapshots, []));
+              const aiCache = new AiWorkSummaryCache(reportDb, scope.id);
+              evidence.push(...collectAiReportEvidence(snapshots, audience, aiCache, (source, identity, projectIdentity) =>
+                allow({ source, audience, sourceId: materialSourceId(source, identity),
+                  projectSourceId: projectIdentity ? materialSourceId(source, projectIdentity, 'project') : undefined }) !== 'deny'));
+              if (scope.canWriteTasks) {
+                // Unknown original records, private messages and source tags should not
+                // leak via a derived title. Only scoped notes with an explicit material tag
+                // can enter the report as notes; no global legacy quick_notes are read.
+                const origins = reportDb.all<Pick<ReportNoteRow, 'id' | 'source' | 'tags_json'> & { state: string }>(
+                  'SELECT id,source,tags_json,state FROM workdesk_records WHERE workspace_id=?', [scope.id]);
+                const originById = new Map(origins.map(row => [row.id, row]));
+                const events = workdeskRepo.listEvents(scope.id);
+                const metadata = workdeskRepo.listTaskMeta(scope.id);
+                const unsafeOrigins = new Set<string>();
+                for (const row of [...events, ...metadata]) {
+                  if (!row.sourceRecordId) continue;
+                  const origin = originById.get(row.sourceRecordId);
+                  if (!origin || origin.state === 'trash' || isPrivateMaterialOrigin(origin.source, origin.tags_json))
+                    unsafeOrigins.add(row.sourceRecordId);
+                }
+                evidence.push(...scopedSnapshotEvidence([], events.filter(event =>
+                  !event.sourceRecordId || !unsafeOrigins.has(event.sourceRecordId))));
+                const notes = reportDb.all<ReportNoteRow>(
+                  "SELECT id,note_date,content,source,tags_json FROM workdesk_records WHERE workspace_id=? AND note_date BETWEEN ? AND ? AND state<>'trash' AND category='memo'",
+                  [scope.id, input.fromDate, input.toDate]);
+                evidence.push(...scopedNoteEvidence(notes, audience));
+                const [roadmap, goals, reading] = await Promise.all([
+                  vaultManager.readRawFile('Plans/roadmap.md'), vaultManager.readRawFile('Plans/goals.md'),
+                  policy.sources.reading[audience] !== 'deny' ? vaultManager.readRawFile(READING_PATH) : undefined
+                ]);
+                evidence.push(...completedTaskEvidence(roadmapTasks(roadmap?.content ?? ''), metadata,
+                  parseGoalsMarkdown(goals?.content ?? ''), unsafeOrigins, policy, audience, input.fromDate, input.toDate));
+                // Existing habit scores are global settings, not evidence belonging to a vault.
+                // Do not silently attribute one workspace's old history to another.
+                if (policy.sources.reading[audience] !== 'deny') {
+                  evidence.push(...personalMiscEvidence(parseReadingMarkdown(reading?.content ?? ''), undefined));
+                }
+                if (policy.sources.habit[audience] !== 'deny') {
+                  if (Object.keys(settingsRepo.getSection('habits.config', DEFAULT_APP_SETTINGS['habits.config']).scores ?? {}).length)
+                    warnings.push('旧版每日状态评分未绑定工作区，暂不用于复盘。');
+                }
+                warnings.push('随手记需要「工作素材」或「个人复盘」标签；不读取聊天原文、原始附件或未归属此工作区的旧随手记。');
+              } else {
+                warnings.push('当前工作区不是独立本地工作区，私有待办、目标、会议和随手记未纳入。');
+              }
+            }
+            const projection = projectReportMaterialEvidence(data.items, evidence, audience, policy, input);
+            data.items = input.suggestions ? projection.items : projection.items.filter(row => row.permission === 'auto_select');
+            if (input.suggestions) data.candidates = projection.candidates;
+            // Do not expose blocked entries from a source that has already been denied.
+            data.blocked = data.blocked?.filter(row => allow({ source: 'outcome', audience,
+              sourceId: materialSourceId('outcome', row.id) }) !== 'deny');
+            data.excludedByPolicy = projection.excludedByPolicy;
+            data.warnings = warnings;
+            Object.assign(data, formatMaterialsPreview(input, data.items));
+            assertMaterialPolicy(scope.id, policy.revision, contentRevision);
+          }
+          const currentScope = workdeskWorkspace();
+          const currentMode = settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']).storageMode ?? 'local';
+          if (currentScope.id !== scope.id || currentScope.canWriteTasks !== scope.canWriteTasks || currentMode !== mode) {
+            throw new AppError(ERROR_CODES.INVALID_INPUT, '工作区已切换，请刷新后重试。');
+          }
+          return { ...data, workspaceId: scope.id, ...(audience === 'local' ? {} : { policyRevision: policy.revision, contentRevision }) };
+        };
+        const assertMaterialPolicy = (workspaceId: string, revision: number, contentRevision?: string) => {
+          if (workdeskWorkspace().id !== workspaceId || materialPolicies.get(workspaceId).revision !== revision ||
+              !contentRevision || currentMaterialContentRevision() !== contentRevision)
+            throw new AppError(ERROR_CODES.INVALID_INPUT, '素材、授权、模型配置或工作区已变化，请重新选择。');
+        };
+        const workdeskPrivatePlanIds = () => new Set(workdeskRepo.listPrivateTaskIds());
+        const workdeskPrivatePlanSnapshot = () => {
+          const { id } = workdeskWorkspace();
+          return {
+            workspaceId: id,
+            planIds: workdeskPrivatePlanIds(),
+            expectedPlanIds: new Set(workdeskRepo.listTaskMeta(id).map(meta => meta.planId))
+          };
+        };
+        const modelRoadmap = () => readRoadmapForModel(
+          () => vaultManager.readRawFile('Plans/roadmap.md').then(file => file?.content ?? null),
+          workdeskPrivatePlanSnapshot
         );
 
         let initialVaultConfig = settingsRepo.getSection(
@@ -561,6 +767,32 @@ if (!startupAborted && !smokeFinished) {
 
         const shortcuts = new GlobalShortcutManager();
         shortcutManager = shortcuts;
+        const pasteShortcuts = new GlobalShortcutManager();
+        const pasteAndOpen = () => {
+          // This callback is only called by a user-triggered OS shortcut or tray menu.
+          quickNotePaste.enqueue(workdeskWorkspace().id, () => clipboard.readText());
+          showQuickNoteWindow();
+          const win = quickNoteWindow;
+          if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+            // Notify only the target window; the payload is delivered once through guarded IPC.
+            win.webContents.send(IPC_CHANNELS.SYSTEM_QUICK_NOTE_PASTE_AVAILABLE);
+          }
+        };
+        const registerPasteShortcut = (shortcut: string): ShortcutRegistrationResult => {
+          const normalized = normalizeQuickNotePasteShortcut(shortcut);
+          const fallback = '也可用托盘「粘贴并新建随手记」。';
+          if (normalized === null) return { shortcut, registered: false, error: '请选择带修饰键的有效组合键。' + fallback };
+          if (!normalized) {
+            quickNotePaste.clear();
+            return pasteShortcuts.clearRegistration();
+          }
+          const quickNote = shortcuts.getCurrentShortcut();
+          if (quickNote && sameQuickNoteShortcut(quickNote, normalized, process.platform)) {
+            return { shortcut: normalized, registered: false, error: '与随手记快捷键冲突。' + fallback };
+          }
+          const status = pasteShortcuts.registerQuickNoteShortcut(normalized, pasteAndOpen);
+          return status.registered ? status : { ...status, error: (status.error ?? '快捷键注册失败。') + ' ' + fallback };
+        };
 
         const initialSystemConfig = settingsRepo.getSection(
           'system.config',
@@ -577,6 +809,7 @@ if (!startupAborted && !smokeFinished) {
               sanitizeSensitiveText(shortcutResult.error ?? 'Unknown error')
             );
           }
+          if (initialSystemConfig.quickNotePasteShortcut) registerPasteShortcut(initialSystemConfig.quickNotePasteShortcut);
         }
 
         const tracker = new AppTrackerService(
@@ -594,7 +827,7 @@ if (!startupAborted && !smokeFinished) {
         const todoCollector = new TodoCollector(secretStore);
 
         const collectorRegistry = new CollectorRegistry(new CollectorRepository(database), (id) =>
-          pluginConfig(settingsRepo, id)
+          pluginConfig(settingsRepo, id), 30_000, () => workdeskWorkspace().id
         )
           .register(new GitCollector())
           .register(new AiSessionsCollector())
@@ -639,6 +872,7 @@ if (!startupAborted && !smokeFinished) {
           settingsRepo, secretStore, new FeishuDocMappingsRepository(database), vaultManager
         );
         const dailyPipeline = new DailyPipeline({
+          workdeskMaterials, assertMaterialPolicy, workdeskPrivatePlanSnapshot,
           feishuWorkspace,
           vaultGitSync,
           collectorRegistry,
@@ -654,6 +888,7 @@ if (!startupAborted && !smokeFinished) {
         });
 
         const monthlyPipeline = new MonthlyPipeline({
+          workdeskMaterials, assertMaterialPolicy, workdeskPrivatePlanSnapshot,
           feishuWorkspace,
           vaultGitSync,
           aiRouter,
@@ -674,7 +909,8 @@ if (!startupAborted && !smokeFinished) {
                 aiRouter,
                 notesRepo,
                 collectorRegistry,
-                vaultManager,
+                vaultManager, settingsRepo,
+                workdeskMaterials, assertMaterialPolicy, workdeskPrivatePlanSnapshot,
                 onNotesChanged: (event) => {
                   mobileBridge?.broadcast({ type: 'notes:changed', payload: event });
                   for (const win of BrowserWindow.getAllWindows()) {
@@ -748,6 +984,7 @@ if (!startupAborted && !smokeFinished) {
         const tray = new TrayManager({
           onOpenMainWindow: () => showMainWindow(settingsRepo),
           onOpenQuickNote: () => showQuickNoteWindow(),
+          onPasteQuickNote: pasteAndOpen,
           onRunDailySummaryNow: async () => {
             await engine.runNow(BUILTIN_DAILY_SUMMARY_JOB_ID);
           },
@@ -774,6 +1011,7 @@ if (!startupAborted && !smokeFinished) {
           onResumeOrUnlock: (event) => tracker.resume(event),
           resumeDelayMs: 5_000,
           onResumeCatchUp: async () => {
+            await workdeskTasks.checkReminders().catch(() => undefined);
             await engine.checkAndRunCatchUps();
           }
         });
@@ -786,6 +1024,11 @@ if (!startupAborted && !smokeFinished) {
         mobileBridge = new MobileBridgeServer(new MobileDevicesRepository(database), {
           notesRepo, growthRepo, summaryRepo, appUsageRepo, schedulerEngine: engine,
           dailyPipeline, monthlyPipeline, vaultManager, vaultGitSync, collectorRegistry,
+          assertRoadmapShareable: () => {
+            const scope = workdeskWorkspace();
+            assertVaultShareable(scope.vaultPath, 'mobile');
+            return scope.id;
+          },
           cloud: () => settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']).storageMode === 'feishu'
             ? feishuWorkspace : undefined,
           onNotesChanged: broadcastNotesChanged
@@ -796,6 +1039,10 @@ if (!startupAborted && !smokeFinished) {
         }
 
         registerIpcHandlers({
+          workdesk: {
+            repo: workdeskRepo, tasks: workdeskTasks, materialPolicies, previewMaterials: workdeskMaterials, privatePlanIds: workdeskPrivatePlanIds, assertVaultShareable, modelRoadmap, onChange: emitWorkdeskChange,
+            isTrustedSender: sender => [mainWindow, quickNoteWindow].some(win => win && !win.isDestroyed() && win.webContents === sender)
+          },
           getBrowserManager: () => ensureBrowserManager(),
           mobileBridge,
           feishuWorkspaceService: feishuWorkspace,
@@ -804,7 +1051,8 @@ if (!startupAborted && !smokeFinished) {
           aiRouter,
           dailyPipeline,
           monthlyPipeline,
-          weeklyPipeline: new WeeklyPipeline({ aiRouter, vaultManager, appUsageRepo, notesRepo, settingsRepo, onProgress: emitPipelineProgress }),
+          weeklyPipeline: new WeeklyPipeline({ aiRouter, vaultManager, appUsageRepo, notesRepo, settingsRepo, workdeskMaterials, assertMaterialPolicy, workdeskPrivatePlanSnapshot, onProgress: emitPipelineProgress }),
+          yearlyPipeline: new YearlyPipeline({ aiRouter, vaultManager, settingsRepo, workdeskMaterials, assertMaterialPolicy, organizationCache: new SqlMaterialOrganizationCache(database), onProgress: emitPipelineProgress }),
           summaryRepo,
           growthRepo,
           databasePath,
@@ -833,8 +1081,21 @@ if (!startupAborted && !smokeFinished) {
           openQuickNoteWindow: () => showQuickNoteWindow(),
           hideQuickNoteWindow: () => hideQuickNoteWindow(),
           getQuickNoteShortcutStatus: () => shortcuts.getStatus(),
-          setQuickNoteShortcut: (shortcut) =>
-            shortcuts.registerQuickNoteShortcut(shortcut, () => toggleQuickNoteWindow()),
+          setQuickNoteShortcut: (shortcut) => {
+            const pasteShortcut = pasteShortcuts.getCurrentShortcut();
+            if (pasteShortcut && sameQuickNoteShortcut(pasteShortcut, shortcut, process.platform)) {
+              return { shortcut, registered: false, error: '与粘贴并新建快捷键冲突。' };
+            }
+            return shortcuts.registerQuickNoteShortcut(shortcut, () => toggleQuickNoteWindow());
+          },
+          getQuickNotePasteShortcutStatus: () => pasteShortcuts.getStatus(),
+          setQuickNotePasteShortcut: registerPasteShortcut,
+          takeQuickNotePaste: (event) => {
+            const win = quickNoteWindow;
+            if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+                !event.senderFrame || event.senderFrame !== win.webContents.mainFrame) return null;
+            return quickNotePaste.take(workdeskWorkspace().id);
+          },
           onCollectorsUpdated: () => tray.refreshMenu(),
           onAutoStartChanged: () => tray.refreshMenu(),
           onNotesChanged: broadcastNotesChanged,
@@ -852,6 +1113,10 @@ if (!startupAborted && !smokeFinished) {
         }
         const startHidden = isHiddenStartup() && initialSystemConfig.minimizeToTray;
         const win = ensureMainWindow(settingsRepo, { showOnReady: !startHidden && !isSmokeTest });
+        if (!isSmokeTest) {
+          workdeskTasks.start();
+          void workdeskRepo.purgeExpired(workdeskWorkspace().id).catch(() => undefined);
+        }
 
         deepLinkCoordinator?.attachServices({
           notesRepo,
@@ -940,7 +1205,9 @@ if (!startupAborted && !smokeFinished) {
                 schedulerJobCount = jobs && jobs.ok && Array.isArray(jobs.data) ? jobs.data.length : 0;
               }
               const rootText = (document.getElementById('root')?.innerText || '').trim();
-              const rootRendered = rootText.includes('DailyPulse') && !rootText.includes('暂时无法显示此视图');
+              const rootRendered = Boolean(document.querySelector('#root main header .header-search-btn')) &&
+                Boolean(document.querySelector('#root main .content')?.textContent?.trim()) &&
+                !rootText.includes('暂时无法显示此视图');
               return { hasDailyPulseBridge: hasBridge, systemInfoOk, settingsOk, schedulerJobCount, rootRendered };
             })()`)) as typeof probe;
               if (

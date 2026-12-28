@@ -1,0 +1,7 @@
+.workdesk-manual-preview { background: var(--rail); border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 8px; min-width: 0; }
+.workdesk-manual-preview header { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.workdesk-manual-preview fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; min-width: 0; padding: 8px; display: grid; gap: 6px; }
+.workdesk-manual-preview legend, .workdesk-manual-preview small { color: var(--muted); }
+.workdesk-manual-preview :is(label, input, select) { min-width: 0; }
+.workdesk-manual-preview :is(input, select):not([type='checkbox']) { max-width: 100%; }
+.workdesk-manual-title { grid-column: 1 / -1; }

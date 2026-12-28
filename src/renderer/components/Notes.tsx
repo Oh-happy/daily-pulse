@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pin, PenLine, Trash2, X } from 'lucide-react';
-import type { QuickNote, QuickNoteCategory } from '@shared/types';
+import type { QuickNote, QuickNoteCategory, QuickNotePastePayload } from '@shared/types';
 import { segmentNoteText } from '@shared/types/browser';
+import { workspaceKey } from '../lib/review-context';
+import { WorkdeskCaptureForm, hasWorkdeskCaptureDraft } from './WorkdeskCaptureForm';
 import { Action, api, ipc, mod, notify, report, stamp, useRead, useSpace } from './ui';
 const names = { memo: '备忘', pitfall: '踩坑', idea: '灵感', plan: '计划' };
 const hide = () => ipc(api.system.hideQuickNoteWindow());
@@ -124,16 +126,68 @@ function Composer({
   );
 }
 export function QuickNoteModal() {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [scope, setScope] = useState<string>();
+  const [paste, setPaste] = useState<{ scope: string; seq: number; payload: QuickNotePastePayload }>();
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  async function close() {
+    const current = scopeRef.current;
+    if (current && hasWorkdeskCaptureDraft(current) &&
+        !confirm('这条记录还未保存。隐藏后可继续编辑本次会话的草稿，确定关闭？')) return;
+    await hide();
+  }
+  useEffect(() => {
+    let active = true;
+    let sequence = 0;
+    const focus = async () => {
+      const seq = ++sequence;
+      try {
+        const [settings, vault] = await Promise.all([
+          ipc(api.settings.getAll()), ipc(api.markdown.getVaultStatus())
+        ]);
+        if (!active || seq !== sequence) return;
+        document.documentElement.dataset.theme = settings['system.config'].theme;
+        const currentScope = 'window:' + workspaceKey(vault.vaultPath, settings['vault.config']);
+        setScope(currentScope);
+        requestAnimationFrame(() => input.current?.focus());
+        // A normal focus does not read the clipboard. IPC only takes a pending user-triggered snapshot.
+        const payload = await ipc(api.system.takeQuickNotePaste());
+        if (active && payload) setPaste(previous => previous && previous.seq > seq ? previous : { scope: currentScope, seq, payload });
+      } catch (error) { if (active) report(error); }
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        void close().catch(report);
+      }
+    };
+    const unlisten = api.system.onQuickNotePaste(() => { void focus(); });
+    void focus();
+    window.addEventListener('focus', focus);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      active = false;
+      unlisten();
+      window.removeEventListener('focus', focus);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
   return (
-    <div className="floating">
+    <div className="floating workdesk-floating-capture">
       <div className="row drag">
         <PenLine />
         <h2>随手记</h2>
-        <Action run={hide}>
+        <Action run={close}>
           <X /> Esc
         </Action>
       </div>
-      <Composer floating done={() => {}} />
+      {scope ? <WorkdeskCaptureForm key={scope} draftKey={scope} inputRef={input} compact
+        incomingPaste={paste?.scope === scope ? paste : undefined} onPasteReceived={seq => setPaste(previous => previous?.seq === seq ? undefined : previous)}
+        onSaved={continuous => { if (!continuous) return hide(); }}
+        placeholder={'记录想法、进展或遇到的问题…  ' + mod + '+Enter 存收集箱，Esc 隐藏'}
+        onLegacySave={async value => { await ipc(api.notes.create(value)); return true; }} />
+        : <small role="status">正在读取工作区…</small>}
     </div>
   );
 }

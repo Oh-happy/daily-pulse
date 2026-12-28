@@ -321,6 +321,7 @@ export class ApiProvider {
     const signal = combineSignals(REQUEST_TIMEOUT_MS, request.signal);
 
     try {
+      request.beforeSend?.();
       if (creds.vendor === 'anthropic') {
         const res = await this.fetchNoRedirect(buildAnthropicEndpoint(baseUrl, '/messages'), {
           method: 'POST',
@@ -462,6 +463,7 @@ export class ApiProvider {
       });
 
       if (creds.vendor === 'ollama' && res.status === 404) {
+        request.beforeSend?.();
         const nativeRes = await this.fetchNoRedirect(`${baseUrl}/api/chat`, {
           method: 'POST',
           headers,

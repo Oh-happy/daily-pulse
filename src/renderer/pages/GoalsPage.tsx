@@ -1,6 +1,6 @@
-import { TaskOverview, useReviewDays } from '../components/TaskOverview';
+import { GoalPlans, type GoalPlanDraft } from '../components/GoalPlans';
 import { scrubSensitiveText } from '@shared/web-safety';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Calendar,
   CheckCircle2,
@@ -16,7 +16,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { api, Tabs, canLeave, failure, ipc, notify, report, useSpace } from '../components/ui';
+import { api, failure, ipc, notify, report, useRead, useSpace } from '../components/ui';
 import { joinVaultPath } from '../lib/editor-state';
 import {
   GOAL_HORIZON_HEADINGS,
@@ -31,13 +31,45 @@ import {
   summarizeGoals,
   type GoalHorizon,
   type GoalItem,
+  type GoalPlan,
   type GoalStatus,
   type GoalStep
 } from '../lib/goals';
 import { IpcClientError } from '../lib/ipc-client';
 import { weeklyGoalValues } from '../lib/week-quick-add';
+import { createGoalTaskProgress, legacyGoalProgress, makePlan, type GoalTaskProgress } from '../lib/goal-task-links';
+import { useWorkdeskRevision } from '../lib/workdesk-task-client';
+import type { WorkdeskEvent } from '@shared/types/workdesk';
+import { tasks, type RoadmapTask } from '../lib/roadmap';
 
 const GOALS_RELATIVE_PATH = 'Plans/goals.md';
+const TASKS_RELATIVE_PATH = 'Plans/roadmap.md';
+
+type ActivePlanDraft = GoalPlanDraft & { goalId: string; previousTitle?: string; sha?: string };
+
+function useLinkedTodos(available: boolean, vaultPath: string | null, version: number) {
+  const [state, setState] = useState<{ tasks: RoadmapTask[]; ready: boolean; error?: string }>({ tasks: [], ready: false });
+  useEffect(() => {
+    if (!available) return;
+    let active = true;
+    let sequence = 0;
+    async function read() {
+      const token = ++sequence;
+      try {
+        const file = await ipc(api.markdown.readRawFile(TASKS_RELATIVE_PATH));
+        if (active && token === sequence) setState({ tasks: tasks(file?.content ?? ''), ready: true });
+      } catch (error) {
+        if (active && token === sequence) setState({ tasks: [], ready: false, error: failure(error) });
+      }
+    }
+    void read();
+    const unsubscribe = api.markdown.onFileChanged(event => {
+      if (event.relativePath.replaceAll('\\', '/') === TASKS_RELATIVE_PATH) void read();
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [available, vaultPath, version]);
+  return available ? state : { tasks: [], ready: false };
+}
 
 type GoalFilter = 'all' | GoalHorizon | 'completed' | 'paused';
 
@@ -225,16 +257,16 @@ function GoalModal({
               onChange={(e) => setMotivation(e.target.value)}
             />
           </label>
-          <label>
-            关键步骤（可选，每行一条）
+          {(!editingGoal || editingGoal.steps.length > 0) && <label>
+            {editingGoal ? '历史步骤（每行一条）' : '阶段计划（可选，每行一项）'}
             <textarea
-              rows={4}
+              rows={3}
               disabled={busy}
               value={stepsText}
-              placeholder={'例如：\n完成 2 次核心模块重构与复盘\n每周输出 1 篇技术沉淀笔记'}
+              placeholder={editingGoal ? '原有步骤和完成状态会保留' : '例如：完成幻觉检测系统建设'}
               onChange={(e) => setStepsText(e.target.value)}
             />
-          </label>
+          </label>}
         </div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" disabled={busy} onClick={requestClose}>
@@ -266,7 +298,11 @@ function GoalCard({
   onProgressCommit,
   onToggleStep,
   onAddStep,
-  onDeleteStep
+  onDeleteStep,
+  onAiPlan,
+  taskProgress,
+  todosReady,
+  children
 }: {
   newStepText: string;
   setNewStepText: (value: string) => void;
@@ -281,6 +317,10 @@ function GoalCard({
   onToggleStep: (goalId: string, stepIndex: number) => void;
   onAddStep: (goalId: string, text: string) => Promise<boolean>;
   onDeleteStep: (goalId: string, stepIndex: number) => void;
+  onAiPlan: (goalId: string, text: string) => Promise<boolean>;
+  taskProgress: GoalTaskProgress;
+  todosReady: boolean;
+  children: ReactNode;
 }) {
   const { openChat } = useSpace();
   const baseManual = goal.manualProgress ?? 0;
@@ -296,17 +336,16 @@ function GoalCard({
   }, [goal.id, baseManual]);
 
   const hasSteps = goal.steps.length > 0;
-  const displayProgress =
-    goal.status === 'completed'
-      ? 100
-      : hasSteps
-        ? computeGoalProgress(goal)
-        : draftProgress;
+  const planCount = goal.plans?.length ?? 0;
+  const historicProgress = legacyGoalProgress(goal);
+  const editableLegacyProgress = !hasSteps && !planCount && goal.manualProgress !== undefined;
+  const progressUnavailable = !todosReady && !!goal.plans?.some(plan => plan.taskIds.length);
+  const displayProgress = progressUnavailable ? undefined : taskProgress.percent;
   const completedSteps = goal.steps.filter((step) => step.done).length;
   const actionsDisabled = busy || conflict;
 
   function commitSlider() {
-    if (actionsDisabled || hasSteps || goal.status === 'completed') return;
+    if (actionsDisabled || !editableLegacyProgress) return;
     const next = draftProgressRef.current;
     if (next === lastCommittedRef.current || next === baseManual) {
       return;
@@ -353,9 +392,9 @@ function GoalCard({
           </div>
           <h2>{goal.title}</h2>
           <button disabled={busy || conflict} onClick={() => openChat({
-            scene:'goal', steps:goal.steps.map(step => step.text), key:goal.id, title:goal.title,
-            body:JSON.stringify({...goal, horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:computeGoalProgress(goal)+'%'}, (_, v) => typeof v === 'string' ? scrubSensitiveText(v) : v),
-            append:text => onAddStep(goal.id,text)
+            scene:'goal', steps:[...goal.steps.map(step => step.text), ...(goal.plans ?? []).map(plan => plan.title)], key:goal.id, title:goal.title,
+            body:JSON.stringify({...goal, plans:goal.plans?.map(plan => ({ title:plan.title })), horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:progressUnavailable ? '待办进度暂不可用' : displayProgress === undefined ? '尚未拆解' : displayProgress+'%'}, (_, v) => typeof v === 'string' ? scrubSensitiveText(v) : v),
+            append:text => onAiPlan(goal.id,text)
           })}><Sparkles />AI 拆解/诊断</button>
           {goal.motivation && <p className="goal-motivation">{goal.motivation}</p>}
         </div>
@@ -443,27 +482,24 @@ function GoalCard({
 
       <div className="goal-progress">
         <div className="row">
-          <small className="grow">
-            {hasSteps
-              ? `关键步骤完成 ${completedSteps} / ${goal.steps.length}`
-              : goal.status === 'completed'
-                ? '目标已达成'
-                : '手动进度（松手或失焦后自动保存）'}
-          </small>
-          <b>{displayProgress}%</b>
+          <small className="grow">{progressUnavailable ? '读取关联待办后更新目标进度'
+            : taskProgress.total ? `已完成 ${taskProgress.completed} / ${taskProgress.total} 条有效待办 · ${planCount} 项计划`
+              : '尚未拆解 · 无有效关联待办'}</small>
+          {displayProgress !== undefined && <b>{displayProgress}%</b>}
         </div>
-        {hasSteps ? (
-          <progress max={100} value={displayProgress} />
-        ) : (
-          <input
+        {displayProgress !== undefined && <progress max={100} value={displayProgress} aria-label={goal.title + '的待办进度'} />}
+        {!progressUnavailable && !!taskProgress.missing && <small>{taskProgress.missing} 条已移除或重复的关联未计入完成率。</small>}
+        {historicProgress !== undefined && <details className="goal-legacy-progress">
+          <summary>历史进度 · {editableLegacyProgress ? draftProgress : historicProgress}%（不计入待办完成率）</summary>
+          {editableLegacyProgress && <input
             type="range"
             className="goal-slider"
-            aria-label={'调整目标进度 ' + goal.title}
+            aria-label={'调整历史进度 ' + goal.title}
             min={0}
             max={100}
             step={1}
-            value={displayProgress}
-            disabled={actionsDisabled || goal.status === 'completed'}
+            value={draftProgress}
+            disabled={actionsDisabled}
             onChange={(e) => {
               const next = Number(e.target.value);
               draftProgressRef.current = next;
@@ -471,16 +507,15 @@ function GoalCard({
             }}
             onPointerUp={commitSlider}
             onBlur={commitSlider}
-            onKeyUp={(e) => {
-              if (SLIDER_COMMIT_KEYS.has(e.key)) {
-                commitSlider();
-              }
-            }}
-          />
-        )}
+            onKeyUp={(e) => { if (SLIDER_COMMIT_KEYS.has(e.key)) commitSlider(); }}
+          />}
+        </details>}
       </div>
 
-      <div className="goal-steps">
+      {children}
+      {hasSteps && <details className="goal-steps">
+        <summary>历史步骤 · {completedSteps} / {goal.steps.length}</summary>
+        <div className="goal-legacy-steps">
         {goal.steps.map((step, index) => (
           <div key={`${goal.id}-step-${index}`} className="goal-step-row">
             <input
@@ -508,7 +543,7 @@ function GoalCard({
             className="grow"
             disabled={actionsDisabled}
             value={newStepText}
-            placeholder={hasSteps ? '追加新的关键步骤…' : '拆解一条关键步骤（添加后自动按步骤计算进度）…'}
+            placeholder="补充历史步骤…"
             onChange={(e) => setNewStepText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -526,23 +561,28 @@ function GoalCard({
             添加步骤
           </button>
         </div>
-      </div>
+        </div>
+      </details>}
     </section>
   );
 }
 
-export default function GoalsPage({
-  focusGoalId,
-  focusToken
-}: {
-  focusGoalId?: string;
-  focusToken?: number;
-} = {}) {
-  const { vault, version, refresh, choose, day } = useSpace();
-  const [tab, setTab] = useState(0);
-  const reviews = useReviewDays();
-  const tabs = <Tabs items={['长期目标', '任务全景']} index={tab}
-    set={next => { if (next !== tab && canLeave()) setTab(next); }} />;
+type GoalsPageProps = { focusGoalId?: string; focusToken?: number };
+
+export default function GoalsPage(props: GoalsPageProps = {}) {
+  const { vault, storageMode } = useSpace();
+  return <GoalsPageWorkspace key={JSON.stringify([vault.vaultPath, storageMode])} {...props} />;
+}
+
+function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
+  const { vault, version, refresh, choose, day, storageMode, settings, openWorkdeskTodo } = useSpace();
+  const canReadTodoProgress = vault.exists && storageMode !== 'feishu';
+  const canOpenLinkedTodos = storageMode === 'local' && !settings?.['vault.config']?.gitSync?.enabled && !!openWorkdeskTodo;
+  const linked = useLinkedTodos(canReadTodoProgress, vault.vaultPath, version);
+  const eventRevision = useWorkdeskRevision();
+  const events = useRead<WorkdeskEvent[]>(() => canOpenLinkedTodos && api.workdesk?.listEvents
+    ? api.workdesk.listEvents() : Promise.resolve({ ok: true as const, data: [] }),
+    [canOpenLinkedTodos, vault.vaultPath, version, eventRevision]);
   const [goals, setGoals] = useState<GoalItem[]>([]);
   const [fileSha, setFileSha] = useState<string | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
@@ -559,9 +599,11 @@ export default function GoalsPage({
   const highlightTimerRef = useRef<number | null>(null);
   const focusTokenRef = useRef<number>();
   const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({});
+  const [planDraft, setPlanDraft] = useState<ActivePlanDraft>();
   const hasStepsDraft = Object.values(stepDrafts).some(value => value.trim());
+  const hasPlanDraft = !!planDraft && planDraft.title.trim() !== (planDraft.previousTitle ?? '');
   const editing = useRef(false);
-  editing.current = modalOpen || hasStepsDraft;
+  editing.current = modalOpen || hasStepsDraft || !!planDraft;
 
   const seqRef = useRef(0);
   const savingRef = useRef(false);
@@ -605,7 +647,7 @@ export default function GoalsPage({
           setConflict(true);
           return;
         }
-        if (discard) setStepDrafts({});
+        if (discard) { setStepDrafts({}); setPlanDraft(undefined); }
         const rawContent = file?.content ?? '';
         const parsed = parseGoalsMarkdown(rawContent);
         shaRef.current = incomingSha;
@@ -654,7 +696,6 @@ export default function GoalsPage({
   useEffect(() => {
     if (!focusGoalId || focusTokenRef.current === focusToken) return;
     if (focusGoalId === 'new-week' || focusGoalId.startsWith('new-week:')) {
-      if (tab) { setTab(0); return; }
       if (!loaded || busy || conflict) return;
       focusTokenRef.current = focusToken;
       modalSnapshotShaRef.current = shaRef.current;
@@ -668,7 +709,6 @@ export default function GoalsPage({
       setModalOpen(true);
       return;
     }
-    if (tab) { setTab(0); return; }
     if (filter !== 'all') { setFilter('all'); return; }
     if (!loaded || !goals.some(g => g.id === focusGoalId)) return;
     const target = document.querySelector('[data-goal-id="' + CSS.escape(focusGoalId) + '"]');
@@ -681,7 +721,7 @@ export default function GoalsPage({
       setHighlightId(null);
       highlightTimerRef.current = null;
     }, 6000);
-  }, [focusGoalId, focusToken, filter, loaded, goals, tab, busy, conflict, day]);
+  }, [focusGoalId, focusToken, filter, loaded, goals, busy, conflict, day]);
 
   useEffect(
     () => () => {
@@ -692,7 +732,7 @@ export default function GoalsPage({
 
   const saveGoals = useCallback(
     async (nextGoals: GoalItem[], successMessage?: string): Promise<boolean> => {
-      if (!vault.exists || savingRef.current || conflictRef.current) {
+      if (!mountedRef.current || !vault.exists || savingRef.current || conflictRef.current) {
         return false;
       }
       savingRef.current = true;
@@ -711,7 +751,7 @@ export default function GoalsPage({
             GOALS_RELATIVE_PATH,
             nextRaw,
             shaRef.current,
-            shaRef.current === undefined ? { exclusiveCreate: true } : undefined
+            { expectedVaultPath: vault.vaultPath ?? undefined, exclusiveCreate: shaRef.current === undefined }
           )
         );
         const normalized = parseGoalsMarkdown(nextRaw);
@@ -752,10 +792,18 @@ export default function GoalsPage({
         }
       }
     },
-    [vault.exists, refresh]
+    [vault.exists, vault.vaultPath, refresh]
   );
 
-  const summary = useMemo(() => summarizeGoals(goals), [goals]);
+  const progressByGoal = useMemo(() => createGoalTaskProgress(linked.tasks, goals), [linked.tasks, goals]);
+  const summary = useMemo(() => {
+    const base = summarizeGoals(goals);
+    const measured = linked.ready ? goals.map(goal => progressByGoal.goal(goal)).filter(row => row.total > 0) : [];
+    const total = measured.reduce((sum, row) => sum + row.total, 0);
+    const done = measured.reduce((sum, row) => sum + row.completed, 0);
+    const avgProgress = total ? done === total ? 100 : Math.min(99, Math.round(done / total * 100)) : undefined;
+    return { ...base, avgProgress, measured: measured.length };
+  }, [goals, progressByGoal, linked.ready]);
   const visibleGoals = useMemo(() => filterGoalList(goals, filter), [goals, filter]);
   const fullPath = joinVaultPath(vault.vaultPath, GOALS_RELATIVE_PATH);
   const canOpenFile = vault.exists && !!fullPath && !!fileSha;
@@ -805,12 +853,13 @@ export default function GoalsPage({
       horizon: values.horizon,
       title: cleanTitle,
       status: target ? target.status : 'active',
-      steps: nextSteps
+      steps: target ? nextSteps : [],
+      plans: target ? target.plans : [...new Set(nextSteps.map(step => step.text))].map(makePlan)
     };
     if (cleanDate) nextGoal.targetDate = cleanDate;
     if (cleanMotivation) nextGoal.motivation = cleanMotivation;
-    if (nextSteps.length === 0) {
-      nextGoal.manualProgress = target ? (target.manualProgress ?? 0) : 0;
+    if (nextGoal.steps.length === 0 && target?.manualProgress !== undefined) {
+      nextGoal.manualProgress = target.manualProgress;
     }
 
     const nextGoals = target
@@ -821,6 +870,7 @@ export default function GoalsPage({
   }
 
   function handleStatusChange(goalId: string, status: GoalStatus) {
+    if (status === 'completed' && !confirm('确认这个目标已达成？待办的完成状态与进度不会被改动。')) return;
     const nextGoals = goalsRef.current.map((goal) =>
       goal.id === goalId ? { ...goal, status } : goal
     );
@@ -828,10 +878,16 @@ export default function GoalsPage({
   }
 
   function handleDeleteGoal(goal: GoalItem) {
-    if (!confirm(`确定删除目标「${goal.title}」？`)) return;
+    const plans = goal.plans ?? [];
+    const taskCount = new Set(plans.flatMap(plan => plan.taskIds)).size;
+    const meetingCount = new Set(plans.flatMap(plan => plan.eventIds ?? [])).size;
+    if (!confirm(`删除目标「${goal.title}」及其 ${plans.length} 项计划？将解除 ${taskCount} 条待办、${meetingCount} 场会议的关联。原待办、会议与成果均保留。`)) return;
     const nextGoals = goalsRef.current.filter((item) => item.id !== goal.id);
     void saveGoals(nextGoals, '目标已删除').then(ok => {
-      if (ok) setStepDrafts(prev => ({ ...prev, [goal.id]: '' }));
+      if (ok) {
+        setStepDrafts(prev => ({ ...prev, [goal.id]: '' }));
+        setPlanDraft(previous => previous?.goalId === goal.id ? undefined : previous);
+      }
     });
   }
 
@@ -874,7 +930,7 @@ export default function GoalsPage({
         return {
           ...goal,
           steps: remaining,
-          manualProgress: computeGoalProgress(goal)
+          manualProgress: goal.plans?.length ? goal.manualProgress : computeGoalProgress(goal)
         };
       }
       return { ...goal, steps: remaining };
@@ -882,23 +938,75 @@ export default function GoalsPage({
     void saveGoals(nextGoals);
   }
 
-  if (tab) return <>{tabs}<TaskOverview reviews={reviews} /></>;
+  function startPlanDraft(goal: GoalItem, plan?: GoalPlan) {
+    if (planDraft && hasPlanDraft && !confirm('放弃未保存的计划？')) return;
+    setPlanDraft({ goalId: goal.id, planId: plan?.id, title: plan?.title ?? '', previousTitle: plan?.title, sha: shaRef.current });
+  }
+
+  function cancelPlanDraft() {
+    if (busy || (hasPlanDraft && !confirm('放弃未保存的计划？'))) return;
+    setPlanDraft(undefined);
+  }
+
+  async function savePlanDraft() {
+    const draft = planDraft;
+    if (!draft || !draft.title.trim() || busy || conflictRef.current) return;
+    if (draft.sha !== shaRef.current) {
+      conflictRef.current = true;
+      setConflict(true);
+      notify('计划已在其他位置修改，当前草稿未覆盖原文件。');
+      return;
+    }
+    const current = goalsRef.current.find(goal => goal.id === draft.goalId);
+    if (!current || (draft.planId && !current.plans?.some(plan => plan.id === draft.planId))) return;
+    const title = draft.title.trim().replace(/\s+/g, ' ');
+    if (current.plans?.some(plan => plan.id !== draft.planId && plan.title === title)) {
+      notify('此目标下已有同名计划。');
+      return;
+    }
+    const planList = current.plans ?? [];
+    const plans = draft.planId
+      ? planList.map(plan => plan.id === draft.planId ? { ...plan, title } : plan)
+      : [...planList, makePlan(title)];
+    const saved = await saveGoals(goalsRef.current.map(goal => goal.id === current.id ? { ...goal, plans } : goal),
+      draft.planId ? '计划已更新' : '计划已添加');
+    if (saved) setPlanDraft(undefined);
+  }
+
+  async function addAiPlans(goalId: string, text: string): Promise<boolean> {
+    const goal = goalsRef.current.find(item => item.id === goalId);
+    if (!goal || editing.current) return false;
+    const titles = new Set((goal.plans ?? []).map(plan => plan.title));
+    const additions = [...new Set(text.split(/\r?\n/).map(line => line.trim()).filter(line => line && !titles.has(line)))];
+    if (!additions.length) return false;
+    return saveGoals(goalsRef.current.map(item => item.id === goalId
+      ? { ...item, plans: [...(item.plans ?? []), ...additions.map(makePlan)] } : item), '已添加阶段计划');
+  }
+
+  function deletePlan(goal: GoalItem, plan: GoalPlan) {
+    const taskCount = plan.taskIds.length;
+    const meetingCount = plan.eventIds?.length ?? 0;
+    if (!confirm(`删除计划「${plan.title}」？将解除 ${taskCount} 条待办、${meetingCount} 场会议的关联。原待办、会议与成果均保留。`)) return;
+    void saveGoals(goalsRef.current.map(item => item.id === goal.id
+      ? { ...item, plans: item.plans?.filter(value => value.id !== plan.id) } : item), '计划已删除，原事项与成果保留');
+  }
+
   if (!vault.exists) {
     return (
-      <>{tabs}<section className="goal-empty">
+      <section className="goal-empty">
         <div className="row" style={{ justifyContent: 'center' }}>
           <Target />
           <h2>连接知识库以管理长期目标与计划</h2>
         </div>
         <small>
-          目标与计划将保存在知识库的 Plans/goals.md 中，兼容 Obsidian，并自动同步至每日总结与月度成长的 AI 上下文。
+          目标与计划将保存在知识库的 Plans/goals.md 中，兼容 Obsidian；是否用于 AI 汇报由素材授权和本次选择决定。
         </small>
         <div className="row" style={{ justifyContent: 'center' }}>
           <button type="button" className="primary" onClick={() => void choose()}>
             选择知识库
           </button>
         </div>
-      </section></>
+      </section>
     );
   }
 
@@ -906,8 +1014,7 @@ export default function GoalsPage({
     summary.total > 0 ? Math.round((summary.completed / summary.total) * 100) : 0;
 
   return (
-    <div className="stack" data-dirty={hasStepsDraft || busy}>
-      {tabs}
+    <div className="stack" data-dirty={hasStepsDraft || hasPlanDraft || busy}>
       <div className="row">
         <div className="grow">
           <small>{GOALS_RELATIVE_PATH}</small>
@@ -916,7 +1023,7 @@ export default function GoalsPage({
         <button
           type="button"
           className="primary"
-          disabled={busy || conflict || !loaded}
+          disabled={busy || conflict || !loaded || !!planDraft}
           onClick={() => {
             modalSnapshotShaRef.current = shaRef.current;
             setInitialDraft(undefined);
@@ -953,7 +1060,8 @@ export default function GoalsPage({
       <div className="notice row">
         <Sparkles />
         <span className="grow">
-          此处的长期目标会自动同步至每日总结与月度成长的 AI 上下文，帮助复盘目标推进度。
+          每个目标可拆成多个阶段计划。在「待办事项」关联具体任务和会议。任务完成率按有效待办汇总，会议不计入，目标是否达成由你确认。
+          {!canOpenLinkedTodos && <small> 当前知识库模式暂不支持新建待办关联；已有计划与关联会保留。</small>}
         </span>
       </div>
 
@@ -963,7 +1071,7 @@ export default function GoalsPage({
             Plans/goals.md 已被外部修改，未覆盖外部内容，请重新读取后再继续编辑。
           </span>
           <button type="button" disabled={busy} onClick={() => {
-            if (!hasStepsDraft || confirm('放弃未保存的步骤并重新读取？')) void loadGoals(false, true);
+            if ((!hasStepsDraft && !hasPlanDraft) || confirm('放弃未保存的步骤和计划并重新读取？')) void loadGoals(false, true);
           }}>
             <RefreshCw />
             重新读取
@@ -981,6 +1089,7 @@ export default function GoalsPage({
         </div>
       )}
 
+      {linked.error && <div className="notice warn" role="alert">无法读取关联待办。{linked.error}</div>}
       <div className="metrics">
         <section>
           <div className="row">
@@ -1012,10 +1121,11 @@ export default function GoalsPage({
         <section>
           <div className="row">
             <Sparkles />
-            平均完成度
+            关联待办完成率
           </div>
-          <strong>{summary.avgProgress}%</strong>
-          <progress max={100} value={summary.avgProgress} />
+          <strong>{summary.avgProgress === undefined ? (linked.ready ? '尚未拆解' : '暂不可用') : summary.avgProgress + '%'}</strong>
+          {summary.avgProgress !== undefined && <progress max={100} value={summary.avgProgress} />}
+          {summary.total > summary.measured && <small>{summary.total - summary.measured} 项无有效待办或暂不可读取</small>}
         </section>
       </div>
 
@@ -1025,7 +1135,13 @@ export default function GoalsPage({
             type="button"
             key={key}
             aria-pressed={filter === key}
-            onClick={() => setFilter(key)}
+            onClick={() => {
+              if (planDraft && !filterGoalList(goals, key).some(goal => goal.id === planDraft.goalId)) {
+                if (hasPlanDraft && !confirm('放弃未保存的计划并切换筛选？')) return;
+                setPlanDraft(undefined);
+              }
+              setFilter(key);
+            }}
           >
             {label} <b>{filterGoalList(goals, key).length}</b>
           </button>
@@ -1041,14 +1157,14 @@ export default function GoalsPage({
           <h2>{goals.length === 0 ? '还没有设定长期目标' : '当前筛选下没有目标'}</h2>
           <small>
             {goals.length === 0
-              ? '先写下你的长期愿景、季度目标或本月重点，并拆解关键步骤。'
+              ? '先写下你的长期愿景、季度目标或本月重点，再拆解阶段计划。'
               : '切换上方筛选标签，或点击「新建目标」添加新条目。'}
           </small>
           <div className="row" style={{ justifyContent: 'center' }}>
             <button
               type="button"
               className="primary"
-              disabled={busy || conflict || !loaded}
+              disabled={busy || conflict || !loaded || !!planDraft}
               onClick={() => {
                 modalSnapshotShaRef.current = shaRef.current;
                 setEditingGoal(null);
@@ -1069,7 +1185,7 @@ export default function GoalsPage({
               goal={goal}
               newStepText={Object.hasOwn(stepDrafts, goal.id) ? stepDrafts[goal.id] : ''}
               setNewStepText={value => setStepDrafts(prev => ({ ...prev, [goal.id]: value }))}
-              busy={busy}
+              busy={busy || !!planDraft}
               conflict={conflict}
               highlighted={highlightId === goal.id}
               onEdit={(item) => {
@@ -1085,7 +1201,23 @@ export default function GoalsPage({
               onToggleStep={handleToggleStep}
               onAddStep={handleAddStep}
               onDeleteStep={handleDeleteStep}
-            />
+              onAiPlan={addAiPlans}
+              taskProgress={progressByGoal.goal(goal)}
+              todosReady={linked.ready}
+            >
+              <GoalPlans plans={goal.plans ?? []} tasks={linked.tasks} tasksReady={linked.ready}
+                events={canOpenLinkedTodos ? events : undefined} progressOf={progressByGoal.plan}
+                disabled={busy || conflict || modalOpen || (!!planDraft && planDraft.goalId !== goal.id)}
+                draft={planDraft?.goalId === goal.id ? planDraft : undefined}
+                onAdd={() => startPlanDraft(goal)}
+                onEdit={plan => startPlanDraft(goal, plan)}
+                onDelete={plan => deletePlan(goal, plan)}
+                onChangeDraft={title => setPlanDraft(previous => previous ? { ...previous, title } : previous)}
+                onSaveDraft={() => { void savePlanDraft(); }}
+                onCancelDraft={cancelPlanDraft}
+                onOpenTask={canOpenLinkedTodos ? planId => openWorkdeskTodo?.({ view: 'tasks', planId }) : undefined}
+                onOpenEvent={canOpenLinkedTodos ? eventId => openWorkdeskTodo?.({ view: 'tasks', eventId }) : undefined} />
+            </GoalCard>
           ))}
         </div>
       )}

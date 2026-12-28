@@ -9,7 +9,8 @@ const mocks = vi.hoisted(() => {
   type Handler = (event: unknown, ...args: unknown[]) => Promise<IpcResult<unknown>>;
   const handlers = new Map<string, Handler>();
   const views: Array<Record<string, unknown>> = [];
-  return { handlers, views };
+  const cache = { clearCache: vi.fn(), clearStorageData: vi.fn() };
+  return { handlers, views, cache, fromPartition: vi.fn(() => cache) };
 });
 
 vi.mock('electron', () => {
@@ -44,6 +45,7 @@ vi.mock('electron', () => {
     setBounds = vi.fn();
   }
   return {
+    session: { fromPartition: mocks.fromPartition },
     WebContentsView: MockView,
     BrowserWindow: class { static getAllWindows() { return []; } },
     ipcMain: {
@@ -104,7 +106,11 @@ describe('browser IPC and native view security', () => {
   it('registers all channels, validates arguments, and blocks non-HTTP navigation', async () => {
     const manager = new InAppBrowserManager(() => null);
     registerIpcHandlers(dependencies(manager));
-    expect([...mocks.handlers.keys()].filter((key) => key.startsWith('browser:'))).toHaveLength(12);
+    expect([...mocks.handlers.keys()].filter((key) => key.startsWith('browser:'))).toHaveLength(13);
+    expect((await call('browser:clearCache')).ok).toBe(true);
+    expect(mocks.fromPartition).toHaveBeenCalledWith(BROWSER_PARTITION);
+    expect(mocks.cache.clearCache).toHaveBeenCalledOnce();
+    expect(mocks.cache.clearStorageData.mock.calls).toEqual([[{ storages: ['cachestorage'] }]]);
     for (const [channel, args] of [
       ['browser:openUrl', ['javascript:alert(1)']],
       ['browser:openUrl', ['file:///etc/passwd']],

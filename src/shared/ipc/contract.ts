@@ -1,3 +1,11 @@
+import type {
+  WorkdeskCandidate, WorkdeskCandidateSource, WorkdeskCandidateAcceptance, WorkdeskCandidateResult, WorkdeskEvent, WorkdeskEventInput, WorkdeskEventRef,
+  WorkdeskCaptureInput, WorkdeskChange, WorkdeskDeriveTaskInput, WorkdeskMaterialsInput,
+  WorkdeskMaterialsPreview, WorkdeskOutcome, WorkdeskOutcomeDeleteInput, WorkdeskOutcomeFilter, WorkdeskOutcomeReviewInput,
+  WorkdeskRecord, WorkdeskRecordFilter, WorkdeskRecordRef, WorkdeskReminderNotice, WorkdeskSaveOutcomeInput, WorkdeskStatus,
+  WorkdeskTaskMeta, WorkdeskTaskRef, WorkdeskTaskResult, WorkdeskTaskUpdateInput,
+  WorkdeskTrashItem, WorkdeskTrashRef
+} from '../types/workdesk';
 import type { FeishuBitableInitResult, FeishuDocListItem, FeishuDualZoneDoc, FeishuMilestoneRecord, FeishuPlanRecord, FeishuWorkspaceConfig, FeishuWorkspaceStatus, FeishuWorkspaceTestResult, ListFeishuMilestonesFilter, ListFeishuPlansFilter, UpsertFeishuPlanInput } from '../types/feishu-workspace';
 import type {
   VaultGitSyncConfig,
@@ -50,13 +58,14 @@ import type {
   MarkdownDocKind,
   MarkdownDocumentListItem,
   MarkdownFileChangedEvent,
-  WeeklyPipelineRequest, WeeklyPipelineResult,
+  WeeklyPipelineRequest, WeeklyPipelineResult, YearlyPipelineRequest, YearlyPipelineResult, QuarterlyPipelineRequest, QuarterlyPipelineResult, ReportMaterialOrganization,
   MonthlyPipelineRequest,
   MonthlyPipelineResult,
   NotesChangedEvent,
   ParsedDualZoneDocument,
   PipelineProgressEvent,
   PromptsConfig,
+  PromptsUpdate,
   QuickNote,
   RawMarkdownFile,
   ResetDataLocationOptions,
@@ -65,6 +74,7 @@ import type {
   SelectDirectoryOptions,
   SelectFileOptions,
   SettingsSectionKey,
+  QuickNotePastePayload,
   ShortcutRegistrationResult,
   SummaryRecord,
   SystemInfo,
@@ -90,6 +100,7 @@ export interface DailyPulseApi {
     apply(input: ApplyInput): Promise<IpcResult<{ warning?: string }>>;
   };
   browser: {
+    clearCache: () => Promise<IpcResult<void>>;
     getState: () => Promise<IpcResult<import('../types').BrowserState>>;
     openUrl: (
       url: string,
@@ -178,6 +189,10 @@ export interface DailyPulseApi {
     hideQuickNoteWindow: () => Promise<IpcResult<void>>;
     getQuickNoteShortcutStatus: () => Promise<IpcResult<ShortcutRegistrationResult>>;
     setQuickNoteShortcut: (shortcut: string) => Promise<IpcResult<ShortcutRegistrationResult>>;
+    getQuickNotePasteShortcutStatus: () => Promise<IpcResult<ShortcutRegistrationResult>>;
+    setQuickNotePasteShortcut: (shortcut: string) => Promise<IpcResult<ShortcutRegistrationResult>>;
+    onQuickNotePaste: (listener: () => void) => () => void;
+    takeQuickNotePaste: () => Promise<IpcResult<QuickNotePastePayload | null>>;
     getDataLocation: () => Promise<IpcResult<DataLocationInfo>>;
     selectDataLocation: (options?: SelectDirectoryOptions) => Promise<IpcResult<string | null>>;
     changeDataLocation: (
@@ -199,6 +214,43 @@ export interface DailyPulseApi {
     setSecret: (key: string, value: string) => Promise<IpcResult<void>>;
     hasSecret: (key: string) => Promise<IpcResult<boolean>>;
     deleteSecret: (key: string) => Promise<IpcResult<void>>;
+  };
+  workdesk: {
+    status: () => Promise<IpcResult<WorkdeskStatus>>;
+    listEvents: () => Promise<IpcResult<WorkdeskEvent[]>>;
+    saveEvent: (input: WorkdeskEventInput) => Promise<IpcResult<WorkdeskEvent>>;
+    cancelEvent: (ref: WorkdeskEventRef) => Promise<IpcResult<WorkdeskEvent>>;
+    getCandidateSource: (ref: WorkdeskRecordRef) => Promise<IpcResult<WorkdeskCandidateSource>>;
+    getSourceCandidate: (targetId: string) => Promise<IpcResult<WorkdeskCandidate | null>>;
+    listCandidates: (date?: string) => Promise<IpcResult<WorkdeskCandidate[]>>;
+    refreshCandidates: (date: string) => Promise<IpcResult<WorkdeskCandidate[]>>;
+    dismissCandidate: (ref: WorkdeskRecordRef) => Promise<IpcResult<WorkdeskCandidate>>;
+    acceptCandidate: (input: WorkdeskCandidateAcceptance) => Promise<IpcResult<WorkdeskCandidateResult>>;
+    onOpenEvent: (listener: (eventId: string) => void) => () => void;
+    capture: (input: WorkdeskCaptureInput) => Promise<IpcResult<WorkdeskRecord>>;
+    listRecords: (filter?: WorkdeskRecordFilter) => Promise<IpcResult<WorkdeskRecord[]>>;
+    getRecord: (id: string) => Promise<IpcResult<WorkdeskRecord | null>>;
+    archiveRecord: (ref: WorkdeskRecordRef) => Promise<IpcResult<WorkdeskRecord>>;
+    trashRecord: (ref: WorkdeskRecordRef) => Promise<IpcResult<WorkdeskRecord>>;
+    deriveTask: (input: WorkdeskDeriveTaskInput) => Promise<IpcResult<WorkdeskTaskResult>>;
+    listTaskMeta: () => Promise<IpcResult<WorkdeskTaskMeta[]>>;
+    updateTask: (input: WorkdeskTaskUpdateInput) => Promise<IpcResult<WorkdeskTaskResult>>;
+    trashTask: (input: WorkdeskTaskRef) => Promise<IpcResult<WorkdeskTaskResult>>;
+    listTrash: () => Promise<IpcResult<WorkdeskTrashItem[]>>;
+    restoreTrash: (ref: WorkdeskTrashRef) => Promise<IpcResult<WorkdeskRecord | WorkdeskTaskResult>>;
+    purgeTrash: (ref: WorkdeskTrashRef) => Promise<IpcResult<void>>;
+    saveOutcome: (input: WorkdeskSaveOutcomeInput) => Promise<IpcResult<WorkdeskOutcome>>;
+    deleteOutcome: (input: WorkdeskOutcomeDeleteInput) => Promise<IpcResult<void>>;
+    listOutcomes: (filter?: WorkdeskOutcomeFilter) => Promise<IpcResult<WorkdeskOutcome[]>>;
+    reviewOutcome: (input: WorkdeskOutcomeReviewInput) => Promise<IpcResult<WorkdeskOutcome>>;
+    getMaterialPolicy: () => Promise<IpcResult<import('../material-policy').MaterialPolicySnapshot>>;
+    updateMaterialPolicy: (input: import('../material-policy').MaterialPolicyUpdateInput) => Promise<IpcResult<import('../material-policy').MaterialPolicySnapshot>>;
+    resetMaterialPolicy: (input: import('../material-policy').MaterialPolicyResetInput) => Promise<IpcResult<import('../material-policy').MaterialPolicySnapshot>>;
+    previewMaterials: (input: WorkdeskMaterialsInput) => Promise<IpcResult<WorkdeskMaterialsPreview>>;
+    modelRoadmap: () => Promise<IpcResult<string | null>>;
+    onChanged: (listener: (event: WorkdeskChange) => void) => () => void;
+    onReminder: (listener: (notices: WorkdeskReminderNotice[]) => void) => () => void;
+    onOpenTask: (listener: (planId: string) => void) => () => void;
   };
   notes: {
     list: (filter?: ListQuickNotesFilter) => Promise<IpcResult<QuickNote[]>>;
@@ -243,6 +295,7 @@ export interface DailyPulseApi {
     toggleJob: (jobId: string, enabled: boolean) => Promise<IpcResult<ScheduledJob>>;
     runNow: (jobId: string, options?: RunJobNowOptions) => Promise<IpcResult<JobRunRecord>>;
     listRuns: (filter?: ListJobRunsFilter) => Promise<IpcResult<JobRunRecord[]>>;
+    deleteRun: (runId: string) => Promise<IpcResult<boolean>>;
     getRunDetail: (runId: string) => Promise<IpcResult<JobRunRecord | null>>;
     retryRun: (runId: string) => Promise<IpcResult<JobRunRecord>>;
     validateCron: (cronExpr: string, timezone?: string) => Promise<IpcResult<CronValidationResult>>;
@@ -258,22 +311,30 @@ export interface DailyPulseApi {
     onStatusChanged: (listener: (status: VaultSyncStatus) => void) => () => void;
   };
   ai: {
+    splitCapture: (content: string, capturedAt: string) => Promise<IpcResult<{
+      mode: 'ai' | 'local' | 'fallback';
+      rows: import('../../renderer/lib/workdesk-manual-split').ManualCaptureRow[];
+    }>>;
     detectMagpie: () => Promise<IpcResult<MagpieDetectResult>>;
     detectCcSwitch: (dbPath?: string) => Promise<IpcResult<CcSwitchDetectResult>>;
     importCcSwitchProfile: (
       input: ImportCcSwitchProfileInput
     ) => Promise<IpcResult<ImportCcSwitchProfileResult>>;
     testProfile: (profileId: string) => Promise<IpcResult<AiProviderTestResult>>;
+    listClaudeModels: () => Promise<IpcResult<AiModelOption[]>>;
     listProfileModels: (profileId: string) => Promise<IpcResult<AiModelOption[]>>;
     listModels: (provider?: AiProviderKind) => Promise<IpcResult<AiModelOption[]>>;
     testProvider: (provider?: AiProviderKind) => Promise<IpcResult<AiProviderTestResult>>;
     getPrompts: () => Promise<IpcResult<PromptsConfig>>;
-    savePrompts: (input: PromptsConfig) => Promise<IpcResult<PromptsConfig>>;
+    savePrompts: (input: PromptsUpdate) => Promise<IpcResult<PromptsConfig>>;
     resetPrompts: () => Promise<IpcResult<PromptsConfig>>;
   };
   pipeline: {
     generateDaily: (request: DailyPipelineRequest) => Promise<IpcResult<DailyPipelineResult>>;
     generateWeekly: (request: WeeklyPipelineRequest) => Promise<IpcResult<WeeklyPipelineResult>>;
+    generateQuarterly: (request: QuarterlyPipelineRequest) => Promise<IpcResult<QuarterlyPipelineResult>>;
+    generateYearly: (request: YearlyPipelineRequest) => Promise<IpcResult<YearlyPipelineResult>>;
+    organizeMaterials: (consent: import('../workdesk-consent').WorkdeskGenerationConsent) => Promise<IpcResult<ReportMaterialOrganization>>;
     generateMonthly: (request: MonthlyPipelineRequest) => Promise<IpcResult<MonthlyPipelineResult>>;
     listSummaries: (filter?: ListSummariesFilter) => Promise<IpcResult<SummaryRecord[]>>;
     listMilestones: (filter?: ListMilestonesFilter) => Promise<IpcResult<GrowthMilestone[]>>;

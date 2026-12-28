@@ -26,6 +26,7 @@ const {
   finish,
   getSnapshot,
   progressKey,
+  reservePair, continuePair, releasePair,
   resetStoreForTests,
   show,
   start,
@@ -199,6 +200,23 @@ describe('pipeline progress store', () => {
     expect(restarted.hidden).toBe(false);
     expect(restarted.collapsed).toBe(false);
     expect(restarted.progress?.status).toBe('running');
+  });
+
+  it('reserves both versions across remounts and releases after the second attempt', () => {
+    const period = '2026-12-28';
+    expect(reservePair('daily', period)).toBe(true);
+    expect(reservePair('daily', period)).toBe(false);
+    const work = start('daily', period, 1000, 'work_report');
+    finish('daily', period, work, 'completed', '工作汇报已保存');
+    expect(getSnapshot(progressKey('daily', period))).toMatchObject({ pairPhase: 'work', reportMode: 'work_report' });
+    expect(reservePair('daily', period)).toBe(false);
+    continuePair('daily', period);
+    const personal = start('daily', period, 3000, 'personal_review');
+    finish('daily', period, personal, 'failed', '个人复盘失败');
+    releasePair('daily', period);
+    expect(getSnapshot(progressKey('daily', period))).toMatchObject({ reportMode: 'personal_review', progress: { status: 'failed' } });
+    expect(getSnapshot(progressKey('daily', period)).pairPhase).toBeUndefined();
+    expect(reservePair('daily', period)).toBe(true);
   });
 
   it('isolates progress, collapse, dismiss, and failure across different kinds and periods', () => {

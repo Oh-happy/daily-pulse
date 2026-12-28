@@ -1,19 +1,24 @@
-import { LoaderCircle, Pin, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { QuickNoteCategory } from '@shared/types';
+import { Pin, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   MEMO_CATEGORIES,
-  isMemoSaveKey,
   nextFocusAfterTab,
   noteSegments,
-  parseNoteTags,
   visibleMemos
 } from '../lib/memo-drawer';
 import { createMemoController } from '../lib/memo-controller';
-import { api, failure, ipc, notify, stamp, useSpace } from './ui';
+import { workspaceKey } from '../lib/review-context';
+import { WorkdeskCaptureForm, hasWorkdeskCaptureDraft } from './WorkdeskCaptureForm';
+import { api, failure, ipc, stamp, useSpace } from './ui';
 
 export function MemoDrawer({ close }: { close: () => void }) {
-  const { day, version } = useSpace();
+  const { day, version, settings, vault } = useSpace();
+  const key = 'drawer:' + (settings?.['vault.config'] ? workspaceKey(vault?.vaultPath ?? null, settings['vault.config']) : 'default');
+  function requestClose() {
+    if (!hasWorkdeskCaptureDraft(key) || confirm('这条记录还未保存。关闭后可继续编辑本次会话的草稿，确定关闭？')) close();
+  }
+  const closeRef = useRef(requestClose);
+  closeRef.current = requestClose;
   const [controller] = useState(() => createMemoController({
     list: filter => ipc(api.notes.list(filter)),
     create: input => ipc(api.notes.create(input)),
@@ -22,11 +27,7 @@ export function MemoDrawer({ close }: { close: () => void }) {
     onChanged: listener => api.notes.onChanged(listener)
   }, day, () => setRevision(value => value + 1)));
   const [, setRevision] = useState(0);
-  const [content, setContent] = useState('');
-  const [tags, setTags] = useState('');
-  const [category, setCategory] = useState<QuickNoteCategory>('memo');
   const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const pendingRef = useRef(pending);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -40,10 +41,12 @@ export function MemoDrawer({ close }: { close: () => void }) {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
     function onKey(event: globalThis.KeyboardEvent) {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
+        if (event.target instanceof Element && event.target.closest('.workdesk-derive')) return;
         event.preventDefault();
         event.stopPropagation();
-        close();
+        closeRef.current();
       } else if (event.key === 'Tab') {
         const next = nextFocusAfterTab(document.activeElement, dialogRef.current!, event.shiftKey);
         if (next instanceof HTMLElement) {
@@ -78,26 +81,9 @@ export function MemoDrawer({ close }: { close: () => void }) {
     return saved;
   }
 
-  async function save() {
-    const trimmed = content.trim();
-    if (!trimmed || busy) return;
-    setBusy(true);
-    const saved = await controller.create({ content: trimmed, category, tags: parseNoteTags(tags) });
-    if (mounted.current) {
-      setBusy(false);
-      if (saved) {
-        setContent('');
-        setTags('');
-        setCategory('memo');
-        notify('闪念已保存');
-        inputRef.current?.focus();
-      }
-    }
-  }
-
   const visible = visibleMemos(controller.notes, query);
   return (
-    <div className="shade memo-shade" onClick={close}>
+    <div className="shade memo-shade" onClick={requestClose}>
       <section
         ref={dialogRef}
         className="memo-drawer"
@@ -111,38 +97,11 @@ export function MemoDrawer({ close }: { close: () => void }) {
             <h2 id={titleId}>闪念随手记</h2>
             <small>留住此刻的想法，再慢慢整理。</small>
           </div>
-          <button type="button" title="关闭（Esc）" aria-label="关闭随手记" onClick={close}><X /></button>
+          <button type="button" title="关闭（Esc）" aria-label="关闭随手记" onClick={requestClose}><X /></button>
         </header>
-        <div className="composer memo-composer">
-          <textarea
-            ref={inputRef}
-            aria-label="随手记内容"
-            rows={3}
-            maxLength={20000}
-            value={content}
-            disabled={busy}
-            placeholder="你现在在想什么？Shift+Enter 换行，⌘/Ctrl+Enter 保存"
-            onChange={event => setContent(event.target.value)}
-            onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-              if (event.nativeEvent.isComposing) return;
-              if (isMemoSaveKey(event.key, event.ctrlKey, event.metaKey, event.altKey)) {
-                event.preventDefault();
-                void save();
-              }
-            }}
-          />
-          <div className="row memo-category" aria-label="随手记分类" role="group">
-            {(Object.keys(MEMO_CATEGORIES) as QuickNoteCategory[]).map(key => (
-              <button type="button" key={key} aria-pressed={category === key}
-                disabled={busy} onClick={() => setCategory(key)}>{MEMO_CATEGORIES[key]}</button>
-            ))}
-          </div>
-          <div className="row">
-            <input className="grow" aria-label="随手记标签" placeholder="# 标签 · 空格分隔"
-              disabled={busy} value={tags} onChange={event => setTags(event.target.value)} />
-            <button type="button" className="primary" disabled={busy || !content.trim()}
-              aria-busy={busy} onClick={() => void save()}>{busy ? <LoaderCircle className="animate-spin" /> : null}保存</button>
-          </div>
+        <div className="memo-workdesk-capture">
+          <WorkdeskCaptureForm key={key} draftKey={key} inputRef={inputRef}
+            onLegacySave={input => controller.create(input)} />
         </div>
         <div className="row memo-filter">
           <Search />

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AI_ZONE_START } from '@shared/constants/markers';
+import { markLocalWorkdeskReport } from '@shared/work-report';
 import { ERROR_CODES, type MarkdownFileChangedEvent } from '@shared/types';
 import {
   DualZoneIntegrityError,
@@ -88,6 +89,35 @@ describe('VaultManager & VaultWatcher', () => {
     const rawRead = await manager.readRawFile('Plans/roadmap.md');
     expect(rawRead?.sha256).toBe(rawSave.sha256);
     expect(rawRead?.content).toBe('# 路线图\n- [ ] 目标 1');
+  });
+
+  it.each([
+    ['daily','2026-12-28','Daily'],
+    ['weekly','2026-W53','Weekly'],
+    ['monthly','2026-12','Monthly']
+  ] as const)('keeps a copied/renamed local %s report out of all dual-zone entry points', async (kind,period,folder) => {
+    const vault = createTempDir(), manager = new VaultManager(() => vault);
+    await manager.ensureVaultStructure();
+    const fixture = markLocalWorkdeskReport('FIXTURE_PRIVATE_REPORT_BODY');
+    const report = await manager.writeWorkReport(kind, period, fixture);
+    const ordinaryPath = path.join(vault,folder,period+'.md');
+    fs.copyFileSync(report.filePath, ordinaryPath);
+    // The ordinary document read and both overwrite paths must not expose raw
+    // contents, including in conflict error details with mismatched hashes.
+    const operations = [
+      manager.readDocument(kind, period),
+      manager.writeAiZone(kind,period,'new AI'),
+      manager.writeAiZone(kind,period,'new AI','0'.repeat(64)),
+      manager.writeUserZone(kind,period,'new human'),
+      manager.writeUserZone(kind,period,'new human','0'.repeat(64))
+    ].map(operation=>operation.catch(e=>e));
+    for (const operation of operations) {
+      const error = await operation;
+      expect(error).toMatchObject({code:ERROR_CODES.WORKDESK_PRIVATE_VAULT});
+      expect(JSON.stringify(error)).not.toContain('FIXTURE_PRIVATE_REPORT_BODY');
+    }
+    expect(fs.readFileSync(ordinaryPath,'utf8')).toBe(fixture);
+    expect((await manager.readRawFile(report.relativePath))?.content).toBe(fixture);
   });
 
   it('backs up corrupted files to .dailypulse-backups without overwriting the original file', async () => {

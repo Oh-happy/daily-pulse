@@ -1066,9 +1066,16 @@ describe('report input validation', () => {
   ] as const)('validates modes before running %s', async (channel, period, pipeline) => {
     const run = vi.fn(async () => ({}));
     registerIpcHandlers({ [pipeline]: { run } } as unknown as IpcDependencies);
-    for (const request of [period, { ...period, reportMode: 'personal_review' }, { ...period, reportMode: 'work_report' }]) {
+    const workdeskConsent = { workspaceId: 'fixture', fromDate: '2026-12-28', toDate: '2026-12-28',
+      audience: 'work', ids: [], snapshot: '[]', supplement: 'MOCK_CONFIRMED_FACT' };
+    for (const request of [period, { ...period, reportMode: 'personal_review' },
+      { ...period, reportMode: 'work_report', workdeskConsent }]) {
       expect(await invokeHandler(channel, request)).toMatchObject({ ok: true });
       expect(run).toHaveBeenLastCalledWith(expect.objectContaining(request));
+    }
+    for (const unconfirmed of [undefined, { ...workdeskConsent, supplement: ' ' }]) {
+      expect(await invokeHandler(channel, { ...period, reportMode: 'work_report', workdeskConsent: unconfirmed }))
+        .toMatchObject({ ok: false, error: { code: ERROR_CODES.INVALID_INPUT } });
     }
     for (const reportMode of [null, '', 'work', 1, ['work_report']]) {
       expect(await invokeHandler(channel, { ...period, reportMode })).toMatchObject({

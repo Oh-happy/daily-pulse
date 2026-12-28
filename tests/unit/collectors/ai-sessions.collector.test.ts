@@ -13,7 +13,7 @@ const range = dateRange('2025-02-02');
 const config = { ...DEFAULT_AI_SESSIONS_CONFIG, enabled: true, enableLocalLogFallback: false };
 const signal = new AbortController().signal;
 
-it('reads the day object, filters the independent list by either endpoint, fetches latest transcript only', async () => {
+it('reads dated rollups, filters endpoint hints, and only accepts timestamped target-day transcript parts', async () => {
   const session = { agent: 'agy', id: 'one', title: 'task', cwd: '/work', cost: 2, input: 1, output: 2,
     models: [{ model: 'model' }], start: range.startIso, last: range.startIso, transcript: true };
   const run = vi.fn().mockResolvedValueOnce(JSON.stringify({
@@ -22,13 +22,15 @@ it('reads the day object, filters the independent list by either endpoint, fetch
   })).mockResolvedValueOnce(JSON.stringify([session,
     { ...session, id: 'two', last: range.endIso, start: '2020-01-01' },
     { ...session, id: 'old', start: '2020-01-01', last: '2021-01-01' }
-  ])).mockResolvedValueOnce(JSON.stringify({ session, transcript: { parts: [{ role: 'assistant', kind:'text', text: 'fixed token=private' }], cut:true }, next:1, notes:['more from message 1'] }));
+  ])).mockResolvedValueOnce(JSON.stringify({ session, transcript: { parts: [{ role: 'user', kind:'text', text: 'historical request', timestamp: '2020-01-01T10:00:00Z' }, { role: 'assistant', kind:'text', text: 'undated history' }, { role: 'assistant', kind:'text', text: 'fixed token=private', timestamp: range.endIso }], cut:true }, next:1, notes:['more from message 1'] }));
   const out = await new AiSessionsCollector(new MagpieSource(run)).collect(range,
     { ...config, maxSnippetSessions: 1 }, signal);
   expect(run.mock.calls.map(c => c[1])).toEqual([['sessions','--days','90','--json'],
     ['sessions','--limit','100','--json'],['sessions','show','agy:two','--max-chars','1200','--json']]);
   expect(out.stats).toMatchObject({ count: 2, cost: 5, active: 32, models: 'model', cache_read: 44 });
-  expect(out.items[0]).toMatchObject({ summary: 'fixed token=[REDACTED]', metrics: {model:'model',cost:2} });
+  expect(out.items[0]).toMatchObject({ summary: '当日助手回复（未独立验证）：fixed token=[REDACTED]', metrics: {agent:'agy',dateEvidence:'event'} });
+  expect(out.items[1].metrics).toEqual({ agent:'agy',dateEvidence:'metadata' });
+  expect(JSON.stringify(out.items)).not.toMatch(/historical request|undated history/);
 });
 
 it('falls back to four local formats, skips stale logs, deduplicates by id and prefers Magpie', async () => {
@@ -38,7 +40,7 @@ it('falls back to four local formats, skips stale logs, deduplicates by id and p
       const dir = join(root,agent);
       mkdirSync(dir,{recursive:true});
       const path = join(dir,file);
-      writeFileSync(path,rows.map(r => JSON.stringify(r)).join('\n'));
+      writeFileSync(path,rows.map(r => JSON.stringify(typeof r === 'object' && r ? { timestamp: stale ? '2020-01-01T00:00:00Z' : range.startIso, ...r } : r)).join('\n'));
       const time = new Date(stale ? '2020-01-01' : range.startIso);
       utimesSync(path,time,time);
       return dir;
@@ -58,13 +60,14 @@ it('falls back to four local formats, skips stale logs, deduplicates by id and p
       {...config,enableLocalLogFallback:true,customLogPaths},signal);
     const out = await collect();
     expect(out.status).toBe('partial');
-    expect(out.items.map(i=>i.title)).toEqual(['orca','claude','task','file:///working']);
+    expect(out.items.map(i=>i.title)).toEqual(['orca','claude','task']);
     expect(out.items[1].metrics).toMatchObject({model:'test',messages:2});
     expect(out.items[2].projectOrContext).toBe('/repo');
     run.mockResolvedValueOnce('{}').mockResolvedValueOnce(JSON.stringify([{ id:'one',agent:'agy',title:'preferred',last:range.endIso }]));
     const preferred = await collect();
-    expect(preferred.items).toHaveLength(4);
-    expect(preferred.items[0].title).toBe('preferred');
+    expect(preferred.items).toHaveLength(3);
+    expect(preferred.items[0].title).toBe('orca');
+    expect(preferred.items[0].metrics?.dateEvidence).toBe('event');
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
 
@@ -79,8 +82,8 @@ it('uses inclusive history days, ignores pagination notes and derives distinct d
       .mockResolvedValueOnce(JSON.stringify({transcript:{parts:[],cut:false},notes:['more from message 1']}));
     const out = await new AiSessionsCollector(new MagpieSource(run)).collect(range,config,signal);
     expect(run.mock.calls[0][1]).toEqual(['sessions','--days','3','--json']);
-    expect(out.items[0].summary).toBe('fallback');
-    expect(out.stats.models).toBe('a, b');
+    expect(out.items[0].summary).toContain('不能作为今日任务完成证据');
+    expect(out.stats.models).toBeUndefined();
   } finally { vi.useRealTimers(); }
 });
 
@@ -93,7 +96,7 @@ it('scans mainstream local sources, prefers custom roots and silently skips abse
     for (const source of sources) {
       const dir = join(root, source);
       mkdirSync(dir, { recursive: true });
-      const workspace = ['workbuddy', 'trae', 'windsurf'].includes(source);
+      const workspace = false; // workspace metadata alone is not a date-stamped AI event
       const path = join(dir, workspace ? 'workspace.json' : 'session.jsonl');
       const data = workspace
         ? JSON.stringify({ folder: '/workspace/' + source, title: source + ' workspace' })
@@ -108,7 +111,7 @@ it('scans mainstream local sources, prefers custom roots and silently skips abse
     writeFileSync(join(root, 'qianwen', 'malformed.jsonl'), '{not-json}\n');
     writeFileSync(join(root, 'qianwen', 'notes.txt'), 'not a supported export');
     const jsonPath = join(root, 'qwenCode', 'session.json');
-    writeFileSync(jsonPath, JSON.stringify({ title: 'Qwen JSON session', messages: [{ role: 'user', content: 'JSON task' }] }));
+    writeFileSync(jsonPath, JSON.stringify({ title: 'Qwen JSON session', messages: [{ role: 'user', content: 'Qwen JSON session', timestamp: range.startIso }] }));
     utimesSync(jsonPath, new Date(range.startIso), new Date(range.startIso));
     const out = await new AiSessionsCollector().collect(range, {
       ...config, useMagpie: false, enableLocalLogFallback: true,
@@ -170,7 +173,7 @@ it('bounds Orca traversal and rows, retains target-day replies across later writ
       customLogPaths:{orca:root,cursor:root}},signal);
     expect(out.items.map(i=>i.id).sort()).toEqual(['first','flat','second']);
     for (const item of out.items)
-      expect(item).toMatchObject({title:'task',summary:'answer',timestamp:range.startIso,metrics:{messages:3}});
+      expect(item).toMatchObject({title:'task',summary:'当日请求（未证实交付）：task\n当日助手回复（未独立验证）：answer',timestamp:range.startIso,metrics:{messages:2,toolCalls:1}});
     expect(out.warnings).toHaveLength(2);
   } finally { rmSync(root,{recursive:true,force:true}); }
 });
@@ -180,7 +183,7 @@ it('omits local message bodies from titles, summaries and model context when sni
   const root = mkdtempSync(resolve('tests/session-'));
   try {
     const file = join(root,'conversation.jsonl');
-    writeFileSync(file, JSON.stringify({role:'user',content:'private-body'})+'\n'+JSON.stringify({role:'assistant',content:'private-reply'}));
+    writeFileSync(file, JSON.stringify({role:'user',content:'private-body',timestamp:range.startIso})+'\n'+JSON.stringify({role:'assistant',content:'private-reply',timestamp:range.startIso}));
     const time = new Date(range.startIso);
     utimesSync(file,time,time);
     const out = await new AiSessionsCollector().collect(range,{
@@ -242,4 +245,106 @@ it('uses inclusive message timestamps before mtime for JSON and filters JSONL pe
     expect(out.items.map(i => i.metrics?.messages)).toEqual([2, 2]);
     expect(JSON.stringify(out.items)).not.toMatch(/row0|row3/);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it('only attributes explicitly timed today events from resumed files in local natural day, never file mtime or session updatedAt', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  const day = { targetDate: '2026-12-28', startIso:'2026-12-27T16:00:00.000Z', endIso:'2026-12-28T15:59:59.999Z' };
+  try {
+    const write = (name: string, rows: unknown[], modified = day.endIso) => {
+      const file = join(root, name);
+      mkdirSync(join(file,'..'), { recursive:true });
+      writeFileSync(file, name.endsWith('.jsonl') ? rows.map(row => JSON.stringify(row)).join('\n') : JSON.stringify(rows[0]));
+      utimesSync(file, new Date(modified), new Date(modified));
+    };
+    write('claude/historical.jsonl', [
+      {role:'user',content:'HISTORICAL ONLY',timestamp:'2026-12-27T23:59:59+08:00'},
+      {role:'assistant',content:'UNKNOWN TIME'}
+    ]);
+    write('claude/resumed.jsonl', [
+      {role:'user',content:'HISTORICAL START',timestamp:'2026-12-22T09:00:00+08:00'},
+      {role:'user',content:'AMBIGUOUS LOCAL TIME',timestamp:'2026-12-28T13:00:00'},
+      {role:'user',content:'PSEUDO UPDATED',updatedAt:'2026-12-28T08:00:00+08:00'},
+      {role:'assistant',content:'AUTHENTIC TODAY REPLY',timestamp:'2026-12-28T00:00:00+08:00'},
+      {role:'assistant',content:'TOMORROW',timestamp:'2026-12-29T00:00:00+08:00'}
+    ], '2026-12-29T00:00:00+08:00');
+    write('qwen/chat.json', [{title:'HISTORICAL TITLE',updatedAt:day.endIso,messages:[
+      {role:'user',content:'HISTORICAL BODY',timestamp:'2026-12-27T23:59:59+08:00'},
+      {role:'assistant',content:'UNKNOWN BODY'},
+      {role:'user',content:'AUTHENTIC QWEN',timestamp: day.endIso}
+    ]}]);
+    write('codex/session.jsonl', [
+      {type:'session_meta',payload:{id:'codex-id'},timestamp:'2026-12-22T09:00:00+08:00'},
+      {type:'response_item',payload:{role:'user',content:[{text:'AUTHENTIC CODEX'}]},timestamp:day.startIso},
+      {type:'event_msg',payload:{type:'user_message',message:'AUTHENTIC CODEX'},timestamp:day.startIso}
+    ]);
+    write('cursor/workspace.json',[{folder:'HISTORICAL WORKSPACE',updatedAt:day.endIso}]);
+    const run = vi.fn()
+      .mockResolvedValueOnce(JSON.stringify({ from:day.targetDate, to:day.targetDate,days:[{date:day.targetDate,input:3}]}))
+      .mockResolvedValueOnce(JSON.stringify([{agent:'codex',id:'codex-id',title:'HISTORICAL CODEX TITLE',start:'2026-12-22T09:00:00+08:00',last:day.endIso,transcript:true,input:9999,cost:990}]))
+      .mockResolvedValueOnce(JSON.stringify({transcript:{parts:[{role:'user',text:'UNDATED MAGPIE'}]}}));
+    const out = await new AiSessionsCollector(new MagpieSource(run)).collect(day, {
+      ...config,useMagpie:true,enableLocalLogFallback:true,
+      localSources:{...AI_SESSION_LOCAL_SOURCES,...Object.fromEntries(Object.keys(AI_SESSION_LOCAL_SOURCES).map(k=>[k,['claudeCode','qwenCode','codex','cursor'].includes(k)]))},
+      customLogPaths:{claudeCode:join(root,'claude'),qwenCode:join(root,'qwen'),codex:join(root,'codex'),cursor:join(root,'cursor')}
+    },signal);
+    expect(out.items).toHaveLength(3);
+    expect(out.items.find(item=>item.id==='codex-id')).toMatchObject({title:'AUTHENTIC CODEX',metrics:{messages:1,dateEvidence:'event'}});
+    expect(out.stats.input).toBe(3);
+    expect(out.stats.cost).toBeUndefined();
+    expect(out.stats.dateEvidenceVersion).toBe(3);
+    expect(JSON.stringify(out.items)).toContain('AUTHENTIC TODAY REPLY');
+    expect(JSON.stringify(out.items)).toContain('AUTHENTIC QWEN');
+    expect(JSON.stringify(out.items)).not.toMatch(/HISTORICAL|UNKNOWN|TOMORROW|AMBIGUOUS|UNDATED|PSEUDO|9999/);
+  } finally { rmSync(root,{recursive:true,force:true}); }
+});
+
+it('separates authentic same-day requests from forwarded history, Claude tool-result-as-user, Codex controls and Orca errors', async () => {
+  const root = mkdtempSync(resolve('tests/session-'));
+  const day = { targetDate: '2026-12-28', startIso:'2026-12-27T16:00:00.000Z', endIso:'2026-12-28T15:59:59.999Z' };
+  try {
+    const write = (name: string, rows: unknown[]) => {
+      const file = join(root, name);
+      mkdirSync(join(file,'..'), { recursive:true });
+      writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\n'));
+      utimesSync(file, new Date(day.endIso), new Date(day.endIso));
+    };
+    write('claude/claude-session.jsonl', [
+      {type:'user',isCompactSummary:true,timestamp:day.startIso,message:{role:'user',content:[{type:'text',text:'OLD HISTORY COMPACTION'}]}},
+      {type:'user',timestamp:day.startIso,message:{role:'user',content:[{type:'tool_result',content:[{type:'text',text:'OLD IPC READ RESULT'}]}]}},
+      {type:'user',timestamp:day.startIso,sourceToolAssistantUUID:'123',message:{role:'user',content:[{type:'text',text:'OLD TOOL RESULT EVEN IF TEXT'}]}},
+      {type:'user',timestamp:day.startIso,message:{role:'user',content:[{type:'text',text:'<system-reminder>OLD AUTO CONTEXT</system-reminder>'}]}},
+      {type:'user',timestamp:day.startIso,message:{role:'user',content:[{type:'text',text:'继续昨天 Item111，只读复查'},{type:'text',text:'<task-notification>OLD ASYNC COMPLETION</task-notification>'}]}},
+      {type:'assistant',timestamp:day.endIso,message:{role:'assistant',content:[{type:'thinking',thinking:'OLD THINKING'},{type:'tool_use',input:{old:'OLD TOOL INPUT'}},{type:'text',text:'已查看，尚未修改任何代码'}]}}
+    ]);
+    write('codex/codex-session.jsonl', [
+      {type:'response_item',payload:{type:'custom_tool_call_output',output:'OLD CODEX OUTPUT'},timestamp:day.startIso},
+      {type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'Message Type: MESSAGE\nTask name: /root/worker\nSender: /root\nPayload: OLD INTERNAL TRANSFER'}]},timestamp:day.startIso},
+      {type:'response_item',payload:{role:'user',content:[{type:'input_text',text:'今天看看之前 AlphaData 简历，不需要修改'}]},timestamp:day.endIso},
+      {type:'response_item',payload:{role:'assistant',content:[{type:'output_text',text:'仅提出复盘建议'}]},timestamp:day.endIso}
+    ]);
+    write('orca/session/.system_generated/logs/transcript.jsonl', [
+      {type:'USER_INPUT',source:'USER_EXPLICIT',created_at:day.startIso,content:'检查图片生成是否恢复'},
+      {type:'GENERIC',source:'MODEL',status:'ERROR',created_at:day.endIso,error:{code:503},content:'OLD OUTPUT ERROR DETAILS'},
+      {type:'PLANNER_RESPONSE',source:'MODEL',status:'ERROR',created_at:day.endIso,content:'OLD ERROR RESPONSE'},
+      {type:'PLANNER_RESPONSE',source:'MODEL',status:'DONE',created_at:day.endIso,tool_calls:[{}]},
+      {type:'PLANNER_RESPONSE',source:'MODEL',status:'DONE',created_at:day.endIso,content:'尚未确认恢复'}
+    ]);
+    const out = await new AiSessionsCollector().collect(day, {
+      ...config,useMagpie:false,enableLocalLogFallback:true,
+      localSources:{...AI_SESSION_LOCAL_SOURCES,...Object.fromEntries(Object.keys(AI_SESSION_LOCAL_SOURCES).map(k=>[k,['claudeCode','codex','orca'].includes(k)]))},
+      customLogPaths:{claudeCode:join(root,'claude'),codex:join(root,'codex'),orca:join(root,'orca')}
+    },signal);
+    // Use unique IDs for each source (Codex/Claude may both call a file session.jsonl).
+    const combined = JSON.stringify(out.items);
+    expect(combined).not.toMatch(/OLD (?:HISTORY|IPC|TOOL|AUTO|ASYNC|THINKING|CODEX|INTERNAL|OUTPUT|ERROR)/);
+    const claude = out.items.find(i=>i.metrics?.agent==='claudeCode');
+    expect(claude).toMatchObject({title:'继续昨天 Item111，只读复查',metrics:{requests:1,replies:1,toolResults:2,toolCalls:1}});
+    expect(claude?.summary).toContain('尚未修改任何代码');
+    expect(out.items.find(i=>i.metrics?.agent==='codex')).toMatchObject({title:'今天看看之前 AlphaData 简历，不需要修改',metrics:{requests:1,replies:1,toolResults:1}});
+    // Orca's real protocol failure is a count, not a completed task or old text.
+    const orca=out.items.find(i=>i.metrics?.agent==='orca');
+    expect(orca).toMatchObject({metrics:{requests:1,replies:1,errors:2,toolCalls:1}});
+    expect(orca?.summary).toContain('未独立验证');
+  } finally { rmSync(root,{recursive:true,force:true}); }
 });

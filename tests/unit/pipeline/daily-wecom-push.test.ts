@@ -153,7 +153,7 @@ describe('DailyPipeline & MonthlyPipeline with WeChatCollector and WeComCollecto
       });
 
       const dailyRes = await dailyPipeline.run({ targetDate: '2026-12-27' });
-      expect(capturedDailyPrompt).toContain('微信聊天记录');
+      expect(capturedDailyPrompt).toContain('消息记录（手动导入及微信导出）');
       expect(capturedDailyPrompt).toContain('WECHAT_UNIQUE_MARKER_8B');
       expect(fs.existsSync(dailyRes.filePath)).toBe(true);
       expect(summaryRepo.getByKey('daily', '2026-12-27')).not.toBeNull();

@@ -99,6 +99,7 @@ export interface WorkspaceValue {
   refresh: () => void;
   go: (page: number) => void;
   openTodo?: (date?: string, index?: number) => void;
+  openWorkdeskTodo?: (target: import('../lib/workdesk-tasks').WorkdeskTodoTarget) => void;
   openDaily?: (date: string, query?: string) => void;
   openMonthly?: (month?: string, query?: string, section?: string) => void;
   openGoals?: (goalId?: string) => void;

@@ -21,7 +21,8 @@ import {
   type ImportCcSwitchProfileResult,
   type MagpieDetectResult,
   type PipelineAiProgress,
-  type PromptsConfig
+  type PromptsConfig,
+  type PromptsUpdate
 } from '@shared/types';
 import type { SecretStore, SettingsRepository } from '../storage';
 import { ApiProvider } from './api.provider';
@@ -94,7 +95,7 @@ function configuredModelForTarget(target: ExecutionTarget, config: AiConfig): st
       case 'api':
         return target.profile.api.model.trim();
       case 'cli':
-        return `${target.profile.cli.tool}-cli`;
+        return target.profile.cli.model?.trim() || `${target.profile.cli.tool}-cli`;
     }
   }
   switch (target.provider) {
@@ -105,7 +106,7 @@ function configuredModelForTarget(target: ExecutionTarget, config: AiConfig): st
     case 'api':
       return config.api.model.trim();
     case 'cli':
-      return `${config.cli.tool}-cli`;
+      return config.cli.model?.trim() || `${config.cli.tool}-cli`;
   }
 }
 
@@ -277,6 +278,11 @@ export class AiRouter {
     };
   }
 
+  listClaudeModels(signal?: AbortSignal): Promise<AiModelOption[]> {
+    const collectors = this.settingsRepo.getSection('collectors.config', DEFAULT_APP_SETTINGS['collectors.config']);
+    return this.cliProvider.listClaudeModels(signal, collectors.aiSessions?.magpieBinaryPath);
+  }
+
   async listModels(provider?: AiProviderKind, signal?: AbortSignal): Promise<AiModelOption[]> {
     const config = this.getAiConfig();
     const target = provider ?? config.activeProvider;
@@ -290,7 +296,7 @@ export class AiRouter {
       case 'cli':
         return [
           {
-            id: `${config.cli.tool}-cli`,
+            id: config.cli.model?.trim() || `${config.cli.tool}-cli`,
             name: `${CLI_TOOL_NAMES[config.cli.tool]} CLI`,
             provider: 'cli'
           }
@@ -302,7 +308,8 @@ export class AiRouter {
 
   async listProfileModels(profileId: string, signal?: AbortSignal): Promise<AiModelOption[]> {
     const config = this.getAiConfig();
-    const profile = this.findProfile(config, profileId);
+    // The settings UI exposes legacy profiles before first saving; discovery is read-only.
+    const profile = ensureAiProfiles(config).profiles.find((p) => p.id === profileId);
     if (!profile) {
       throw new AppError(ERROR_CODES.NOT_FOUND, `未找到模型档案：${profileId}`);
     }
@@ -316,7 +323,7 @@ export class AiRouter {
       case 'cli':
         return [
           {
-            id: `${profile.cli.tool}-cli`,
+            id: profile.cli.model?.trim() || `${profile.cli.tool}-cli`,
             name: `${CLI_TOOL_NAMES[profile.cli.tool]} CLI`,
             provider: 'cli'
           }
@@ -363,11 +370,15 @@ export class AiRouter {
   }
 
   async generate({ onProgress, ...request }: AiGenerateRequest): Promise<AiGenerateResponse> {
+    const beforeSend = request.beforeSend;
     const config = this.getAiConfig();
     const primaryTarget = this.resolvePrimaryTarget(config);
     const primaryProvider = primaryTarget.provider;
-    let primaryModel = request.model?.trim() || configuredModelForTarget(primaryTarget, config);
+    let primaryModel = (primaryProvider !== 'cli' ? request.model?.trim() : undefined) || configuredModelForTarget(primaryTarget, config);
 
+    const invokeCli = (input: AiGenerateRequest, cli: AiConfig['cli']) => cli.reasoningEffort
+      ? this.cliProvider.generate(input, cli, this.settingsRepo.getSection('collectors.config', DEFAULT_APP_SETTINGS['collectors.config']).aiSessions?.magpieBinaryPath)
+      : this.cliProvider.generate(input, cli);
     const invokeTarget = (target: ExecutionTarget, input: AiGenerateRequest) => {
       if (target.profile) {
         switch (target.profile.provider) {
@@ -383,23 +394,31 @@ export class AiRouter {
           case 'api':
             return this.apiProvider.generate(input, target.profile.api);
           case 'cli':
-            return this.cliProvider.generate(input, target.profile.cli);
+            return invokeCli(input, target.profile.cli);
         }
       }
       switch (target.provider) {
-        case 'magpie':
+        case 'magpie': {
+          // The traditional same-gateway fallback has its own chosen model/effort.
+          if (input !== request && config.fallback?.mode === 'magpie_model' && target.modelOverride) {
+            return this.magpieProvider.generate(input, {
+              ...config.magpie, selectedModel: target.modelOverride,
+              reasoningEffort: config.fallback.magpieReasoningEffort || ''
+            });
+          }
           if (input === request && !primaryModel) {
             return this.magpieProvider.generate(input, config.magpie, (id) => {
               primaryModel = id;
             });
           }
           return this.magpieProvider.generate(input, config.magpie);
+        }
         case 'cc_switch':
           return this.ccSwitchProvider.generate(input, defaultCcSwitchConfig(config));
         case 'api':
           return this.apiProvider.generate(input, config.api);
         case 'cli':
-          return this.cliProvider.generate(input, config.cli);
+          return invokeCli(input, config.cli);
         default:
           throw new AppError(ERROR_CODES.INVALID_INPUT, '不支持的 AI 引擎');
       }
@@ -429,6 +448,8 @@ export class AiRouter {
 
     notifyProgress({ phase: 'primary', ...engine(primaryTarget, primaryModel) });
     try {
+      request.signal?.throwIfAborted();
+      beforeSend?.();
       const res = await invokeTarget(primaryTarget, request);
       notifyProgress({ phase: 'done', ...engine(primaryTarget, res.model || primaryModel) });
       return {
@@ -463,6 +484,10 @@ export class AiRouter {
       const reportBackup = (phase: PipelineAiProgress['phase'], model = fallbackModel) =>
         notifyProgress({ phase, ...engine(fallbackTarget, model), fallbackFrom });
       reportBackup('fallback');
+      // A failure or async wait on the main engine does not preserve consent.
+      // Surface a revoked policy directly, rather than treating it as a model error.
+      request.signal?.throwIfAborted();
+      beforeSend?.();
       try {
         const res = await invokeTarget(fallbackTarget, {
           ...request,
@@ -509,7 +534,7 @@ export class AiRouter {
     return this.promptManager.getPrompts();
   }
 
-  savePrompts(input: PromptsConfig): Promise<PromptsConfig> {
+  savePrompts(input: PromptsUpdate): Promise<PromptsConfig> {
     return this.promptManager.savePrompts(input);
   }
 

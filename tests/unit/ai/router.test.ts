@@ -409,3 +409,76 @@ it('resets stale top-level api.secretRef in syncTopLevelFromActiveProfile when s
   expect(syncedFirstApi.api.secretRef).toBe('ai.profile.p-api-2');
   expect(syncedFirstApi.api.vendor).toBe('anthropic');
 });
+
+it('lists a Magpie profile’s live catalog read-only, including an unsaved legacy profile', async () => {
+  const config = structuredClone(DEFAULT_APP_SETTINGS['ai.config']);
+  config.activeProvider = 'cli';
+  config.magpie = { selectedModel: 'old-model', gatewayUrlOverride: 'http://127.0.0.1:9527' };
+  const setSection = vi.fn();
+  const requests: Array<{ url: string; method?: string }> = [];
+  const provider = new MagpieProvider({} as never, {
+    fetch: async (input, init) => {
+      requests.push({ url: String(input), method: init?.method });
+      return new Response(JSON.stringify({ data: [{ id: 'tested-model', name: 'Test Model' }] }));
+    }
+  });
+  const router = new AiRouter({ getSection: () => config, setSection } as never, {} as never, {
+    magpieProvider: provider
+  });
+  expect(await router.listProfileModels('legacy-magpie')).toMatchObject([
+    { id: 'tested-model', name: 'Test Model', provider: 'magpie' }
+  ]);
+  expect(requests).toStrictEqual([{ url: 'http://127.0.0.1:9527/v1/models', method: 'GET' }]);
+  expect(setSection).not.toHaveBeenCalled();
+  expect(config.profiles?.length ?? 0).toBe(0);
+});
+
+it('reports the configured CLI model in primary and fallback metadata without substituting a gateway model', async () => {
+  const config = structuredClone(DEFAULT_APP_SETTINGS['ai.config']);
+  config.activeProvider = 'cli';
+  config.cli = {...config.cli, tool:'claude', model:'my-claude/glm-5.4'};
+  const cli = vi.fn().mockResolvedValue({content:'mock',provider:'cli',model:'my-claude/glm-5.4'});
+  const router = new AiRouter({getSection:()=>config} as never,{} as never, {cliProvider:{generate:cli} as never});
+  const progress = vi.fn();
+  const result = await router.generate({systemPrompt:'s',userPrompt:'u',model:'ignored-gateway-model',onProgress:progress});
+  expect(result).toMatchObject({primaryModel:'my-claude/glm-5.4',modelUsed:'my-claude/glm-5.4'});
+  expect(progress.mock.calls[0][0]).toMatchObject({phase:'primary',provider:'cli',model:'my-claude/glm-5.4'});
+  expect(cli.mock.calls[0][1]).toMatchObject({model:'my-claude/glm-5.4',tool:'claude'});
+});
+
+it('stops before any fallback transmission if material policy changes after the primary attempt', async () => {
+  const { router, f, magpie, api } = fixture(new Error('HTTP 503'));
+  f.enabled = true;
+  f.mode = 'provider';
+  let permitted = true;
+  const permissionError = new AppError('INVALID_INPUT', '授权已变化');
+  await expect(router.generate({
+    ...request,
+    beforeSend: () => { if (!permitted) throw permissionError; },
+    onProgress: progress => { if (progress.phase === 'fallback') permitted = false; }
+  })).rejects.toBe(permissionError);
+  expect(magpie).toHaveBeenCalledTimes(1);
+  expect(api).not.toHaveBeenCalled();
+});
+
+it('content mutation during a primary attempt vetoes backup even if policy revision itself is unchanged', async () => {
+  const { DailyPulseDatabase } = await import('@main/storage');
+  const db = await DailyPulseDatabase.open({filePath:':memory:'});
+  try {
+    const { router, f, magpie, api } = fixture(new Error('HTTP 503'));
+    f.enabled = true;
+    f.mode = 'provider';
+    const epoch = db.materialContentRevision;
+    magpie.mockReset().mockImplementationOnce(async () => {
+      // Mutations such as changing outcome visibility invalidate the receipt
+      // without needing any separate material permission policy update.
+      db.run("UPDATE workdesk_outcomes SET visibility='local' WHERE workspace_id='fixture'");
+      throw new Error('HTTP 503');
+    });
+    await expect(router.generate({...request, beforeSend: () => {
+      if (db.materialContentRevision !== epoch) throw new AppError('INVALID_INPUT', '素材内容已变化');
+    }})).rejects.toThrow('素材内容已变化');
+    expect(magpie).toHaveBeenCalledTimes(1);
+    expect(api).not.toHaveBeenCalled();
+  } finally { await db.close(); }
+});

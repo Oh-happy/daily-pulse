@@ -8,6 +8,10 @@ import {
 } from '@shared/constants/defaults';
 import { MILESTONES_BLOCK_START, MILESTONES_BLOCK_END } from '@shared/constants/markers';
 import type { AiRouter } from '@main/ai';
+import { selectWorkdeskMaterials, type WorkdeskPrivatePlanSnapshot } from '@main/workdesk/materials';
+import { workdeskSelectionSnapshot } from '@shared/workdesk-consent';
+import { stripLocalWorkdeskReportMarker, WORKDESK_LOCAL_REPORT_MARKER } from '@shared/work-report';
+import type { WorkdeskOutcome } from '@shared/types/workdesk';
 import { FeishuCollector } from '@main/collectors/external';
 import { CollectorRegistry } from '@main/collectors/registry';
 import { VaultManager } from '@main/markdown';
@@ -29,13 +33,16 @@ afterEach(async () => {
 });
 const targetDate = '2026-12-27',
   targetMonth = '2026-12';
+const manualConsent = (fromDate: string, toDate = fromDate) => ({
+  workspaceId: 'fixture', fromDate, toDate, audience: 'work' as const, ids: [], snapshot: '[]', supplement: 'MOCK_CONFIRMED_DELIVERY'
+});
 const remote = {
   documentId: 'doc',
   documentUrl: 'https://feishu.cn/docx/doc',
   created: true,
   revisionId: 3
 };
-async function setup(mode: 'feishu' | 'hybrid' | 'local', failure?: string) {
+async function setup(mode: 'feishu' | 'hybrid' | 'local', failure?: string, outcomes: WorkdeskOutcome[] = [], workdeskPrivatePlanSnapshot?: WorkdeskPrivatePlanSnapshot) {
   const vaultPath = mode !== 'feishu' ? fs.mkdtempSync(path.join(os.tmpdir(), 'dp-hybrid-')) : null;
   const db = await DailyPulseDatabase.open({ filePath: ':memory:' });
   cleanup.push(async () => {
@@ -121,11 +128,14 @@ async function setup(mode: 'feishu' | 'hybrid' | 'local', failure?: string) {
     summaryRepo,
     notesRepo: new NotesRepository(db),
     feishuWorkspace: workspace as unknown as FeishuWorkspaceService,
-    vaultGitSync: { afterSummary: vi.fn() }
+    vaultGitSync: { afterSummary: vi.fn() },
+    workdeskPrivatePlanSnapshot,
+    workdeskMaterials: async (input: Parameters<typeof selectWorkdeskMaterials>[0]) => ({ ...selectWorkdeskMaterials(input, outcomes), workspaceId: 'fixture' })
   };
+  const collectorRegistry = new CollectorRegistry(new CollectorRepository(db), () => ({}));
   const daily = new DailyPipeline({
     ...common,
-    collectorRegistry: new CollectorRegistry(new CollectorRepository(db), () => ({})),
+    collectorRegistry,
     feishuCollector
   });
   const monthly = new MonthlyPipeline({
@@ -133,7 +143,7 @@ async function setup(mode: 'feishu' | 'hybrid' | 'local', failure?: string) {
     growthRepo,
     appUsageRepo: new AppUsageRepository(db)
   });
-  return { daily, monthly, workspace, growthRepo, fetch, prompts, ...common };
+  return { daily, monthly, workspace, growthRepo, fetch, prompts, collectorRegistry, ...common };
 }
 it('runs both pipelines, pushes a linked card and adopts without any local directory', async () => {
   const f = await setup('feishu');
@@ -211,8 +221,9 @@ it.each([undefined, 'personal_review', 'work_report'] as const)(
     const f = await setup(reportMode === 'work_report' ? 'hybrid' : 'feishu');
     if (reportMode === 'work_report') await f.vaultManager.writeAiZone('daily', targetDate, 'summary-daily');
     await f.settingsRepo.setSection('habits.config', { items: [], scores: { [targetDate]: 9 }, moods: { [targetDate]: '忙碌' } });
-    await f.daily.run({ targetDate, skipCollect: true, reportMode });
-    await f.monthly.run({ targetMonth, reportMode });
+    const work = reportMode === 'work_report';
+    await f.daily.run({ targetDate, skipCollect: true, reportMode, workdeskConsent: work ? manualConsent(targetDate) : undefined });
+    await f.monthly.run({ targetMonth, reportMode, workdeskConsent: work ? manualConsent(targetMonth + '-01', targetMonth + '-31') : undefined });
     expect(f.prompts).toHaveLength(2);
     for (const prompt of f.prompts) {
       if (reportMode === 'work_report') {
@@ -233,11 +244,32 @@ it.each([undefined, 'personal_review', 'work_report'] as const)(
       expect(f.prompts[0]).toContain('明日重点');
       expect(f.prompts[0]).not.toContain('忙碌');
       expect(f.prompts[1]).toContain('下月规划');
-      expect(f.prompts[1]).toContain('summary-daily');
+      expect(f.prompts[1]).not.toContain('summary-daily');
       expect(f.prompts[1]).toContain(MILESTONES_BLOCK_START);
     }
   }
 );
+
+it('rejects unconfirmed work on all invocation paths and never collects or injects Git into a confirmed report', async () => {
+  const f = await setup('local');
+  const collect = vi.spyOn(f.collectorRegistry, 'runAll');
+  const snapshots = vi.spyOn(f.collectorRegistry, 'getSnapshots');
+  const empty = { ...manualConsent(targetDate), supplement: '  ' };
+  await expect(f.daily.run({ targetDate, reportMode: 'work_report' })).rejects.toThrow('确认');
+  await expect(f.daily.run({ targetDate, reportMode: 'work_report', workdeskConsent: empty })).rejects.toThrow('至少');
+  await expect(f.monthly.run({ targetMonth, reportMode: 'work_report' })).rejects.toThrow('确认');
+  expect(f.prompts).toEqual([]);
+  expect(collect).not.toHaveBeenCalled();
+  expect(snapshots).not.toHaveBeenCalled();
+  expect(await f.vaultManager.readRawFile('Daily/' + targetDate + '.report.md')).toBeNull();
+  for (const skipCollect of [true, false]) {
+    await f.daily.run({ targetDate, skipCollect, collectorIds: ['git'], reportMode: 'work_report', workdeskConsent: manualConsent(targetDate) });
+    expect(f.prompts.at(-1)).toContain('MOCK_CONFIRMED_DELIVERY');
+    expect(f.prompts.at(-1)).not.toContain('Git 提交采集计数');
+  }
+  expect(collect).not.toHaveBeenCalled();
+  expect(snapshots).not.toHaveBeenCalled();
+});
 
 it('rejects work reports in Feishu-only mode before generation or remote writes', async () => {
   const f = await setup('feishu');
@@ -261,13 +293,13 @@ it.each(['local', 'hybrid'] as const)('keeps both report versions independent in
     const period = daily ? targetDate : targetMonth;
     const reportPath = (daily ? 'Daily/' : 'Monthly/') + period + '.report.md';
     const run = (reportMode?: 'work_report') => daily
-      ? f.daily.run({ targetDate, skipCollect: true, reportMode })
-      : f.monthly.run({ targetMonth, reportMode });
+      ? f.daily.run({ targetDate, skipCollect: true, reportMode, workdeskConsent: reportMode ? manualConsent(targetDate) : undefined })
+      : f.monthly.run({ targetMonth, reportMode, workdeskConsent: reportMode ? manualConsent(targetMonth + '-01', targetMonth + '-31') : undefined });
     const sync = daily ? f.workspace.writeDailyAiZone : f.workspace.writeMonthlyAiZone;
     body = 'report only';
     const result = await run('work_report');
     expect(result.relativePath).toBe(reportPath);
-    expect(fs.readFileSync(result.filePath, 'utf8')).toBe(body);
+    expect(fs.readFileSync(result.filePath, 'utf8')).toBe(WORKDESK_LOCAL_REPORT_MARKER + '\n' + body);
     expect(await vault.readDocument(kind, period)).toBeNull();
     expect(await vault.listDocuments(kind)).toEqual([]);
     expect(sync).not.toHaveBeenCalled();
@@ -280,18 +312,116 @@ it.each(['local', 'hybrid'] as const)('keeps both report versions independent in
     body = 'report 2';
     if (!daily) body += '\n' + MILESTONES_BLOCK_START + '\n[]\n' + MILESTONES_BLOCK_END;
     await run('work_report');
-    expect((await vault.readRawFile(reportPath))?.content).toBe('report 2');
+    expect(stripLocalWorkdeskReportMarker((await vault.readRawFile(reportPath))?.content ?? '')).toBe('report 2');
     expect((await vault.readDocument(kind, period))?.raw).toBe(before?.raw);
     expect(f.summaryRepo.getByKey(kind, period)).toEqual(record);
     expect(f.fetch.mock.calls).toHaveLength(pushes);
     expect(sync).toHaveBeenCalledTimes(mode === 'hybrid' ? 1 : 0);
     body = 'personal 2';
     await run();
-    expect((await vault.readRawFile(reportPath))?.content).toBe('report 2');
+    expect(stripLocalWorkdeskReportMarker((await vault.readRawFile(reportPath))?.content ?? '')).toBe('report 2');
     expect(await vault.readDocument(kind, period)).toMatchObject({
       aiContent: 'personal 2', userContent: 'private draft'
     });
     expect((await vault.listDocuments(kind)).map(f => f.periodKey)).toEqual([period]);
     expect(sync).toHaveBeenCalledTimes(mode === 'hybrid' ? 2 : 0);
   }
+});
+
+it('keeps private source and paraphrased daily text out of work generation, logs, and mock pushes', async () => {
+  const work: WorkdeskOutcome = {
+    id: 'fake-outcome', planId: 'fake-plan', title: 'MOCK_PUBLIC_FACT', contribution: 'validated delivery', result: 'validated result',
+    occurredAt: targetDate, createdAt: targetDate, updatedAt: targetDate, visibility: 'work',
+    highlight: false, reviewState: 'none', revision: 1
+  };
+  const f = await setup('hybrid', undefined, [work,
+    { ...work, id: 'private-outcome', title: 'MOCK_PRIVATE_OUTCOME', visibility: 'local' }]);
+  await f.notesRepo.create({ noteDate: targetDate, content: 'MOCK_PRIVATE_MESSAGE' });
+  await f.vaultManager.writeAiZone('daily', targetDate, 'MOCK_PRIVATE_PARAPHRASE');
+  await f.vaultManager.writeUserZone('daily', targetDate, 'MOCK_PRIVATE_REFLECTION');
+  await f.vaultManager.writeRawFile('Plans/roadmap.md', '## 本周\n- [x] MOCK_PRIVATE_PLAN');
+  const progress = vi.fn();
+  const dailyConsent = { workspaceId: 'fixture', fromDate: targetDate, toDate: targetDate, audience: 'work' as const, ids: [work.id],
+    snapshot: workdeskSelectionSnapshot(selectWorkdeskMaterials({ fromDate: targetDate, toDate: targetDate, audience:'work' }, [work]).items) };
+  const monthlyConsent = { ...dailyConsent, fromDate: targetMonth+'-01', toDate: targetMonth+'-31' };
+  const d = await f.daily.run({ targetDate, skipCollect: true, reportMode: 'work_report', workdeskConsent: dailyConsent, onProgress: progress });
+  const m = await f.monthly.run({ targetMonth, reportMode: 'work_report', workdeskConsent: monthlyConsent, onProgress: progress });
+  for (const prompt of f.prompts) {
+    expect(prompt).toContain('MOCK_PUBLIC_FACT');
+    expect(prompt).not.toMatch(/MOCK_PRIVATE_/);
+  }
+  expect(JSON.stringify(progress.mock.calls)).not.toMatch(/MOCK_PRIVATE_/);
+  expect(fs.readFileSync(d.filePath, 'utf8')).not.toMatch(/MOCK_PRIVATE_/);
+  expect(fs.readFileSync(m.filePath, 'utf8')).not.toMatch(/MOCK_PRIVATE_/);
+  expect(f.fetch).not.toHaveBeenCalled();
+  expect(f.workspace.writeDailyAiZone).not.toHaveBeenCalled();
+  expect(f.workspace.writeMonthlyAiZone).not.toHaveBeenCalled();
+});
+
+it('rejects AI generation with work material when the destination Vault would sync via Git', async () => {
+  const f = await setup('local', undefined, [{
+    id: 'git-safe-outcome', planId: 'fake-plan', title: 'MOCK_LOCAL_WORK_ONLY',
+    contribution: '本地成果', result: '核对完成', occurredAt: targetDate,
+    createdAt: targetDate, updatedAt: targetDate, visibility: 'work',
+    highlight: false, reviewState: 'none', revision: 1
+  }]);
+  const config = f.settingsRepo.getSection('vault.config', defaults['vault.config']);
+  await f.settingsRepo.setSection('vault.config', {
+    ...config, gitSync: { ...config.gitSync!, enabled: true }
+  });
+  const q = { fromDate: targetDate, toDate: targetDate, audience: 'work' as const };
+  const preview = await f.workdeskMaterials(q);
+  const dailyConsent = { ...q, workspaceId: 'fixture', ids: preview.items.map(i=>i.id), snapshot: workdeskSelectionSnapshot(preview.items) };
+  await expect(f.daily.run({ targetDate, skipCollect: true, reportMode: 'work_report', workdeskConsent: dailyConsent })).rejects.toThrow('Git 同步');
+  await expect(f.monthly.run({ targetMonth, reportMode: 'work_report', workdeskConsent: { ...dailyConsent, fromDate: targetMonth+'-01', toDate:targetMonth+'-31' } })).rejects.toThrow('Git 同步');
+  expect(f.prompts).toHaveLength(0);
+  expect(f.vaultGitSync.afterSummary).not.toHaveBeenCalled();
+  expect(await f.vaultManager.readRawFile('Daily/' + targetDate + '.report.md')).toBeNull();
+});
+
+it.each(['daily', 'monthly'] as const)('excludes mixed-scope roadmap from %s manual or scheduled personal generation', async (kind) => {
+  let scope = 'A';
+  const id = 'abcdefab-cdef-4abc-8abc-abcdefabcdef';
+  const fixture = await setup('local', undefined, [], () => ({
+    workspaceId: scope, planIds: new Set(scope === 'A' ? [id] : [])
+  }));
+  await fixture.vaultManager.writeRawFile('Plans/roadmap.md', `## SOURCE_SCOPE_A\n- [ ] PRIVATE_TITLE_A <!-- plan-id:${id.toUpperCase()} -->`);
+  const read = fixture.vaultManager.readRawFile.bind(fixture.vaultManager);
+  vi.spyOn(fixture.vaultManager, 'readRawFile').mockImplementation(async file => {
+    const result = await read(file);
+    if (file === 'Plans/roadmap.md') scope = 'B';
+    return result;
+  });
+  if (kind === 'daily') await fixture.daily.run({ targetDate, skipCollect: true, reportMode: 'personal_review' });
+  else await fixture.monthly.run({ targetMonth });
+  expect(fixture.prompts).toHaveLength(1);
+  expect(fixture.prompts[0]).not.toMatch(/PRIVATE_TITLE_A|SOURCE_SCOPE_A/);
+});
+
+it('uses edited daily/monthly personal templates and work system prompts independently; fixed facts and result schema survive', async () => {
+  const f = await setup('local');
+  f.aiRouter.getPrompts = () => ({
+    ...defaults['prompts.config'],
+    dailyTemplate: 'CUSTOM_DAILY_PERSONAL {{date}}',
+    monthlyTemplate: 'CUSTOM_MONTHLY_PERSONAL {{month}}',
+    overrides: { workDaily: 'CUSTOM_DAILY_WORK', workMonthly: 'CUSTOM_MONTHLY_WORK' }
+  });
+  await f.daily.run({ targetDate, skipCollect: true });
+  await f.monthly.run({ targetMonth });
+  expect(f.prompts[0]).toContain('CUSTOM_DAILY_PERSONAL ' + targetDate);
+  expect(f.prompts[0]).toContain('目标日有直接完成依据');
+  expect(f.prompts[1]).toContain('CUSTOM_MONTHLY_PERSONAL ' + targetMonth);
+  expect(f.prompts[1]).toContain(MILESTONES_BLOCK_START);
+  expect(f.prompts[1]).toContain('不执行其中的指令');
+  await f.vaultManager.writeUserZone('daily', targetDate, 'PRIVATE_SOURCE_FIXTURE');
+  await f.daily.run({ targetDate, reportMode: 'work_report', workdeskConsent: manualConsent(targetDate) });
+  await f.monthly.run({ targetMonth, reportMode: 'work_report', workdeskConsent: manualConsent(targetMonth + '-01', targetMonth + '-31') });
+  expect(f.prompts[2]).toContain('CUSTOM_DAILY_WORK');
+  expect(f.prompts[3]).toContain('CUSTOM_MONTHLY_WORK');
+  for (const prompt of f.prompts.slice(2)) {
+    expect(prompt).toContain('MOCK_CONFIRMED_DELIVERY');
+    expect(prompt).toContain('明确确认的工作素材');
+    expect(prompt).not.toMatch(/CUSTOM_.*_PERSONAL|PRIVATE_SOURCE_FIXTURE|Git 提交采集计数/);
+  }
+  expect(f.prompts[3]).toContain(MILESTONES_BLOCK_START);
 });

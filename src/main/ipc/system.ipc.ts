@@ -12,6 +12,7 @@ import {
   type DataLocationInfo,
   type DeepLinkUiEvent,
   type ResetDataLocationOptions,
+  type QuickNotePastePayload,
   type SelectDirectoryOptions,
   type SelectFileOptions,
   type ShortcutRegistrationResult,
@@ -337,6 +338,36 @@ export function registerSystemIpcHandlers(deps: IpcDependencies): void {
       }
       return result;
     }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.SYSTEM_GET_QUICK_NOTE_PASTE_SHORTCUT_STATUS),
+    (): ShortcutRegistrationResult => deps.getQuickNotePasteShortcutStatus?.() ?? { shortcut: '', registered: false }
+  );
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.SYSTEM_SET_QUICK_NOTE_PASTE_SHORTCUT),
+    async (_event, shortcut: unknown): Promise<ShortcutRegistrationResult> => {
+      if (typeof shortcut !== 'string' || shortcut.length > 96) {
+        throw new AppError(ERROR_CODES.INVALID_INPUT, '粘贴快捷键格式无效。');
+      }
+      if (!deps.setQuickNotePasteShortcut) {
+        throw new AppError(ERROR_CODES.INTERNAL_ERROR, '粘贴快捷键管理器尚未初始化。');
+      }
+      const current = deps.settingsRepo.getSection('system.config', DEFAULT_APP_SETTINGS['system.config']);
+      const result = deps.setQuickNotePasteShortcut(shortcut);
+      if (result.registered || !shortcut.trim()) {
+        try { await deps.settingsRepo.setSection('system.config', { ...current, quickNotePasteShortcut: result.shortcut }); }
+        catch (error) {
+          deps.setQuickNotePasteShortcut(current.quickNotePasteShortcut ?? '');
+          throw error;
+        }
+      }
+      return result;
+    }
+  );
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.SYSTEM_TAKE_QUICK_NOTE_PASTE),
+    (event): QuickNotePastePayload | null => deps.takeQuickNotePaste?.(event) ?? null
   );
 
   wrapIpc(

@@ -1,7 +1,11 @@
 import { DetailDialog } from '../components/DetailDialog';
+import { WorkdeskAttention } from '../components/WorkdeskAttention';
 import { ScopePicker, TaskOverview, useReviewDays } from '../components/TaskOverview';
-import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
+import { parseGoalsMarkdown } from '../lib/goals';
+import { createGoalTaskProgress } from '../lib/goal-task-links';
+import { tasks } from '../lib/roadmap';
 import { buildDashboardAgenda } from '../lib/dashboard-agenda';
+import { workspaceKey } from '../lib/review-context';
 import type { Scope } from '../lib/overview';
 import { useWorkReport } from '../components/useWorkReport';
 import { workReportLabel } from '../lib/work-report';
@@ -40,11 +44,13 @@ export default function Dashboard() {
   const monthReviewDays = reviews.filter(date => date.startsWith(monthPrefix + '-'));
   const goalsFile = useRead(() => vault.exists && storageMode !== 'feishu'
     ? api.markdown.readRawFile('Plans/goals.md')
-    : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, storageMode]);
+    : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, vault.vaultPath, storageMode]);
   const roadmapFile = useRead(() => vault.exists && storageMode !== 'feishu'
     ? api.markdown.readRawFile('Plans/roadmap.md')
-    : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, storageMode]);
+    : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, vault.vaultPath, storageMode]);
   const goals = parseGoalsMarkdown(goalsFile?.content ?? '');
+  const roadmapTasks = tasks(roadmapFile?.content ?? '');
+  const taskProgress = createGoalTaskProgress(roadmapTasks, goals);
   const monthGoals = goals.filter(goal => goal.targetDate?.startsWith(monthPrefix + '-') ||
     (!goal.targetDate && goal.horizon === 'monthly'));
   const monthlyUsage = useRead(() => scope === 'month' ? api.appTracker.getMonthlyStats(monthPrefix)
@@ -67,7 +73,7 @@ export default function Dashboard() {
     () =>
       api.markdown.onFileChanged((e) => {
         const rel = e.relativePath.replaceAll('\\', '/');
-        if (rel === (work ? report.path : 'Daily/' + day + '.md') || rel === 'Plans/roadmap.md') refresh();
+        if (rel === (work ? report.path : 'Daily/' + day + '.md') || rel === 'Plans/roadmap.md' || rel === 'Plans/goals.md') refresh();
       }),
     [day, refresh, work, report.path]
   );
@@ -115,7 +121,7 @@ export default function Dashboard() {
         <div className="review-header-right">
         <button type="button" onClick={() => setWechatOpen(true)}>
           <MessageSquare />
-          导入微信记录{wechatImports.length > 0 ? ` (${wechatImports.length})` : ''}
+          导入消息记录{wechatImports.length > 0 ? ` (${wechatImports.length})` : ''}
         </button>
         <Action
           run={async () => {
@@ -149,7 +155,7 @@ export default function Dashboard() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="row">
-              <h2>导入微信记录</h2>
+              <h2>导入消息记录</h2>
               <button type="button" onClick={() => setWechatOpen(false)}>
                 <X />
                 关闭
@@ -166,14 +172,18 @@ export default function Dashboard() {
           <CategoryBreakdownBar stats={monthlyUsage} title="本月专注时间分布" />
         </div>
         <section className="insight-card">
-          <b>本月目标推进 · {monthGoals.filter(g => g.status === 'completed').length}/{monthGoals.length} 已完成</b>
+          <b>本月目标推进 · {monthGoals.filter(g => g.status === 'completed').length}/{monthGoals.length} 已确认达成</b>
           {!monthGoals.length && <small>暂无本月目标</small>}
-          {monthGoals.map(goal => <button className="goal-countdown" key={goal.id} onClick={() => openGoals?.(goal.id)}>
-            <span>{goal.title}</span><b>{computeGoalProgress(goal)}%</b>
-          </button>)}
+          {monthGoals.map(goal => {
+            const percent = taskProgress.goal(goal).percent;
+            return <button className="goal-countdown" key={goal.id} onClick={() => openGoals?.(goal.id)}>
+              <span>{goal.title}</span><b>{roadmapFile === undefined ? '暂不可用' : percent === undefined ? '尚未拆解' : percent + '%'}</b>
+            </button>;
+          })}
         </section>
       </>}
       <div style={{ display: scope === 'day' ? 'contents' : 'none' }}>
+      {scope === 'day' && <WorkdeskAttention key={settings['vault.config'] ? workspaceKey(vault.vaultPath ?? null, settings['vault.config']) : vault.vaultPath} roadmap={roadmapFile?.content ?? ''} now={tick} />}
       <div className="metrics">
         {cards.map(([Icon, title, value, desc], index) => (
           <button type="button" className="detail-card" key={title} aria-haspopup={index === 3 ? undefined : 'dialog'}

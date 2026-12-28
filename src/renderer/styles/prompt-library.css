@@ -1,0 +1,10 @@
+.prompt-token-warning { display:flex; align-items:flex-start; gap:10px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:color-mix(in srgb,#e1a242 13%,var(--surface)); }
+.prompt-token-warning svg { flex:none; color:#a66c22; margin-top:2px; }
+.prompt-token-warning p { margin:4px 0 0; font-size:12.5px; line-height:1.7; }
+.prompt-variables { display:grid; gap:5px; }
+.prompt-variables > div { display:flex; flex-wrap:wrap; gap:5px; }
+.prompt-variables code { padding:3px 6px; border:1px solid var(--line); border-radius:5px; font-size:12px; user-select:text; overflow-wrap:anywhere; }
+.prompt-char-stats { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px 14px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.prompt-library nav button > span { min-width:0; overflow-wrap:anywhere; }
+.prompt-job-list { border-top:1px solid var(--line); margin-top:12px; }
+.prompt-detail .prompt-actions { flex-wrap:wrap; }

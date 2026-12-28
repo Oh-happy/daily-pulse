@@ -306,6 +306,29 @@ function matchColonHeader(line: string): MatchedHeader | null {
   return { sender, inlineContent };
 }
 
+/** Preserve unstructured manually imported content without inventing sender, timestamps or source. */
+export function parseGenericTextFallback(rawText: string, options: WeChatParseOptions): WeChatParseOutput {
+  const body = normalizeNewlines(rawText).trim();
+  if (!body) return { messages: [], detectedDates: [], detectedChats: [], warnings: [] };
+  const warnings = ['未识别到受支持的消息结构，按手动选择日期归档原文；发送者未知。'];
+  const messages: ParsedWeChatMessage[] = [];
+  const maxMessages = options.maxMessages ?? DEFAULT_MAX_MESSAGES;
+  for (let offset = 0; offset < body.length && messages.length < maxMessages;) {
+    let end = Math.min(body.length, offset + MAX_CONTENT_CHARS);
+    // Avoid splitting a UTF-16 surrogate pair at the content safety boundary.
+    if (end < body.length && /[\uD800-\uDBFF]/u.test(body[end - 1])) --end;
+    const content = body.slice(offset, end);
+    offset = end;
+    if (content.trim()) messages.push({
+      chatName: options.defaultChatName?.trim() || DEFAULT_CHAT_NAME,
+      sender: '未知', localDate: options.defaultDate, content, msgType: 'text'
+    });
+    if (offset < body.length && messages.length === maxMessages) warnings.push('消息数量超过单次上限，已截断。');
+  }
+  if (messages.length > 1) warnings.push('原文较长，已分段归档。');
+  return finalizeMessages(messages, warnings, options);
+}
+
 export function parseWeChatPastedText(
   rawText: string,
   options: WeChatParseOptions
@@ -322,6 +345,10 @@ export function parseWeChatPastedText(
     const trimmed = line.trim();
     return Boolean(trimmed) && matchTimestampHeader(trimmed) !== null;
   });
+
+  if (options.genericText && !lines.some(line => !!matchTimestampHeader(line.trim())?.localDate)) {
+    return parseGenericTextFallback(normalizedText, options);
+  }
 
   let currentChatName = (options.defaultChatName ?? '').trim() || DEFAULT_CHAT_NAME;
   let currentDate = options.defaultDate;
@@ -403,7 +430,7 @@ export function parseWeChatPastedText(
 
   if (messages.length === 0) {
     const fallbackBody = nonMetaLines.join('\n').trim() || normalizedText.trim();
-    warnings.push('未识别到标准微信时间头，已按整段内容归档');
+    warnings.push('未识别到标准消息时间头，已按整段内容归档');
     messages.push({
       chatName: currentChatName,
       sender: '未知',

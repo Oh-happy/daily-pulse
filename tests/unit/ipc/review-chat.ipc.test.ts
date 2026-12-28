@@ -170,3 +170,19 @@ it('scrubs all chat fields before serializing or truncating', async () => {
   }, signal);
   expect(generate.mock.calls[0][0].userPrompt).not.toMatch(/private|ASIA|xxxxx/);
 });
+
+it.each([
+  ['daily', 'chatDaily'], ['weekly', 'chatWeekly'], ['monthly', 'chatMonthly'],
+  ['goal', 'chatGoal'], ['browser', 'chatBrowser'], ['global', 'chatGlobal']
+] as const)('routes edited %s to its own actual chat prompt without relaxing guards', async (scene, key) => {
+  const generate = vi.fn().mockResolvedValue({ content: 'ok' });
+  const getPrompts = () => ({
+    ...DEFAULT_APP_SETTINGS['prompts.config'], overrides: { [key]: 'FIXTURE_CUSTOM_' + key }
+  });
+  await sendChat({ generate, getPrompts } as unknown as AiRouter, { ...input, scene }, signal);
+  const call = generate.mock.calls[0][0];
+  expect(call.systemPrompt).toContain('FIXTURE_CUSTOM_' + key);
+  expect(call.systemPrompt).toContain('不调用工具');
+  expect(call.userPrompt).not.toContain('private');
+  expect(JSON.parse(call.userPrompt).messages.at(-1).role).toBe('user');
+});

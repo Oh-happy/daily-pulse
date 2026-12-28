@@ -1,6 +1,7 @@
 import { MILESTONES_PATH, mergeTimelineMilestones } from '@shared/milestones-markdown';
 import { parseReadingMarkdown, READING_PATH } from '@shared/reading';
-import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
+import { parseGoalsMarkdown, GOAL_HORIZON_HEADINGS } from '../lib/goals';
+import { computeGoalTaskProgress, computePlanTaskProgress, linkedPlanTasks } from '../lib/goal-task-links';
 import { tasks } from '../lib/roadmap';
 import { taskStats } from '../lib/overview';
 import { growthTab, inPeriod, reviewTarget, scoreSummary, weekDates, type ReviewScope } from '../lib/review-periods';
@@ -26,12 +27,16 @@ import {
   useSpace
 } from '../components/ui';
 import { CloudLink, FeishuDocEditor } from '../components/FeishuDocEditor';
-import { FeishuPlansBoard, FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
+import { FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
 import { Generate, persistReportMode, readReportMode, ReportModePicker } from '../components/Generate';
 import { ManualMilestoneForm } from '../components/ManualMilestoneForm';
-import { MarkdownDualEditor } from '../components/Markdown';
+import { MarkdownDualEditor, Markdown } from '../components/Markdown';
+import { joinVaultPath } from '../lib/editor-state';
 import { ReflectionTriggerButton } from '../components/ReflectionModal';
 import { ReflectionArchive } from '../components/ReflectionArchive';
+import { CollectedEvidenceButton } from '../components/CollectedEvidence';
+import { WorkdeskMaterialsButton } from '../components/WorkdeskMaterials';
+import { WorkdeskHighlights } from '../components/WorkdeskHighlights';
 const categories = {
   skill: '技能',
   delivery: '交付',
@@ -269,8 +274,11 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
   const [selectedMode, setReportMode] = useState<ReportMode>(() => query !== undefined ? 'personal_review' : readReportMode());
   useEffect(() => { if (query !== undefined) setReportMode('personal_review'); }, [query, token]);
   const reportMode = cloud ? 'personal_review' : selectedMode;
-  const work = reportMode === 'work_report';
+  const [compare, setCompare] = useState(false);
+  useEffect(() => setCompare(false), [token, cloud]);
+  const work = !compare && reportMode === 'work_report';
   function updateReportMode(next: ReportMode) {
+    setCompare(false);
     setReportMode(next);
     persistReportMode(next);
   }
@@ -326,11 +334,11 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
     });
   return (
     <>
-      <div className="review-header">
+      <div className="review-header review-toolbar">
         <div className="review-header-left">
           <h1>复盘总结</h1>
           <PeriodPicker scope={scope} select={select} />
-          <span className="pipeline-badge">{work ? '工作汇报版' : '个人复盘版'}</span>
+          <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} compare={compare} onCompare={cloud ? undefined : () => setCompare(true)} />
             <div className="date-stepper-wrap" ref={stepperRef}>
               <div className="date-stepper">
                 <button
@@ -394,11 +402,12 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
             </div>
         </div>
           <div className="review-header-right">
-            <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} />
-            {!cloud && vault.exists && (
+            <WorkdeskMaterialsButton day={monthly ? period + '-01' : period} scope={scope} mode={reportMode} />
+            {!monthly && !work && <CollectedEvidenceButton day={period} />}
+            {!work && !cloud && vault.exists && (
               <ReflectionTriggerButton kind={kind} period={period} fileVersion={fileVersion} />
             )}
-            <button
+            {!work && <button
               type="button"
               className="review-chat-btn"
               disabled={!storageReady}
@@ -406,12 +415,14 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
             >
               <MessageSquareText />
               AI 复盘对话
-            </button>
+            </button>}
             <Generate
               kind={kind}
               period={period}
               reportMode={reportMode}
-              label={work ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : monthly ? '生成月度大总结' : '生成今日复盘'}
+              allowBoth={!cloud && vault.exists}
+              onBothComplete={() => setCompare(true)}
+              label={reportMode === 'work_report' ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : '生成个人复盘'}
             />
           </div>
       </div>
@@ -440,15 +451,8 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
             meta={record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
             focusQuery={query}
             focusToken={token}
-            onAskAi={storageReady ? handleOpenChat : undefined}
-            emptyAction={(label) => (
-              <Generate
-                kind={kind}
-                period={period}
-                reportMode={reportMode}
-                label={label}
-              />
-            )}
+            compareReports={compare && !cloud}
+            compactReportTools
           />
           </div>}
         </div>
@@ -474,9 +478,19 @@ function MonthStats({ month, reviewDays }: { month: string; reviewDays: string[]
 function useLocalText(path: string) {
   const { vault, storageMode, version } = useSpace();
   const available = vault.exists && (storageMode !== 'feishu' || path === READING_PATH);
-  const file = useRead(() => available ? api.markdown.readRawFile(path)
-    : Promise.resolve({ ok: true as const, data: null }), [path, available, version, vault.vaultPath]);
-  return available ? file?.content ?? '' : undefined;
+  const [fileTick, setFileTick] = useState(0);
+  useEffect(() => {
+    if (!available) return;
+    return api.markdown.onFileChanged(event => {
+      if (event.relativePath.replaceAll('\\', '/') === path) setFileTick(n => n + 1);
+    });
+  }, [path, available, vault.vaultPath]);
+  const key = JSON.stringify([storageMode, vault.vaultPath, path]);
+  const file = useRead(async () => ({
+    ok: true as const,
+    data: { key, content: available ? (await ipc(api.markdown.readRawFile(path)))?.content ?? '' : '' }
+  }), [key, available, version, fileTick]);
+  return available && file?.key === key ? file.content : undefined;
 }
 
 function WeekReview({ day }: { day: string }) {
@@ -484,7 +498,9 @@ function WeekReview({ day }: { day: string }) {
   const week = isoWeek(day);
   const [selectedMode, setReportMode] = useState<ReportMode>(readReportMode);
   const reportMode = storageMode === 'feishu' ? 'personal_review' : selectedMode;
-  const work = reportMode === 'work_report';
+  const [compare, setCompare] = useState(false);
+  useEffect(() => setCompare(false), [week, storageMode]);
+  const work = !compare && reportMode === 'work_report';
   const report = useWorkReport('weekly', week);
   const dates = weekDates(day);
   const reviews = new Set(useReviewDays());
@@ -510,17 +526,47 @@ function WeekReview({ day }: { day: string }) {
   {available ? <section>
     <div className="row">
       <h2>{week} 周总结</h2>
-      <ReportModePicker mode={reportMode} disabled={!available}
-        select={next => { setReportMode(next); persistReportMode(next); }} />
-      {available && <ReflectionTriggerButton kind="weekly" period={week} />}
-      <button type="button" onClick={() => openChat({ scene: 'weekly', key: week, title: week + ' · 周总结' })}>
-        <MessageSquareText />追问 AI
-      </button>
-      <Generate kind="weekly" period={week} reportMode={reportMode} label={work ? workReportLabel(report) : '生成本周总结'} />
+      <ReportModePicker mode={reportMode} disabled={!available} compare={compare} onCompare={() => setCompare(true)}
+        select={next => { setCompare(false); setReportMode(next); persistReportMode(next); }} />
+      {available && !work && <ReflectionTriggerButton kind="weekly" period={week} />}
+      <WorkdeskMaterialsButton day={day} scope="week" mode={reportMode} />
+      {!work && <button type="button" onClick={() => openChat({ scene: 'weekly', key: week, title: week + ' · 周总结' })}>
+        <MessageSquareText />AI 复盘对话
+      </button>}
+      <Generate kind="weekly" period={week} reportMode={reportMode} allowBoth onBothComplete={() => setCompare(true)}
+        label={reportMode === 'work_report' ? workReportLabel(report) : '生成个人复盘'} />
     </div>
-    <MarkdownDualEditor key={week} kind="weekly" period={week} workReport={report} activeReportMode={reportMode} />
-  </section> : <section><small>连接本地或混合知识库后可生成并编辑 Weekly/{week}.md 周总结。</small></section>}
+    <MarkdownDualEditor key={week} kind="weekly" period={week} workReport={report} activeReportMode={reportMode} compareReports={compare} compactReportTools />
+  </section> : <section className="row"><small>连接本地或混合知识库后可生成并编辑 Weekly/{week}.md 周总结。</small><WorkdeskMaterialsButton day={day} scope="week" /></section>}
   </>;
+}
+
+function PeriodWorkReport({ year }: {year: string}) {
+  const { vault, storageMode, storageReady } = useSpace();
+  const [quarter, setQuarter] = useState('');
+  const kind = quarter ? 'quarterly' as const : 'yearly' as const;
+  const period = quarter ? year + '-Q' + quarter : year;
+  const report = useWorkReport(kind, period);
+  const available = vault.exists && storageMode !== 'feishu' && storageReady;
+  return <section className="stack annual-work-report">
+    <div className="row"><div className="grow"><h2>{quarter ? year+' 年第 '+quarter+' 季度' : year+' 年'}工作汇报</h2>
+      <small>按所选自然期间归集已授权的原始素材，不叠加或推测历史报告。</small></div>
+      <label>周期 <select aria-label="汇报周期" value={quarter} onChange={e=>setQuarter(e.target.value)}>
+        <option value="">全年</option>{[1,2,3,4].map(q=><option key={q} value={q}>第 {q} 季度</option>)}
+      </select></label>
+      {available && <Generate key={period} kind={kind} period={period} reportMode="work_report"
+        label={report.content?.trim()?'重新生成'+(quarter?'季报':'年报'):'生成'+(quarter?'季报':'年报')} />}
+    </div>
+    {!available ? <small>连接本地或混合知识库后可生成年度/季度工作汇报；结果仅保存本地。</small> :
+      report.error ? <div className="notice warn">{report.error}</div> :
+      report.content === undefined ? <small role="status">正在读取历史报告…</small> :
+      report.content.trim() ? <><div className="row"><small className="grow">{report.path}</small>
+        <Action run={async()=>{await navigator.clipboard.writeText(report.content!);notify('已复制工作汇报')}}>复制</Action>
+        <Action run={()=>ipc(api.system.openPath(joinVaultPath(vault.vaultPath,report.path)))}>系统打开</Action>
+      </div><div className="editorial-prose"><Markdown text={report.content}/></div></> :
+      <div className="editorial-empty"><b>还没有生成该周期的工作汇报</b><small>选择上方生成入口，确认可发送的素材后生成。</small></div>
+    }
+  </section>;
 }
 
 function YearReview({ day }: { day: string }) {
@@ -528,10 +574,13 @@ function YearReview({ day }: { day: string }) {
   const reviews = useReviewDays();
   const year = day.slice(0,4);
   const text = useLocalText('Plans/goals.md');
+  const roadmap = useLocalText('Plans/roadmap.md');
+  const roadmapTasks = tasks(roadmap ?? '');
   const goals = parseGoalsMarkdown(text ?? '').filter(g => g.horizon === 'long_term' &&
     (g.targetDate ? g.targetDate.startsWith(year + '-') : year === today.slice(0,4)));
   const done = goals.filter(g => g.status === 'completed').length;
   return <>
+    <PeriodWorkReport key={year} year={year} />
     <YearCalendar day={year === today.slice(0,4) ? today : day} currentYear={year === today.slice(0,4)} reviews={reviews} />
     <section>
       <h2>{year} 年月度复盘</h2>
@@ -552,7 +601,7 @@ function YearReview({ day }: { day: string }) {
       <h2>长期目标 · 完成 {done}/{goals.length} 项{goals.length ? ' · ' + Math.round(100*done/goals.length) + '%' : ''}</h2>
       <small>按目标截止年份统计，未设日期的长期目标归入当前年。</small>
       {goals.map(goal => <button key={goal.id} className="review-link" onClick={() => openGoals?.(goal.id)}>
-        <span>{goal.title}</span><b>{computeGoalProgress(goal)}%</b>
+        <span>{goal.title}</span><b>{computeGoalTaskProgress(goal, roadmapTasks, goals).percent === undefined ? '尚未拆解' : computeGoalTaskProgress(goal, roadmapTasks, goals).percent + '%'}</b>
       </button>)}
     </section>
   </>;
@@ -601,9 +650,10 @@ export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
         <button onClick={() => shift(-1)}>{scope === 'week' ? '上周' : '上年'}</button>
         <button onClick={() => setDay(today)}>{scope === 'week' ? '本周' : '今年'}</button>
         <button onClick={() => shift(1)}>{scope === 'week' ? '下周' : '下年'}</button>
+        {scope === 'year' && <WorkdeskMaterialsButton day={day} scope="year" />}
       </div>
     </div>
-    {scope === 'week' ? <WeekReview day={day} /> : <YearReview day={day} />}
+    {scope === 'week' ? <WeekReview key={isoWeek(day)} day={day} /> : <YearReview day={day} />}
   </>;
 }
 
@@ -623,12 +673,77 @@ function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
   });
   const dates = weekDates(day);
   const label = scope === 'week' ? dates[0] + ' 至 ' + dates[6] : day.slice(0,scope === 'year' ? 4 : scope === 'month' ? 7 : 10);
-  return <section className="row growth-stats">
-    <b>{label}</b>
-    <span>状态均分 {stats.average} · {stats.count} 天</span>
-    <span>采纳里程碑 {adopted.length} 项</span>
-    <span>收藏精读 {reading === undefined ? '—' : articles.length} 篇</span>
-    {scope === 'week' && <span>专注 {usage ? (usage.totalActiveSec / 3600).toFixed(1) : '—'} 小时</span>}
+  return <section className="growth-overview">
+    <div className="row"><h2 className="grow">{label} · 成长概览</h2>
+      <small>切换日、周、月、年可查看对应时段的统计</small></div>
+    <div className="growth-metrics">
+      <div><span>{scope === 'day' ? '当天状态' : '状态均分'}</span>
+        <strong>{stats.count ? stats.average + ' / 10' : '未评分'}</strong>
+        <small>在「今日概览」给自己打 1–10 分。{scope !== 'day' && '只计算已评分的 ' + stats.count + ' 天，没打分的天数不计入平均。'}</small></div>
+      <div><span>已采纳里程碑</span><strong>{milestones ? adopted.length + ' 项' : '—'}</strong>
+        <small>按采纳日期统计，含手动记录。待审核、已忽略和单独记录的工作亮点不计入。</small></div>
+      <div><span>新增精读</span><strong>{reading === undefined ? '—' : articles.length + ' 篇'}</strong>
+        <small>{reading === undefined ? '连接本地知识库后可统计精读。' : '在「阅读空间」点「收藏并 AI 总结」，按收藏日期计数。'}</small></div>
+      {scope === 'week' && <div><span>应用活跃时长</span><strong>{usage ? (usage.totalActiveSec / 3600).toFixed(1) + ' 小时' : '—'}</strong>
+        <small>本周 App 追踪记录的前台活跃时间，包含非工作应用。</small></div>}
+    </div>
+    <details><summary>第一次使用？从这里开始</summary>
+      <ol>
+        <li>每天在「今日概览」打分，在「复盘总结」生成个人复盘或写下反思。</li>
+        <li>月底生成个人月报，在「里程碑审核」挑选值得保留的成果。例如“上线了新功能，首批覆盖 5 个地区”。</li>
+        <li>在「已采纳时间线」回看进展。本地知识库还可以直接点「＋ 记录成长里程碑」，不用等月底。</li>
+      </ol>
+      <small>例：两天分别打 8 分和 6 分，其余天未评分，均分是 7。没有采纳日期但有归属月份的里程碑按该月 1 日统计。</small>
+    </details>
+  </section>;
+}
+
+/** Read-only growth view; ordinary unlinked tasks are deliberately never listed here. */
+function GoalProgressView() {
+  const { vault, storageMode, openGoals } = useSpace();
+  const goalText = useLocalText('Plans/goals.md');
+  const roadmapText = useLocalText('Plans/roadmap.md');
+  if (!vault.exists || storageMode === 'feishu') return <section className="stack">
+    <h2>目标进展</h2><small>连接本地或混合知识库后可查看目标和关联计划的进度。</small>
+  </section>;
+  if (goalText === undefined || roadmapText === undefined) return <section><small role="status">正在读取目标进展…</small></section>;
+  const goals = parseGoalsMarkdown(goalText);
+  const roadmapTasks = tasks(roadmapText);
+  const completed = goals.filter(goal => goal.status === 'completed').length;
+  return <section className="goal-progress-view stack">
+    <div className="row"><h2 className="grow">目标进展</h2><small>人工确认达成 {completed}/{goals.length} 个目标</small>
+      <button type="button" onClick={() => openGoals?.()}>管理目标与计划</button>
+    </div>
+    <small>实时进度来自关联待办的完成状态；日期筛选不会篡改长期目标的当前进度。普通待办不计入成长进度。</small>
+    {!goals.length && <p>还没有成长目标。先在「目标与计划」中制定一个目标，再拆分阶段计划。</p>}
+    {goals.map(goal => {
+      const progress = computeGoalTaskProgress(goal, roadmapTasks, goals);
+      return <article key={goal.id} className="goal-progress-card">
+        <div className="row"><small>{GOAL_HORIZON_HEADINGS[goal.horizon]}{goal.targetDate ? ' · 截止 ' + goal.targetDate : ''}</small>
+          <strong className="grow">{goal.title}</strong><b>{progress.percent === undefined ? '尚未拆解' : progress.percent + '%'}</b>
+          <button type="button" onClick={() => openGoals?.(goal.id)}>查看目标</button>
+        </div>
+        {progress.percent !== undefined && <progress max={100} value={progress.percent} aria-label={goal.title + ' 进度'} />}
+        <small>{goal.plans?.length ?? 0} 个计划 · {progress.total} 个有效待办 · 已完成 {progress.completed} 个{goal.status==='completed'?' · 已人工确认达成':''}</small>
+        {(goal.plans ?? []).map(plan => {
+          const linked = linkedPlanTasks(plan, roadmapTasks);
+          const ratio = computePlanTaskProgress(plan, roadmapTasks, goals);
+          return <div key={plan.id} className="goal-progress-plan">
+            <div className="row"><b className="grow">{plan.title}</b><small>{ratio.total
+              ? ratio.completed + '/' + ratio.total + ' 项已完成'
+              : '暂无有效关联待办'}{plan.eventIds?.length ? ' · '+plan.eventIds.length+' 场关联会议（不计进度）' : ''}</small><b>{ratio.percent === undefined ? '尚未拆解' : ratio.percent + '%'}</b></div>
+            {ratio.percent !== undefined && <progress max={100} value={ratio.percent} aria-label={plan.title + ' 进度'} />}
+            {ratio.missing > 0 && <small>{ratio.missing} 条不可用待办不计入分母。</small>}
+            {!!linked.filter(task => task.done).length && <ul className="goal-progress-results">
+              {linked.filter(task => task.done).map(task => <li key={task.planId}>{task.displayName}</li>)}
+            </ul>}
+          </div>;
+        })}
+        {goal.steps.length > 0 && <div className="goal-progress-plan"><small>原有阶段步骤 · {goal.steps.filter(step => step.done).length}/{goal.steps.length} 已完成</small>
+          <ul className="goal-progress-results">{goal.steps.filter(step => step.done).map((step, index) => <li key={index}>{step.text}</li>)}</ul>
+        </div>}
+      </article>;
+    })}
   </section>;
 }
 
@@ -663,13 +778,27 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
         <input type={scope === 'month' ? 'month' : 'date'} aria-label="统计日期"
           value={scope === 'month' ? month : day}
           onChange={event => { if (event.target.value) setDay(reviewTarget(event.target.value,today).day); }} />
-        <button onClick={() => openMonthly?.(month)}>查看月报</button>
+        <button onClick={() => openMonthly?.(month, "")}>查看个人月报</button>
       </div>
     </div>
     <GrowthStats day={day} scope={scope} />
-    <Tabs items={['里程碑审核', '已采纳时间线', '未来计划路线图', '好文精读', '个人反思与感悟']} index={tab}
+    <Tabs items={['里程碑审核', '已采纳时间线', '目标进展', '好文精读', '个人反思与感悟']} index={tab}
       set={next => { if (next !== tab && canLeave()) { setTab(next); setFocus({}); } }} />
-    {tab === 0 ? <Milestones key={month + ':' + focus.focusToken} month={month} focusId={milestoneId} /> :
+    <div className="growth-context">
+      <b>{[month + ' · 按月审核','全部时间','当前目标进度','全部收藏','所选时段'][tab]}</b>
+      <span>{[
+        '个人月报会提炼候选里程碑。采纳后进入时间线，忽略则保留原始记录。',
+        '查看已采纳的里程碑和工作亮点。使用本地知识库可手动补记重要成果。',
+        '查看目标、阶段计划和已完成的关联成果，不重复管理日常待办。',
+        '回看从阅读空间收藏的文章、摘要和标签。',
+        '这里汇总你在复盘总结中亲手写下的反思。'
+      ][tab]}</span>
+      {tab === 0 && <button type="button" onClick={() => { if (canLeave()) { setTab(1); setFocus({}); } }}>查看已采纳时间线</button>}
+    </div>
+    {tab === 0 ? <>
+      <WorkdeskHighlights month={month} review />
+      <Milestones key={month + ':' + focus.focusToken} month={month} focusId={milestoneId} />
+    </> :
       tab === 3 ? (vault.exists ? <ReadingLibrary key={focus.focusToken} focusId={readingId} /> :
         <small>连接本地知识库后可查看好文精读。</small>) :
       tab === 4 ? <ReflectionArchive day={day} scope={scope} /> :
@@ -682,11 +811,10 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
             kind="milestones"
           />
         )}
-        {tab === 1 && <Milestones />}
-        {(storageMode === 'hybrid' || cloud) && <TableToolbar archive={tab === 1} />}
-        {cloud ? (tab === 1 ? <FeishuArchive /> : <FeishuPlansBoard />) :
-          tab === 2 && vault.exists && <MarkdownDualEditor key={tab} focusQuery={focus.focusQuery}
-            focusToken={focus.focusToken} kind="roadmap" />}
+        {tab === 1 && <><WorkdeskHighlights /><Milestones /></>}
+        {tab === 1 && (storageMode === 'hybrid' || cloud) && <TableToolbar archive />}
+        {tab === 1 && cloud && <FeishuArchive />}
+        {tab === 2 && <GoalProgressView />}
       </>}
   </>;
 }

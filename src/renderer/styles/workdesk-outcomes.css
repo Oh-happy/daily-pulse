@@ -1,0 +1,11 @@
+.workdesk-outcome-form fieldset{border:0;padding:0;margin:0;min-width:0}
+.workdesk-outcome-form details > .workdesk-task-form{margin-top:.65rem}
+.outcome-manager{display:grid;gap:.85rem;min-width:0}
+.outcome-manager-actions{flex-wrap:wrap;align-items:end}
+.outcome-manager-actions label{display:grid;gap:.25rem}
+.outcome-manager-list{display:grid;gap:.6rem;margin:0;padding:0;list-style:none;max-height:min(52vh,34rem);overflow:auto;padding-inline-end:2px;min-width:0}
+.outcome-manager-list li{display:grid;gap:.35rem;min-width:0}
+.outcome-manager-list li :is(b,p,small){overflow-wrap:anywhere}
+.outcome-manager-list li p{margin:0;white-space:pre-wrap}
+.outcome-manager-list .row{flex-wrap:wrap}
+.outcome-pager{justify-content:flex-end}

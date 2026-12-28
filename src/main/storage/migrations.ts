@@ -1,10 +1,14 @@
 import type { DailyPulseDatabase } from './database';
+import { MATERIAL_POLICY_SCHEMA, MATERIAL_POLICY_SCHEMA_VERSION } from './material-policy-migration';
+import { WORKDESK_SCHEMA_VERSION, WORKDESK_SCHEMA, WORKDESK_EVENTS_SCHEMA_VERSION, WORKDESK_EVENTS_SCHEMA } from './workdesk-migration';
 
 export interface DatabaseMigration {
   version: number;
   name: string;
   statements: string[];
 }
+
+export const MESSAGE_IMPORT_SCHEMA_VERSION = 7;
 
 export const MIGRATIONS: DatabaseMigration[] = [
   {
@@ -190,8 +194,17 @@ export const MIGRATIONS: DatabaseMigration[] = [
       'CREATE INDEX IF NOT EXISTS idx_mobile_devices_token_hash ON mobile_devices(token_hash);',
       'CREATE INDEX IF NOT EXISTS idx_mobile_devices_revoked ON mobile_devices(revoked_at);'
     ]
-  }
+  },
+  { version: WORKDESK_SCHEMA_VERSION, name: 'v5_workdesk_local', statements: WORKDESK_SCHEMA },
+  { version: WORKDESK_EVENTS_SCHEMA_VERSION, name: 'v6_workdesk_agenda', statements: WORKDESK_EVENTS_SCHEMA },
+  { version: MESSAGE_IMPORT_SCHEMA_VERSION, name: 'v7_message_import_platform', statements: [
+    "ALTER TABLE wechat_imports ADD COLUMN platform TEXT NOT NULL DEFAULT 'wechat' CHECK(platform IN ('wechat','wecom','feishu','dingtalk','qq','slack','teams','email','other','unknown'));",
+    "CREATE INDEX IF NOT EXISTS idx_message_imports_platform_date_sha ON wechat_imports(platform, import_date, content_sha256);"
+  ] },
+  { version: MATERIAL_POLICY_SCHEMA_VERSION, name: 'v8_material_policy', statements: MATERIAL_POLICY_SCHEMA }
 ];
+
+export const CURRENT_SCHEMA_VERSION = MIGRATIONS.reduce((max, migration) => Math.max(max, migration.version), 0);
 
 export function runMigrations(db: DailyPulseDatabase): boolean {
   db.execRaw(`CREATE TABLE IF NOT EXISTS schema_migrations (

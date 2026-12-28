@@ -45,3 +45,11 @@ describe('shared report mode picker', () => {
     expect(html).toContain('飞书主文档仅保存个人复盘');
   });
 });
+
+it('has three explicit mutually exclusive viewing tabs in the expanded report header', () => {
+  const html = renderToStaticMarkup(React.createElement(ReportModePicker, {
+    mode:'personal_review', select:vi.fn(), compare:true, onCompare:vi.fn()
+  }));
+  expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
+  expect(html).toContain('aria-pressed="true">对比查看');
+});

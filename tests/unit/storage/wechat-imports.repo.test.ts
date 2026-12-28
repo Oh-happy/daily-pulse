@@ -69,7 +69,11 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
         { version: 1, name: 'v1_initial_schema' },
         { version: 2, name: 'v2_wechat_imports' },
         { version: 3, name: 'v3_feishu_doc_mappings' },
-        { version: 4, name: 'v4_mobile_devices' }
+        { version: 4, name: 'v4_mobile_devices' },
+        { version: 5, name: 'v5_workdesk_local' },
+        { version: 6, name: 'v6_workdesk_agenda' },
+        { version: 7, name: 'v7_message_import_platform' },
+        { version: 8, name: 'v8_material_policy' }
       ]);
 
       const note = db.get<{ content: string }>('SELECT content FROM quick_notes WHERE id = ?', [
@@ -107,7 +111,7 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
     const reopened = await DailyPulseDatabase.open({ filePath: dbPath });
     try {
       const migrations = reopened.all<{ version: number }>('SELECT version FROM schema_migrations');
-      expect(migrations).toHaveLength(4);
+      expect(migrations).toHaveLength(8);
       const repo = new WeChatImportsRepository(reopened);
       const list = repo.listByDate('2026-12-27');
       expect(list).toHaveLength(1);
@@ -160,4 +164,49 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
       await db.close();
     }
   });
+});
+
+it.each(['native', 'wasm'] as const)('backs up and migrates a real v6 DB with legacy import using %s', async engine => {
+  const dir = createTempDir(), dbPath = path.join(dir, 'legacy-v6.db');
+  const SQL = await loadSqlJs();
+  const old = new SQL.Database();
+  const messages = [{ chatName: '旧会话', sender: '甲', localDate: '2026-12-29', content: '旧消息', msgType: 'text' }];
+  for (const migration of MIGRATIONS.filter(m => m.version <= 6)) {
+    migration.statements.forEach(sql => old.run(sql));
+    old.run('INSERT INTO schema_migrations VALUES (?,?,?)', [migration.version, migration.name, 'legacy']);
+  }
+  old.run(`INSERT INTO wechat_imports (id,import_date,source_type,chat_name,message_count,participants_json,messages_json,content_sha256,created_at,updated_at)
+        VALUES ('legacy','2026-12-29','paste','旧会话',1,'["甲"]',?,'same-hash','legacy','legacy')`, [JSON.stringify(messages)]);
+  const bytes = Buffer.from(old.export());
+  old.close();
+  fs.writeFileSync(dbPath, bytes);
+  const db = await DailyPulseDatabase.open({ filePath: dbPath, engine });
+  try {
+    const repo = new WeChatImportsRepository(db);
+    expect(repo.getById('legacy')).toMatchObject({ platform: 'wechat', messages });
+    const next = await repo.create({
+      platform: 'slack', importDate: '2026-12-29', sourceType: 'paste', chatName: '旧会话',
+      messageCount: 1, participants: ['甲'], messages: messages as never, summaryPreview: '', contentSha256: 'same-hash'
+    });
+    expect(repo.findByDateAndHash('2026-12-29','same-hash')?.id).toBe('legacy');
+    expect(repo.findByDateAndHash('2026-12-29','same-hash','slack')?.id).toBe(next.id);
+    expect(repo.findByDateAndHash('2026-12-29','same-hash','unknown')).toBeNull();
+    expect(db.get('SELECT max(version) AS version FROM schema_migrations')).toEqual({version:8});
+    const backups = fs.readdirSync(path.join(dir,'.migration-backups'));
+    expect(backups).toHaveLength(1);
+    expect(backups[0]).toContain('before-schema-v8');
+    const backupBytes = fs.readFileSync(path.join(dir,'.migration-backups',backups[0]));
+    if (engine === 'wasm') expect(backupBytes.equals(bytes)).toBe(true);
+    const before = new SQL.Database(backupBytes);
+    try {
+      expect(before.exec('SELECT max(version) FROM schema_migrations')[0].values).toEqual([[6]]);
+      expect(before.exec('SELECT id,messages_json FROM wechat_imports')[0].values).toEqual([['legacy',JSON.stringify(messages)]]);
+      expect(before.exec('PRAGMA table_info(wechat_imports)')[0].values.map(row=>row[1])).not.toContain('platform');
+    } finally { before.close(); }
+  } finally { await db.close(); }
+  const reopened=await DailyPulseDatabase.open({filePath:dbPath,engine});
+  try {
+    expect(new WeChatImportsRepository(reopened).listByDate('2026-12-29').map(x=>x.platform).sort()).toEqual(['slack','wechat']);
+    expect(fs.readdirSync(path.join(dir,'.migration-backups'))).toHaveLength(1);
+  } finally { await reopened.close(); }
 });

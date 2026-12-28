@@ -343,7 +343,7 @@ export function ReflectionTriggerButton({
         ) : (
           <>
             <PenLine />
-            ✍️ 写个人反思
+            写个人反思
           </>
         )}
       </button>

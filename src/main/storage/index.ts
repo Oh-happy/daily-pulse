@@ -43,3 +43,5 @@ export type { UpsertSummaryRecordInput } from './repositories/summary.repo';
 export { WeChatImportsRepository } from './repositories/wechat-imports.repo';
 export type { CreateWeChatImportInput } from './repositories/wechat-imports.repo';
 export * from './repositories/feishu-doc-mappings.repo';
+
+export { WorkdeskRepository, workdeskTrashExpiry } from './repositories/workdesk.repo';

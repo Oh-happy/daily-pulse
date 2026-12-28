@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   formatSafeError,
+  isMessageImportPlatform,
+  MESSAGE_IMPORT_PLATFORM_LABELS,
   sanitizeSensitiveText,
   type CollectDateRange,
   type CollectedItem,
@@ -10,6 +12,7 @@ import {
   type CollectorResult,
   type CollectorTestResult,
   type ParsedWeChatMessage,
+  type MessageImportPlatform,
   type WeChatCollectorConfig
 } from '@shared/types';
 import { formatLocalDate, type WeChatImportsRepository } from '../../storage';
@@ -32,6 +35,7 @@ const MAX_MESSAGES_PER_GROUP = 40;
 
 interface TaggedMessage extends ParsedWeChatMessage {
   origin: 'export' | 'quick_import';
+  platform: MessageImportPlatform;
 }
 
 function inferFallbackDate(fileName: string, mtime: Date): string {
@@ -48,10 +52,10 @@ function inferFallbackDate(fileName: string, mtime: Date): string {
   return formatLocalDate(mtime);
 }
 
-function computeMessageDedupKey(msg: ParsedWeChatMessage): string {
+function computeMessageDedupKey(msg: TaggedMessage): string {
   return crypto
     .createHash('sha256')
-    .update(`${msg.chatName}\0${msg.localTime ?? ''}\0${msg.sender}\0${msg.content}`, 'utf8')
+    .update(`${msg.platform}\0${msg.chatName}\0${msg.localTime ?? ''}\0${msg.sender}\0${msg.content}`, 'utf8')
     .digest('hex');
 }
 
@@ -185,8 +189,8 @@ async function collectExportFiles(
 
 export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
   readonly id = 'wechat' as const;
-  readonly displayName = '微信记录';
-  readonly description = '合规聚合本地微信导出目录（.txt/.md/.json/.csv/.html）与软件内粘贴/拖入记录';
+  readonly displayName = '消息记录';
+  readonly description = '仅合规读取指定微信导出目录及用户手动选择平台导入的消息；不自动识别平台、不读取应用私有数据库';
   readonly category = 'local' as const;
 
   private readonly importsRepo: WeChatImportsRepository;
@@ -220,7 +224,7 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
     let fromExport = 0;
     let fromQuickImport = 0;
 
-    const addMessage = (rawMsg: ParsedWeChatMessage, origin: 'export' | 'quick_import') => {
+    const addMessage = (rawMsg: ParsedWeChatMessage, origin: 'export' | 'quick_import', platform: MessageImportPlatform) => {
       if (rawMsg.localDate !== range.targetDate) {
         return;
       }
@@ -239,7 +243,8 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
         chatName: redactWeChatText(chatName, config),
         sender,
         content,
-        origin
+        origin,
+        platform
       };
       const key = computeMessageDedupKey(normalized);
       if (dedupSeen.has(key)) {
@@ -262,7 +267,8 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
             chatName: msg.chatName || record.chatName,
             localDate: msg.localDate || record.importDate
           },
-          'quick_import'
+          'quick_import',
+          record.platform === undefined ? 'wechat' : isMessageImportPlatform(record.platform) ? record.platform : 'unknown'
         );
       }
     }
@@ -293,7 +299,7 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
             warnings.push(`${file.fileName}: ${sanitizeSensitiveText(warn)}`);
           }
           for (const msg of parsed.messages) {
-            addMessage(msg, 'export');
+            addMessage(msg, 'export', 'wechat');
           }
         } catch (error) {
           signal.throwIfAborted();
@@ -302,22 +308,28 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
       }
     }
 
-    // Group deduplicated messages by chatName into structured CollectedItem entries.
+    // Same-titled chats in different apps are separate conversations.
     const byChat = new Map<string, TaggedMessage[]>();
+    const platformMessageCounts = new Map<MessageImportPlatform, number>();
+    const platformChatCounts = new Map<MessageImportPlatform, number>();
     for (const msg of keptMessages) {
-      const list = byChat.get(msg.chatName) ?? [];
+      const key = JSON.stringify([msg.platform, msg.chatName]);
+      const list = byChat.get(key) ?? [];
+      if (!list.length) platformChatCounts.set(msg.platform, (platformChatCounts.get(msg.platform) ?? 0) + 1);
       list.push(msg);
-      byChat.set(msg.chatName, list);
+      byChat.set(key, list);
+      platformMessageCounts.set(msg.platform, (platformMessageCounts.get(msg.platform) ?? 0) + 1);
     }
 
     const items: CollectedItem[] = [];
-    for (const [chatName, msgs] of byChat.entries()) {
+    for (const msgs of byChat.values()) {
+      const { chatName, platform } = msgs[0];
       msgs.sort((a, b) => (a.localTime ?? '').localeCompare(b.localTime ?? ''));
       const totalChunks = Math.ceil(msgs.length / MAX_MESSAGES_PER_GROUP);
 
       for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
         if (items.length >= maxItems) {
-          warnings.push(`微信会话汇总条目超过每日上限（${maxItems}），已截断`);
+          warnings.push(`消息会话汇总条目超过每日上限（${maxItems}），已截断`);
           break;
         }
         const chunk = msgs.slice(
@@ -330,7 +342,7 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
         const partLabel = totalChunks > 1 ? `（第 ${chunkIdx + 1}/${totalChunks} 段，${chunk.length} 条消息）` : `（${chunk.length} 条消息）`;
         const idHash = crypto
           .createHash('sha256')
-          .update(`${range.targetDate}\0${chatName}\0${chunkIdx}`, 'utf8')
+          .update(platform === 'wechat' ? `${range.targetDate}\0${chatName}\0${chunkIdx}` : `${platform}\0${range.targetDate}\0${chatName}\0${chunkIdx}`, 'utf8')
           .digest('hex')
           .slice(0, 12);
 
@@ -338,11 +350,15 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
           id: `wechat-${idHash}`,
           source: this.id,
           category: 'wechat_chat',
-          title: `微信会话：${chatName}${partLabel}`,
-          summary: buildGroupSummary(chunk),
+          title: `${MESSAGE_IMPORT_PLATFORM_LABELS[platform]}会话：${chatName}${partLabel}`,
+          summary: ((platform === 'wechat'
+            ? '来源：微信导出目录或手动导入（来源未独立验证）。\n'
+            : `来源：${MESSAGE_IMPORT_PLATFORM_LABELS[platform]}（用户手动选择，非自动识别）。\n`) + buildGroupSummary(chunk)).slice(0, MAX_SUMMARY_CHARS),
           timestamp: chunk.find((m) => m.timestamp)?.timestamp ?? range.startIso,
           projectOrContext: chatName,
           metrics: {
+            platform,
+            platformLabel: MESSAGE_IMPORT_PLATFORM_LABELS[platform],
             messageCount: chunk.length,
             participantCount: participants.length,
             fromExport: chunkFromExport,
@@ -363,7 +379,9 @@ export class WeChatCollector implements CollectorPlugin<WeChatCollectorConfig> {
       quickImportRecords: dbImports.length,
       filesScanned: counters.filesScanned,
       skippedSymlinks: counters.skippedSymlinks,
-      skippedOversized: counters.skippedOversized
+      skippedOversized: counters.skippedOversized,
+      ...Object.fromEntries([...platformMessageCounts].map(([platform, count]) => [`messages_${platform}`, count])),
+      ...Object.fromEntries([...platformChatCounts].map(([platform, count]) => [`chats_${platform}`, count]))
     };
 
     return result(this.id, range, items, stats, warnings);

@@ -1543,6 +1543,27 @@ em {
 .entry p {
   margin: 6px 0;
 }
+.run-history-scroll {
+  max-height: min(42vh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.run-history-entry { padding: 5px 2px; }
+.run-history-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.run-history-link {
+  flex: 1 1 250px; min-width: 0; justify-content: flex-start; text-align: left;
+  padding: 3px 0; border: none; background: transparent; box-shadow:none;
+}
+.run-history-link span:first-child { width: 10px; flex: none; color:var(--muted); }
+.run-history-link span:last-child, .run-brief { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.run-brief { flex: 1 1 120px; min-width:0; }
+.run-history-meta { margin-left:auto; display:grid; align-items:center; justify-items:end;
+  grid-template-columns: 60px 70px 44px 44px; gap:4px; font-variant-numeric:tabular-nums; }
+.run-history-meta button { padding: 3px 6px; background:transparent; border:0; box-shadow:none; font-size:12px; }
+.run-history-meta .run-delete { grid-column:4; color:var(--danger); }
+.run-history-entry pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:140px; overflow:auto; }
+.run-history-entry .stack { padding:0 12px 6px; overflow-wrap:anywhere; }
 .timeline {
   border-left: 2px solid var(--accent);
   padding-left: 16px;
@@ -2635,9 +2656,25 @@ mark.search-match {
 .task-quadrants section:nth-child(3) { border-color: #d69b32; }
 .task-quadrants section:last-child { border-color: #98a6b5; }
 .task-quadrants section > b { display: block; margin-bottom: 8px; }
-.overview-task { display: flex; flex-direction: row; gap: 9px; padding: 8px 0; align-items: center; cursor: pointer; }
-.overview-task span { flex: 1; overflow-wrap: anywhere; }
-.overview-task:has(:checked) span { text-decoration: line-through; color: var(--muted); }
+/* Keep the global full-width input rule from crowding the title and due date. */
+.overview-task {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) max-content;
+  align-items: start;
+  gap: 9px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.overview-task > input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.overview-task > span { overflow-wrap: anywhere; }
+.overview-task > small { white-space: nowrap; }
+.overview-task:has(:checked) > span { text-decoration: line-through; color: var(--muted); }
 @media (max-width: 860px) { .task-quadrants { grid-template-columns: 1fr; } }
 
 .overview-summary { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); }
@@ -2851,3 +2888,53 @@ button.dashboard-memo-entry:hover:enabled { background: color-mix(in srgb, var(-
 @media (max-width: 640px) {
   .milestone-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.prompt-library {
+  display: grid; grid-template-columns: minmax(154px, 22%) minmax(0, 1fr);
+  gap: 20px; align-items: start;
+}
+.prompt-library nav { max-height: 68vh; overflow: auto; padding-right: 8px; }
+.prompt-library nav > div > small { display: block; margin: 16px 8px 6px; }
+.prompt-library nav > div:first-child > small { margin-top: 0; }
+.prompt-library nav button {
+  width: 100%; background: transparent; border: 0; box-shadow: none; text-align: left;
+  justify-content: space-between; padding: 7px 8px; height: auto; overflow-wrap: anywhere;
+}
+.prompt-library nav button:hover, .prompt-library nav button[aria-pressed=true] {
+  background: var(--soft); color: var(--accent);
+}
+.prompt-library nav button small { white-space: nowrap; font-size: 11px; }
+.prompt-detail { min-width: 0; overflow-wrap: anywhere; }
+.prompt-detail pre { white-space: pre-wrap; font: inherit; }
+.prompt-detail textarea.editor { height: 42vh; min-height: 200px; }
+.prompt-detail textarea[readonly] { background: var(--rail); }
+.review-toolbar > .review-header-left, .review-toolbar > .review-header-right { width: 100%; }
+.review-toolbar .date-stepper-wrap, .review-toolbar .review-header-right > button.primary { margin-left: auto; }
+.growth-overview { display: grid; gap: 16px; }
+.growth-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(175px,100%),1fr)); gap: 16px; }
+.growth-metrics > div { display: grid; align-content: start; gap: 6px; }
+.growth-metrics strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.growth-overview summary, .prompt-detail summary { cursor: pointer; color: var(--accent); }
+.growth-context { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); }
+.growth-context b { color: var(--text); }
+@media (max-width: 900px) {
+  .prompt-library { grid-template-columns: 1fr; }
+  .prompt-library nav { max-height: 185px; }
+}
+
+/* Consolidated per-report tools: one copy action, secondary file actions on demand. */
+.report-more { position: relative; }
+.report-more summary { display: inline-flex; align-items: center; cursor: pointer; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; font-size: 13px; }
+.report-more summary::after { content: '⌄'; margin-left: 6px; }
+.report-more-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: grid; gap: 4px; min-width: 150px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #0002; }
+.report-more-menu button { justify-content: flex-start; white-space: nowrap; }
+.review-toolbar .review-header-right > button.primary { margin-left: 0; }
+
+.goal-progress-card { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.goal-progress-card progress, .goal-progress-plan progress { width: 100%; height: 8px; }
+.goal-progress-plan { display: grid; gap: 8px; margin-left: 10px; padding: 10px 0 6px 14px; border-left: 2px solid var(--line); min-width: 0; }
+.goal-progress-results { margin: 0; padding-inline-start: 20px; color: var(--muted); overflow-wrap: anywhere; }
+
+.report-token-results { display: grid; gap: 4px; margin: 4px 0; color: var(--muted); overflow-wrap: anywhere; }
+.annual-work-report .editorial-prose { max-width: 100%; overflow-wrap: anywhere; }
+.annual-work-report .row label { min-width: 112px; }

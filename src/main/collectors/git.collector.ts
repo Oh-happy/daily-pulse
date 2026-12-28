@@ -74,7 +74,7 @@ export class GitCollector implements CollectorPlugin<GitCollectorConfig> {
           stats.deletions += deletions;
           items.push({ id: cwd + ':' + hash, source: this.id, category: 'commit',
             title: subject.join(' '), summary: line.trim(), timestamp, projectOrContext: cwd,
-            rawRef: hash, metrics: { hash, author, email, branch, refs, filesChanged, insertions, deletions } });
+            rawRef: hash, metrics: { hash, author, email, branch, refs, filesChanged, insertions, deletions, authorMatched: filters.some(f => f === author?.trim().toLowerCase() || f === email?.trim().toLowerCase()) ? 1 : 0 } });
         }
       } catch {
         signal.throwIfAborted();

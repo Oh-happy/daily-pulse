@@ -127,6 +127,30 @@ describe('WeChat IPC handlers & collector validation', () => {
       const deleted = await invoke<boolean>(IPC_CHANNELS.WECHAT_DELETE_IMPORT, listed.data[0].id);
       expect(deleted).toEqual({ ok: true, data: true });
 
+      // Explicit user source, no automatic attribution and no cross-platform deduplication.
+      const generic = {rawText: '目标： 完成评审\n后续： 联系 13800138000', sourceType: 'paste', defaultDate: '2026-12-27'};
+      const unknownPreview = await invoke<WeChatImportPreviewResult>(IPC_CHANNELS.WECHAT_PREVIEW_IMPORT, {...generic, platform:'unknown'});
+      expect(unknownPreview.ok).toBe(true);
+      if (!unknownPreview.ok) return;
+      expect(unknownPreview.data).toMatchObject({ platform:'unknown', totalMessages:1 });
+      expect(unknownPreview.data.sampleMessages[0]).toMatchObject({sender:'未知',localDate:'2026-12-27',content:'目标： 完成评审\n后续： 联系 [PHONE]'});
+      const sameContent = {rawText:sample, sourceType:'paste',defaultDate:'2026-12-27'};
+      for (const platform of ['wechat','feishu','unknown']) {
+        const saved = await invoke<WeChatImportSaveResult>(IPC_CHANNELS.WECHAT_IMPORT_PASTED,{...sameContent,platform});
+        expect(saved).toMatchObject({ok:true,data:{imports:[{platform}],skippedDuplicates:0}});
+      }
+      expect(await invoke(IPC_CHANNELS.WECHAT_IMPORT_PASTED,{...sameContent,platform:'feishu'}))
+        .toMatchObject({ok:true,data:{imports:[],skippedDuplicates:1}});
+      expect(await invoke(IPC_CHANNELS.WECHAT_PREVIEW_IMPORT,{...generic,platform:'not-real'})).toMatchObject({ok:false,error:{code:ERROR_CODES.INVALID_INPUT}});
+      const fallback = await invoke<WeChatImportPreviewResult>(IPC_CHANNELS.WECHAT_PREVIEW_IMPORT,{
+        ...generic, rawText: 'a'.repeat(1995) + '13800138000 END', platform:'other'
+      });
+      expect(fallback.ok).toBe(true);
+      if (fallback.ok) {
+        expect(fallback.data.sampleMessages.map(m=>m.content).join('')).toContain('[PHONE]');
+        expect(fallback.data.sampleMessages.map(m=>m.content).join('')).not.toContain('13800138000');
+      }
+
       // 4. Reject oversized paste (>2 MiB), path traversal fileName, disallowed extension, invalid date.
       const badPayloads = [
         { rawText: 'x'.repeat(2 * 1024 * 1024 + 10), sourceType: 'paste', defaultDate: '2026-12-27' },

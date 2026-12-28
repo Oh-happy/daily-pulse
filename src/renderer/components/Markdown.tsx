@@ -18,6 +18,7 @@ import { IpcClientError } from '../lib/ipc-client';
 import { parseMarkdownBlocks, type InlineToken } from '../lib/markdown-safe';
 import { addTask, editTask, ensurePlanIds, groups, tasks, validDate } from '../lib/roadmap';
 import { Action, api, failure, ipc, notify, report, useSpace as useUiSpace } from './ui';
+import { useWorkdeskTaskActions, useWorkdeskTaskState } from '../lib/workdesk-task-client';
 
 function useSpace(): ReturnType<typeof useUiSpace> {
   try {
@@ -151,7 +152,12 @@ function CopyText({ text, label }: { text: string; label: string }) {
     </Action>
   );
 }
-function Board({ value, save }: { value: string; save: (s: string) => Promise<boolean> }) {
+function Board({ value, save, sha }: { value: string; save: (s: string) => Promise<boolean>; sha?: string }) {
+  const { status, meta } = useWorkdeskTaskState();
+  const command = useWorkdeskTaskActions();
+  const operationsLoading = !!api.workdesk && !status;
+  const local = status?.canWriteTasks === true;
+
   const [name, set] = useState(''),
     [group, select] = useState('本周待办');
   const [editing, edit] = useState<number>(),
@@ -204,7 +210,9 @@ function Board({ value, save }: { value: string; save: (s: string) => Promise<bo
                 <div key={i.index} className="entry">
                   <small>{i.group}</small>
                   <div className="row">
-                    <Action title="切换完成状态" run={() => save(editTask(value, i.index, !done))}>
+                    <Action title="切换完成状态" disabled={operationsLoading} run={() => local
+                      ? command.update(i, sha ?? '', meta.find(item => item.planId === i.planId)?.revision, { state: done ? 'pending' : 'done' })
+                      : save(editTask(value, i.index, !done))}>
                       {done ? '☑' : '☐'}
                     </Action>
                     {editing === i.index ? (
@@ -242,9 +250,14 @@ function Board({ value, save }: { value: string; save: (s: string) => Promise<bo
                     )}
                     <Action
                       title="删除计划"
-                      run={() =>
-                        confirm('删除此计划？') ? save(editTask(value, i.index, null)) : false
-                      }
+                      disabled={operationsLoading}
+                      run={async () => {
+                        if (!confirm(local ? '将计划移到回收站？' : '删除此计划？')) return;
+                        if (local) {
+                          await command.trash(i, sha ?? '', meta.find(item => item.planId === i.planId)?.revision);
+                          notify('计划已移到回收站');
+                        } else await save(editTask(value, i.index, null));
+                      }}
                     >
                       <Trash2 />
                     </Action>
@@ -517,7 +530,9 @@ export function MarkdownDualEditor({
   confirmedTasksOnly = false,
   onAskAi,
   workReport,
-  activeReportMode = 'personal_review',
+  activeReportMode,
+  compareReports,
+  compactReportTools = false,
   initialReportView = 'both',
   initialDraft,
   emptyAction
@@ -528,10 +543,12 @@ export function MarkdownDualEditor({
   focusQuery?: string;
   focusToken?: number;
   confirmedTasksOnly?: boolean;
-  renderTasks?: (value: string, save: (text: string) => Promise<boolean>, locked: boolean) => ReactNode;
+  renderTasks?: (value: string, save: (text: string) => Promise<boolean>, locked: boolean, sha256?: string) => ReactNode;
   onAskAi?: () => void;
   workReport?: WorkReport;
   activeReportMode?: ReportMode;
+  compareReports?: boolean;
+  compactReportTools?: boolean;
   initialReportView?: ReportLayoutView;
   initialDraft?: EditorDraft;
   emptyAction?: (label: string) => ReactNode;
@@ -686,7 +703,11 @@ export function MarkdownDualEditor({
   const hasWork = Boolean(workContent);
   const hasBoth = hasPersonal && hasWork;
   const workLoading = Boolean(workReport && workReport.content === undefined && !workReport.error);
-  const effectiveView: ReportLayoutView =
+  const [compare, setCompare] = useState(false);
+  useEffect(() => setCompare(false), [activeReportMode, period, focusToken]);
+  const effectiveView: ReportLayoutView = activeReportMode
+    ? (compareReports ?? (compare && hasBoth)) ? 'both' : activeReportMode === 'work_report' ? 'work' : 'personal'
+    :
     reportViewMode === 'both'
       ? hasBoth
         ? 'both'
@@ -694,9 +715,7 @@ export function MarkdownDualEditor({
           ? 'personal'
           : hasWork
             ? 'work'
-            : activeReportMode === 'work_report'
-              ? 'work'
-              : 'personal'
+            : 'personal'
       : reportViewMode;
 
   // 从全局搜索跳转而来时：自动预览 Markdown 并统计/滚动到第一个关键词命中。
@@ -773,6 +792,26 @@ export function MarkdownDualEditor({
   const canOpenPersonal = vault.exists && !!full && !!base.sha;
   const canOpenWork = vault.exists && !!workFull && hasWork;
 
+  function reportTools(target: 'personal' | 'work', empty = false) {
+    const isWork = target === 'work';
+    const raw = isWork ? rawWork : rawPersonal;
+    const toggle = isWork ? toggleRawWork : toggleRawPersonal;
+    const content = isWork ? workContent : personalContent;
+    const filename = isWork ? workFull : full;
+    const canOpen = isWork ? canOpenWork : canOpenPersonal;
+    return <div className="editorial-pane-tools">
+      {!empty && <CopyText text={content} label="复制" />}
+      <details className="report-more">
+        <summary>更多操作</summary>
+        <div className="report-more-menu">
+          {!empty && <button type="button" onClick={() => toggle(!raw)}>{raw ? '预览' : '查看源码'}</button>}
+          <Action disabled={!canOpen} run={() => ipc(api.system.openPath(filename))}>系统打开</Action>
+          <Action disabled={!canOpen} run={() => ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(filename)))}>在 Obsidian 打开</Action>
+        </div>
+      </details>
+    </div>;
+  }
+
   function renderPersonalPane() {
     return (
       <div className="editorial-ai-pane">
@@ -781,6 +820,7 @@ export function MarkdownDualEditor({
             <h2>个人复盘版</h2>
             {meta && <small>{meta}</small>}
           </div>
+          {compactReportTools ? reportTools('personal') : (
           <div className="editorial-pane-tools">
             {onAskAi && (
               <button type="button" className="editorial-mini-btn" onClick={onAskAi}>
@@ -804,6 +844,7 @@ export function MarkdownDualEditor({
               Obsidian
             </Action>
           </div>
+          )}
         </div>
         {rawPersonal ? (
           <pre>{personalContent}</pre>
@@ -824,6 +865,7 @@ export function MarkdownDualEditor({
             <h2>工作汇报版</h2>
             {workReport && <small>{workReport.path}</small>}
           </div>
+          {compactReportTools ? reportTools('work') : (
           <div className="editorial-pane-tools">
             <button type="button" className="editorial-mini-btn" onClick={() => toggleRawWork(!rawWork)}>
               {rawWork ? '预览' : '源码'}
@@ -842,6 +884,7 @@ export function MarkdownDualEditor({
               Obsidian
             </Action>
           </div>
+          )}
         </div>
         {rawWork ? (
           <pre>{workContent}</pre>
@@ -863,6 +906,7 @@ export function MarkdownDualEditor({
           <div className="editorial-pane-title">
             <h2>{isWork ? '工作汇报版' : '个人复盘版'}</h2>
           </div>
+          {compactReportTools ? reportTools(target, true) : (
           <div className="editorial-pane-tools">
             {!isWork && onAskAi && (
               <button type="button" className="editorial-mini-btn" onClick={onAskAi}>
@@ -886,6 +930,7 @@ export function MarkdownDualEditor({
               Obsidian
             </Action>
           </div>
+          )}
         </div>
         {isWork && workReport?.error ? (
           <small role="alert">{workReport.error}</small>
@@ -894,7 +939,7 @@ export function MarkdownDualEditor({
         ) : (
           <div className="editorial-empty">
             <h3>{view?.emptyTitle}</h3>
-            <p>通过右上角「✍️ 写个人反思」记录的反思独立保留，重新生成 AI 总结永不覆盖。</p>
+            <p>{isWork ? '点击上方「生成工作汇报版」，根据获准使用的工作素材生成独立汇报。' : '使用上方生成按钮开始复盘。手写反思会独立保留。'}</p>
             {view && emptyAction?.(view.emptyAction)}
           </div>
         )}
@@ -902,7 +947,7 @@ export function MarkdownDualEditor({
     );
   }
 
-  const showBoth = effectiveView === 'both' && hasBoth;
+  const showBoth = effectiveView === 'both' && (hasBoth || compareReports === true);
   const showSinglePersonal = effectiveView === 'personal';
   const showSingleWork = effectiveView === 'work';
   const hasActiveSingleContent = (showSinglePersonal && hasPersonal) || (showSingleWork && hasWork);
@@ -950,7 +995,7 @@ export function MarkdownDualEditor({
           <small className="editorial-path">{path}</small>
           <div className="editorial-bar-right">
             <Action className="editorial-mini-btn" disabled={!canOpenPersonal} run={() => ipc(api.system.openPath(full))}>
-              系统打开
+              {kind === 'roadmap' ? '打开路线图原文' : '系统打开'}
             </Action>
             <Action
               className="editorial-mini-btn"
@@ -983,7 +1028,7 @@ export function MarkdownDualEditor({
             </div>
           )}
           <fieldset disabled={!confirmedTasksOnly && (busy || dirty || conflict)}>
-            {renderTasks(text, (s) => save(s), busy || dirty || conflict)}
+            {renderTasks(text, (s) => save(s), busy || dirty || conflict, base.sha)}
           </fieldset>
         </>
       )}
@@ -997,13 +1042,19 @@ export function MarkdownDualEditor({
             </div>
           )}
           <fieldset disabled={busy || dirty || conflict}>
-            <Board key={base.sha ?? 'empty'} value={text} save={(s) => save(s)} />
+            <Board key={base.sha ?? 'empty'} value={text} sha={base.sha} save={(s) => save(s)} />
           </fieldset>
         </div>
       )}
       {!renderTasks && dual && (
         <>
-          {(hasPersonal || hasWork) && (
+          {activeReportMode && compareReports === undefined && hasBoth && <div className="editorial-report-bar">
+            <button type="button" aria-pressed={compare} onClick={() => setCompare(v => !v)}>
+              {compare ? '退出对照' : '并排对照'}
+            </button>
+            {compare && <small>生成操作仅更新{activeReportMode === 'work_report' ? '工作汇报' : '个人复盘'}</small>}
+          </div>}
+          {!activeReportMode && (hasPersonal || hasWork) && (
             <div className="editorial-report-bar">
               <div className="editorial-seg" role="group" aria-label="报告视图">
                 <button
@@ -1035,8 +1086,8 @@ export function MarkdownDualEditor({
           <div className={sheetClassName}>
             {showBoth ? (
               <>
-                {renderPersonalPane()}
-                {renderWorkPane()}
+                {hasPersonal ? renderPersonalPane() : renderEmptyPane('personal')}
+                {hasWork ? renderWorkPane() : renderEmptyPane('work')}
               </>
             ) : showSinglePersonal ? (
               hasPersonal ? (

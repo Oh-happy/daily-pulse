@@ -13,6 +13,20 @@ import {
 import { normalizePathForComparison } from '../system/smoke-guard';
 import { verifySqliteFileIntegrity, type DailyPulseDatabase } from './database';
 
+import { NativeStore } from './native-store';
+
+async function hashFile(file: string) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+function rejectSidecars(file: string) {
+  if (['-wal', '-shm', '-journal'].some(suffix => fs.existsSync(file + suffix))) {
+    throw new AppError(ERROR_CODES.DATA_LOCATION_VERIFY_FAILED, '目标库存在日志文件，请先关闭并通过原应用恢复数据库。');
+  }
+}
+
 export const POINTER_FILE_NAME = 'storage-location.json';
 export const DATA_SUBDIR_NAME = '.dailypulse-data';
 export const DATABASE_FILE_NAME = 'dailypulse.sqlite';
@@ -416,10 +430,6 @@ export class DataLocationManager {
       throw new AppError(ERROR_CODES.DATA_LOCATION_VERIFY_FAILED, '当前数据库文件不存在，无法迁移。');
     }
 
-    const srcBytes = await fs.promises.readFile(srcDbPath);
-    const srcSize = srcBytes.byteLength;
-    const srcSha256 = crypto.createHash('sha256').update(srcBytes).digest('hex');
-
     const nextDir = path.dirname(nextDbPath);
     assertNotSymlink(nextDir, 'dir', path.basename(nextDir) || nextDir);
     await fs.promises.mkdir(nextDir, { recursive: true });
@@ -435,11 +445,34 @@ export class DataLocationManager {
       );
     }
 
+    rejectSidecars(nextDbPath);
     const timestamp = formatBackupTimestamp();
     if (existingDatabaseFound && overwriteExisting) {
       const targetBakPath = `${nextDbPath}.${timestamp}.bak`;
       await fs.promises.copyFile(nextDbPath, targetBakPath);
     }
+
+    if (this.deps.database.native) {
+      const backupPath = srcDbPath + '.migrated-' + crypto.randomUUID() + '.bak';
+      const stage = nextDbPath + '.' + crypto.randomUUID() + '.tmp';
+      this.deps.database.snapshot(backupPath);
+      try {
+        await fs.promises.copyFile(backupPath, stage, fs.constants.COPYFILE_EXCL);
+        const sha256 = await hashFile(backupPath);
+        if (sha256 !== await hashFile(stage)) throw new AppError(ERROR_CODES.DATA_LOCATION_VERIFY_FAILED, '数据库摘要不一致');
+        NativeStore.verify(stage, true);
+        const bytesCopied = (await fs.promises.stat(stage)).size;
+        rejectSidecars(nextDbPath);
+        await fs.promises.rename(stage, nextDbPath);
+        return { bytesCopied, sha256, backupPath, existingDatabaseFound };
+      } finally {
+        await fs.promises.rm(stage, { force: true });
+      }
+    }
+
+    const srcBytes = await fs.promises.readFile(srcDbPath);
+    const srcSize = srcBytes.byteLength;
+    const srcSha256 = crypto.createHash('sha256').update(srcBytes).digest('hex');
 
     const tmpPath = `${nextDbPath}.${process.pid}.${Date.now()}.tmp`;
     try {
@@ -571,7 +604,10 @@ export class DataLocationManager {
       // mode === 'switch'
       this.deps.database.persistSync();
       const existingDatabaseFound = fs.existsSync(nextDbPath);
-      if (existingDatabaseFound) {
+      rejectSidecars(nextDbPath);
+      if (existingDatabaseFound && this.deps.database.native) {
+        NativeStore.verify(nextDbPath, true);
+      } else if (existingDatabaseFound) {
         const integrity = await verifySqliteFileIntegrity(nextDbPath, {
           requireSchemaMigrations: true
         });

@@ -189,7 +189,7 @@ export interface AiSessionsCollectorConfig {
      }
    ]
    ```
-   - 采集器必须按 `start` 或 `last` 落在 `CollectDateRange` 内过滤目标日期的会话！
+   - 会话起止时间只证明活动时间，不证明历史标题、未标时间的全文或累计用量属于目标自然日。仅取带明确时间且落入 CollectDateRange 的消息；无逐条时间显示为仅活动信息，使用本地时间日志补足。每日用量只接受按日期的明确汇总。
 3. **单会话内容片段**：对过滤后按 `last` 倒序/高成本的 Top `maxSnippetSessions` 个 `transcript === true` 会话，执行：
    `magpie sessions show <agent>:<id> --max-chars <maxSnippetChars> --json`
    返回 `{ session, transcript, next, notes }`，提取关键主题与产出摘要（并对潜在密钥文本脱敏）。
@@ -200,6 +200,7 @@ export interface AiSessionsCollectorConfig {
 - **Claude Code**：`~/.claude/projects/**/*.jsonl`（按文件 `mtime` 预过滤，仅解析目标日期有更新的文件，提取 `cwd`、首条 user prompt 主题、message 计数、model）。
 - **Codex**：`~/.codex/sessions/YYYY/MM/DD/*.jsonl`（或递归扫描按 `mtime` 过滤，提取任务标题、cwd、时间戳）。
 - **Orca**：macOS `~/Library/Application Support/orca/` / Windows `%APPDATA%/orca/` 下的 `transcript.jsonl`（按 `mtime` 过滤，提取会话目录与首条用户请求）。
+- **Antigravity**：macOS/Windows 用户目录 `~/.gemini/antigravity` 和 `~/.gemini/antigravity-cli` 下的 `conversation_summaries.db`。优先读取 brain/<会话ID>/.system_generated/logs/transcript.jsonl 中有明确时间、落在目标本地自然日的会话事件；无逐条时间时会话索引只证明活动时间，不导入历史标题、预览、累计步骤、二进制轨迹或凭据。按 ID 去重。
 - **Cursor**：macOS `~/Library/Application Support/Cursor/User/workspaceStorage` / Windows `%APPDATA%/Cursor/User/workspaceStorage` 中轻量可读 JSON 元数据（读取失败时优雅跳过并记 warning）。
 
 ### 3.4 跨平台电脑 App 活动追踪系统（`src/main/collectors/app-tracker/`）

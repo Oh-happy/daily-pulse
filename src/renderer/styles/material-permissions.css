@@ -1,0 +1,31 @@
+.material-permissions { display: grid; gap: 12px; min-width: 0; }
+.material-permission-intro { display: grid; gap: 7px; }
+.material-permission-intro > .row { align-items: center; }
+.material-permission-intro h3 { margin: 0; flex: 1; }
+.material-permission-intro svg { color: var(--accent); flex: none; }
+.material-permission-intro p, .material-permission-intro ul { margin: 0; }
+.material-permission-intro ul { padding-left: 22px; font-size: 13px; }
+.material-permission-table-wrap { border: 1px solid var(--line); border-radius: 10px; }
+.material-permission-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.material-permission-table :is(td, th) { padding: 8px 9px; vertical-align: top; text-align: left; }
+.material-permission-table thead { background: var(--soft); }
+.material-permission-table th:first-child { width: 44%; }
+.material-permission-table tbody th { font-weight: inherit; }
+.material-permission-table tbody th > span { font-weight: 600; }
+.material-permission-table tbody tr { border-top: 1px solid var(--line); }
+.material-permission-table details { margin-top: 4px; }
+.material-permission-table summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.material-permission-table select { width: 100%; min-width: 0; padding: 5px 7px; font-size: 13px; }
+.material-permission-locked { display: inline-flex; gap: 5px; align-items: center; color: var(--muted); font-size: 13px; }
+.material-permission-locked svg { flex: none; }
+.material-permission-overrides > ul { margin: 8px 0; list-style: none; padding: 0; }
+.material-permission-overrides li { padding: 7px 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); }
+.material-permission-footer { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; background: var(--surface); padding: 10px 0; border-top: 1px solid var(--line); }
+.material-permission-footer small { flex: 1 1 130px; }
+@media (max-width: 460px) {
+  .material-permission-table :is(td, th) { padding: 7px 4px; }
+  .material-permission-table select { font-size: 12px; padding-inline: 2px; }
+}
+
+.material-permission-ai { border-block: 1px solid var(--line); padding-block: 10px; }
+.material-permission-ai p { margin: 5px 0 8px; color: var(--muted); font-size: 13px; }

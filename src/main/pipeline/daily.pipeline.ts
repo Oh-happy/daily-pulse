@@ -1,9 +1,12 @@
+import { resolveRuntimeSystemPrompt } from '../ai/runtime-prompts';
+import { dailySystem, dailyWork } from '@shared/constants/prompt-library';
+import { markLocalWorkdeskReport } from '@shared/work-report';
 import {
   requireWorkspace,
   writeSummary,
   type FeishuWorkspaceService
 } from '../feishu/workspace.service';
-import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
+import { DEFAULT_APP_SETTINGS, DEFAULT_DAILY_PROMPT_TEMPLATE } from '@shared/constants/defaults';
 import { DEFAULT_HABITS_CONFIG, formatDailyScoreContext, formatMoodContext, formatHabitsContext } from '@shared/habits';
 import {
   AppError,
@@ -17,19 +20,22 @@ import {
   type PipelineProgressEvent,
   type CollectorId
 } from '@shared/types';
-import { renderTemplate, type AiRouter } from '../ai';
+import type { AiRouter } from '../ai';
 import type { FeishuCollector, NotionCollector, WeComCollector } from '../collectors/external';
 import type { CollectorRegistry } from '../collectors/registry';
 import { isValidDailyPeriodKey, type VaultManager } from '../markdown';
 import type { NotesRepository, SettingsRepository, SummaryRepository } from '../storage';
 import { buildDailyContext } from './context-builder';
+import { assertWorkdeskDestination, formatWorkdeskFacts, readRoadmapForModel, type WorkdeskPrivatePlanSnapshot } from '../workdesk/materials';
+
+import { actualReportUsage, renderReportTemplate, personalMaterialFacts, resolveReportMaterials, type ReportMaterialDependencies } from './report-materials';
 
 const collectorLabels: Record<CollectorId, string> = {
   git: 'Git 提交',
   ai_sessions: 'AI 编程会话',
   app_tracker: '应用专注时长',
   quick_notes: '随手记',
-  wechat: '微信聊天记录',
+  wechat: '消息记录（手动导入及微信导出）',
   wecom: '企业微信摘要',
   feishu: '飞书日程与任务',
   notion: 'Notion 页面与待办',
@@ -37,7 +43,7 @@ const collectorLabels: Record<CollectorId, string> = {
   todo: '待办清单'
 };
 
-export interface DailyPipelineDeps {
+export interface DailyPipelineDeps extends ReportMaterialDependencies {
   collectorRegistry: CollectorRegistry;
   aiRouter: AiRouter;
   feishuWorkspace?: FeishuWorkspaceService;
@@ -46,6 +52,7 @@ export interface DailyPipelineDeps {
   notesRepo: NotesRepository;
   vaultGitSync?: Pick<import('../markdown').VaultGitSyncService, 'afterSummary'>;
   summaryRepo: SummaryRepository;
+  workdeskPrivatePlanSnapshot?: WorkdeskPrivatePlanSnapshot;
   feishuCollector?: FeishuCollector;
   notionCollector?: NotionCollector;
   wecomCollector?: WeComCollector;
@@ -73,6 +80,8 @@ export class DailyPipeline {
       this.deps.settingsRepo?.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
         ?.storageMode ?? 'local';
     const workReport = options.reportMode === 'work_report';
+    const explicit = options.workdeskConsent !== undefined;
+    const localPath = mode !== 'feishu' ? this.deps.vaultManager.getVaultStatus().vaultPath : null;
     if (workReport && mode === 'feishu') {
       throw new AppError(ERROR_CODES.INVALID_INPUT, '工作汇报版需独立本地文件，请切换至本地或混合模式。飞书主文档不会被修改。');
     }
@@ -130,18 +139,17 @@ export class DailyPipeline {
     };
 
     try {
-      emit('collecting', `正在采集 ${targetDate} 的工作轨迹...`, 15);
-      let snapshots: CollectorResult[];
-      if (options.skipCollect) {
-        snapshots = this.deps.collectorRegistry.getSnapshots(targetDate);
-      } else {
-        snapshots = await this.deps.collectorRegistry.runAll(
-          targetDate,
-          options.signal,
-          options.collectorIds
-        );
-      }
+      emit('collecting', workReport ? '正在核对已确认的工作素材...' : `正在采集 ${targetDate} 的工作轨迹...`, 15);
+      // Confirmed report generation never collects a different set after the preview.
+      const snapshots: CollectorResult[] = workReport || explicit ? [] : options.skipCollect
+        ? this.deps.collectorRegistry.getSnapshots(targetDate)
+        : await this.deps.collectorRegistry.runAll(targetDate, options.signal, options.collectorIds);
       options.signal?.throwIfAborted();
+      const materials = await resolveReportMaterials(this.deps, options.workdeskConsent, {
+        fromDate: targetDate, toDate: targetDate, audience: workReport ? 'work' : 'personal'
+      });
+      const outcomes = materials.preview;
+      const legacy = !materials.governed;
 
       emit('building_context', '正在组装日报上下文与计划参考...', 40, {
         collectors: snapshots
@@ -153,18 +161,18 @@ export class DailyPipeline {
             itemCount: s.items.length
           }))
       });
-      const [roadmapFile, goalsFile, existingDailyDoc] = await Promise.all([
-        cloud
-          ? cloud.context('plans', options.signal)
-          : this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
-        cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
-        workReport
+      const [roadmap, goalsFile, existingDailyDoc] = await Promise.all([
+        !legacy ? null
+          : cloud ? cloud.context('plans', options.signal).then(file => file?.content ?? null)
+            : readRoadmapForModel(() => this.deps.vaultManager.readRawFile('Plans/roadmap.md').then(file => file?.content ?? null), this.deps.workdeskPrivatePlanSnapshot),
+        !legacy || cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
+        !legacy
           ? null
           : cloud
             ? cloud.readDoc('daily', targetDate, options.signal).catch(() => null)
             : this.deps.vaultManager.readDocument('daily', targetDate).catch(() => null)
       ]);
-      const personalReflection = workReport
+      const personalReflection = !legacy
         ? null
         : existingDailyDoc && (!('exists' in existingDailyDoc) || existingDailyDoc.exists)
           ? [
@@ -174,44 +182,48 @@ export class DailyPipeline {
               .filter(Boolean)
               .join('\n\n')
           : null;
-      const quickNotes = this.deps.notesRepo.listByDate(targetDate);
-      const habits = workReport ? undefined : this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG);
+      const quickNotes = !legacy ? [] : this.deps.notesRepo.listByDate(targetDate);
+      const habits = !legacy ? undefined : this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG);
       const scoreText = formatDailyScoreContext(habits?.scores, targetDate);
       const context = buildDailyContext({
         targetDate,
-        snapshots: snapshots.filter((s) => s.collectorId !== 'quick_notes'),
+        snapshots: legacy ? snapshots.filter((s) => s.collectorId !== 'quick_notes') : [],
         quickNotes,
-        roadmap: roadmapFile?.content ?? null,
-        goals: workReport ? null : goalsFile?.content,
+        roadmap,
+        goals: !legacy ? null : goalsFile?.content,
         personalReflection
       });
 
-      const template = workReport
-        ? `请根据 {{date}} 的工作记录撰写日报，仅提取与工作相关的事实。
-### 采集记录
-{{collected_context}}
-### 工作线索
-{{user_notes}}
-### 计划参考
-{{existing_roadmap}}`
-        : this.deps.aiRouter.getPrompts().dailyTemplate;
-      const userPrompt = renderTemplate(template, {
+      const assertWorkDestination = () => {
+        if (!materials.governed) return;
+        materials.assertAllowed();
+        const current = this.deps.settingsRepo.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config']);
+        if ((current.storageMode ?? 'local') !== mode ||
+            (mode !== 'feishu' && this.deps.vaultManager.getVaultStatus().vaultPath !== localPath))
+          throw new AppError(ERROR_CODES.MARKDOWN_CONFLICT, '知识库已切换，请重新生成。');
+        if (workReport || explicit) assertWorkdeskDestination(outcomes, workReport, current);
+      };
+      assertWorkDestination();
+      const promptConfig = this.deps.aiRouter.getPrompts?.();
+      const template = promptConfig?.dailyTemplate ?? DEFAULT_DAILY_PROMPT_TEMPLATE;
+      const facts = personalMaterialFacts(outcomes);
+      const userPrompt = workReport
+        ? dailyWork(targetDate, formatWorkdeskFacts(outcomes))
+        : renderReportTemplate(template, 'collected_context', legacy ? undefined : facts, {
         date: targetDate,
         weekday: context.weekday,
-        collected_context: context.collectedContext,
-        existing_roadmap: context.existingRoadmap,
-        user_notes: context.userNotes
+        collected_context: legacy ? context.collectedContext : facts,
+        existing_roadmap: legacy ? context.existingRoadmap : '',
+        user_notes: legacy ? context.userNotes : ''
       });
 
-      const modeDirective =
-        workReport
-          ? '当前为【工作汇报模式（对外/给领导看）】：语气精炼客观、结果导向，按项目/模块用“动作 + 量化结果”呈现「核心产出」「关键进展与风险」「明日重点」，去除私人情绪与冗余流水账，方便直接复制发送。'
-          : '当前为【个人复盘模式（深度自省）】：1) 开头先输出一个引用块「> 信息完整度：高/中/低 — 简述今日采集覆盖面与数据盲区，绝不凭空编造」；2) 输出「时间与精力分布」Markdown 表格；3) 输出「决策与计划回顾」表格（列：决策/计划 | 状态(✅ 已落地 / ⚠️ 部分推进 / ❌ 未启动) | 事实依据）；4) 在「问题与卡点」中标注（带着走 / 已消化），有记录时结合今日状态分剖析原因，缺失时不要推测。';
+
 
       emit('generating', '正在调用 AI 引擎生成每日总结...', 60);
+      assertWorkDestination();
       const generated = await this.deps.aiRouter.generate({
         systemPrompt:
-          `你是 DailyPulse 的日报助手。严格依据事实，不编造指标。只输出结构化中文 Markdown 正文，不重复日期 H1 标题，不输出任何 DAILYPULSE 注释标记。${modeDirective}`,
+          workReport ? resolveRuntimeSystemPrompt(promptConfig, 'workDaily') : dailySystem(false),
         userPrompt: [
           userPrompt,
           context.personalReflection,
@@ -221,6 +233,7 @@ export class DailyPipeline {
         ]
           .filter(Boolean).join('\n\n'),
         signal: options.signal,
+        ...(materials.governed && { beforeSend: assertWorkDestination }),
         onProgress: (ai) => {
           const messages = {
             primary: '正在调用主引擎',
@@ -242,6 +255,7 @@ export class DailyPipeline {
       }
 
       const generatedAt = new Date().toISOString();
+      const tokenUsage = actualReportUsage(generated.usage);
       const aiRouting = {
         primaryProvider: generated.primaryProvider ?? generated.provider,
         primaryModel: generated.primaryModel ?? generated.model,
@@ -257,15 +271,19 @@ export class DailyPipeline {
         ...(generated.profileNameUsed ? { profileNameUsed: generated.profileNameUsed } : {})
       };
       if (workReport) {
+        assertWorkDestination();
         emit('writing', '正在写入本地工作汇报版...', 85);
-        const file = await this.deps.vaultManager.writeWorkReport('daily', targetDate, generated.content);
+        const file = await this.deps.vaultManager.writeWorkReport('daily', targetDate, markLocalWorkdeskReport(generated.content), {
+          expectedVaultPath: localPath ?? undefined, checkWriteScope: assertWorkDestination
+        });
         emit('completed', `${targetDate} 工作汇报版已生成`, 100);
         return {
           targetDate, ...file, ...aiRouting, generatedAt, storageMode: mode,
-          collectorStats, externalPushResults: [],
+          collectorStats, externalPushResults: [], tokenUsage,
         };
       }
 
+      assertWorkDestination();
       emit('writing', '正在以双区保护模式写入日报...', 82);
       const writeRes = await writeSummary(
         mode,
@@ -274,7 +292,10 @@ export class DailyPipeline {
         'daily',
         targetDate,
         generated.content,
-        options.signal
+        options.signal,
+        materials.governed ? {
+          expectedVaultPath: localPath ?? undefined, checkWriteScope: assertWorkDestination, localOnly: explicit
+        } : undefined
       );
 
       await this.deps.summaryRepo.upsert({
@@ -282,7 +303,7 @@ export class DailyPipeline {
         periodKey: targetDate,
         filePath: writeRes.relativePath,
         ...aiRouting,
-        tokenUsage: generated.usage ?? null,
+        tokenUsage,
         sourceStats: {
           ...writeRes.cloud,
           aiRouting,
@@ -302,7 +323,7 @@ export class DailyPipeline {
       const notionConfig = collectorsConfig.notion;
       const wecomConfig = collectorsConfig.wecom;
 
-      const shouldPushExternal = options.pushExternal !== false;
+      const shouldPushExternal = options.pushExternal !== false && !explicit;
       if (shouldPushExternal) {
         const wantFeishu = Boolean(
           this.deps.feishuCollector && feishuConfig?.enabled && feishuConfig?.pushDailyDigest
@@ -323,6 +344,7 @@ export class DailyPipeline {
 
         if (wantFeishu && this.deps.feishuCollector) {
           try {
+            assertWorkDestination();
             const pushRes = await this.deps.feishuCollector.pushDigest(
               `${targetDate} 每日总结`,
               generated.content,
@@ -349,6 +371,7 @@ export class DailyPipeline {
 
         if (wantNotion && this.deps.notionCollector) {
           try {
+            assertWorkDestination();
             const syncRes = await this.deps.notionCollector.syncDailyPage(
               targetDate,
               `${targetDate} 每日总结`,
@@ -368,6 +391,7 @@ export class DailyPipeline {
 
         if (wantWeCom && this.deps.wecomCollector) {
           try {
+            assertWorkDestination();
             const pushRes = await this.deps.wecomCollector.pushDigest(
               `${targetDate} 每日总结`,
               generated.content,
@@ -387,7 +411,7 @@ export class DailyPipeline {
 
       const vaultSyncResult = cloud
         ? undefined
-        : await this.deps.vaultGitSync?.afterSummary('daily:' + targetDate);
+        : explicit ? undefined : await this.deps.vaultGitSync?.afterSummary('daily:' + targetDate);
       emit('completed', `${targetDate} 每日总结已生成`, 100);
       return {
         targetDate,
@@ -397,6 +421,7 @@ export class DailyPipeline {
         ...aiRouting,
         vaultSyncResult,
         collectorStats,
+        tokenUsage,
         externalPushResults,
         generatedAt
       };

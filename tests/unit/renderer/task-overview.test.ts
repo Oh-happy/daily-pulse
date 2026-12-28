@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -126,5 +127,17 @@ describe('task overview scope statistics and lists', () => {
     expect(html).not.toContain('跨年计划 📅');
     expect(html).not.toContain('＋ 添加本周计划/目标');
     expect(html).not.toContain('年复盘周历');
+  });
+});
+
+describe('task overview row layout', () => {
+  it('keeps checkbox, long title and full date in a single label with dedicated columns', () => {
+    const html = renderToStaticMarkup(React.createElement(TaskOverview, { period: 'month', reviews }));
+    expect(html).toMatch(/<label class="overview-task"><input type="checkbox"[^>]*\/><span>今日待办<\/span><small>2026-12-28<\/small><\/label>/);
+    const css = readFileSync(new URL('../../../src/renderer/styles/globals.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.overview-task\s*\{[^}]*grid-template-columns:\s*18px minmax\(0, 1fr\) max-content/);
+    expect(css).toMatch(/\.overview-task > input\[type='checkbox'\]\s*\{[^}]*width:\s*18px/);
+    expect(css).toMatch(/\.overview-task > span\s*\{[^}]*overflow-wrap:\s*anywhere/);
+    expect(css).toMatch(/\.overview-task > small\s*\{[^}]*white-space:\s*nowrap/);
   });
 });

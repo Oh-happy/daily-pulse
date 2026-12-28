@@ -1,0 +1,29 @@
+/* Plans are subordinate to a goal; linked todos are navigation, never another editor. */
+.goal-plans { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
+.goal-plan-heading, .goal-plan-head, .goal-plan-progress, .goal-plan-actions, .goal-plan-form {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.goal-plan-heading, .goal-plan-head, .goal-plan-progress { justify-content: space-between; }
+.goal-plan-heading h3, .goal-plan-head h4 { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.goal-plan-heading h3 { display: inline-flex; align-items: center; gap: 8px; }
+.goal-plan-heading h3 small { color: var(--muted); font-weight: 400; }
+.goal-plan-heading svg, .goal-plan-actions svg { width: 14px; height: 14px; }
+.goal-plan-head h4 { flex: 1 1 200px; min-width: 0; }
+.goal-plan-actions { gap: 4px; }
+.goal-plan-actions button { min-height: 30px; padding: 4px 8px; }
+.goal-plan-list, .goal-plan-task-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.goal-plan-item { display: grid; gap: 7px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.goal-plan-item progress { width: 100%; height: 6px; }
+.goal-plan-progress b { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+.goal-plan-form input { width: auto; min-width: 140px; flex: 1 1 210px; }
+.goal-plan-task-list { border-left: 1px solid var(--line); padding-left: 10px; margin: 3px 0 0 4px; }
+.goal-plan-task-list li { display: flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; }
+.goal-plan-task-list li > svg { width: 12px; height: 12px; flex: 0 0 12px; align-self: center; color: var(--muted); }
+.goal-plan-task-list li > .goal-plan-task-check { color: var(--accent); }
+.goal-plan-task-list li > small { flex: 0 0 auto; }
+.goal-plan-task-list button { text-align: left; border: none; padding: 2px 3px; color: var(--accent); background: transparent; white-space: normal; }
+.goal-plan-task-list button:hover { text-decoration: underline; }
+.goal-plan-missing { color: var(--muted); }
+.goal-plan-meetings { display: grid; gap: 5px; }
+.goal-legacy-progress > summary { color: var(--muted); overflow-wrap: anywhere; }
+.goal-legacy-steps { display: grid; gap: 8px; }

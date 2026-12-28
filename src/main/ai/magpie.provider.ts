@@ -12,6 +12,7 @@ import {
   type AiGenerateRequest,
   type AiGenerateResponse,
   type AiModelOption,
+  isReasoningEffort,
   type AiProviderTestResult,
   type MagpieDetectResult
 } from '@shared/types';
@@ -81,12 +82,20 @@ function parseModelsPayload(payload: unknown): AiModelOption[] {
       typeof obj.context_length === 'number' && Number.isFinite(obj.context_length)
         ? obj.context_length
         : undefined;
+    const rawEfforts = Array.isArray(obj.reasoning_levels)
+      ? obj.reasoning_levels
+      : Array.isArray(obj.supported_reasoning_levels)
+        ? obj.supported_reasoning_levels.map((level: unknown) =>
+            level && typeof level === 'object' ? (level as { effort?: unknown }).effort : undefined)
+        : undefined;
+    const reasoningEfforts = rawEfforts?.filter(isReasoningEffort);
     options.push({
       id,
       name,
       provider: 'magpie',
       ownedBy,
-      contextLength
+      contextLength,
+      ...(reasoningEfforts ? { reasoningEfforts: [...new Set(reasoningEfforts)] } : {})
     });
   }
   return options;
@@ -407,6 +416,16 @@ export class MagpieProvider {
         { role: 'user', content: request.userPrompt }
       ]
     };
+    // Explicit effort applies only to its configured model, never an unrelated request override.
+    const effort = model === config.selectedModel?.trim() ? config.reasoningEffort : '';
+    if (effort) {
+      const selected = detected.models.find((item) => item.id === model);
+      if (!isReasoningEffort(effort) || !selected?.reasoningEfforts?.includes(effort)) {
+        throw new AppError(ERROR_CODES.INVALID_INPUT, '所选 Magpie 模型已不支持该推理强度，请刷新模型目录并重新设置。');
+      }
+      // Magpie's integration docs define reasoning_effort for OpenAI Chat Completions.
+      body.reasoning_effort = effort;
+    }
     if (request.temperature !== undefined) body.temperature = request.temperature;
     if (request.maxTokens !== undefined) body.max_tokens = request.maxTokens;
 
@@ -416,6 +435,7 @@ export class MagpieProvider {
       usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
     };
     try {
+      request.beforeSend?.();
       const res = await this.fetchNoRedirect(`${detected.gatewayUrl}/v1/chat/completions`, {
         method: 'POST',
         headers,

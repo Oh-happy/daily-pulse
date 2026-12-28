@@ -70,12 +70,21 @@ export interface ImportCcSwitchProfileResult {
   warning?: string;
 }
 
+/** Magpie catalog vocabulary. Models advertise a subset, never assume all levels are supported. */
+export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const;
+export type ReasoningEffort = typeof REASONING_EFFORTS[number];
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === 'string' && (REASONING_EFFORTS as readonly string[]).includes(value);
+}
+export const CLAUDE_REASONING_EFFORTS: readonly ReasoningEffort[] = ['low','medium','high','xhigh','max'];
+
 export interface AiModelOption {
   id: string;
   name: string;
   provider: AiProviderKind;
   ownedBy?: string;
   contextLength?: number;
+  reasoningEfforts?: ReasoningEffort[];
 }
 
 interface ProgressEngine {
@@ -92,6 +101,8 @@ export interface PipelineAiProgress extends ProgressEngine {
 export interface AiGenerateRequest {
   /** 主进程内部使用，不传给 IPC 或模型提供方。 */
   onProgress?: (progress: PipelineAiProgress) => void;
+  /** Revalidate the same approved data before the main or backup provider sends it. */
+  beforeSend?: () => void;
   systemPrompt: string;
   userPrompt: string;
   model?: string;

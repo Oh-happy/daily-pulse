@@ -1,3 +1,4 @@
+import { validateWorkdeskGenerationConsent } from '../workdesk/materials';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
   AppError,
@@ -12,6 +13,8 @@ import {
   type WeeklyPipelineRequest,
   type MonthlyPipelineRequest,
   type MonthlyPipelineResult,
+  type YearlyPipelineRequest,
+  type QuarterlyPipelineRequest,
   type SummaryKind,
   type SummaryRecord
 } from '@shared/types';
@@ -39,6 +42,15 @@ function requireNonEmptyString(value: unknown, fieldName: string): string {
     throw new AppError(ERROR_CODES.INVALID_INPUT, `${fieldName} 必须为非空字符串。`);
   }
   return value.trim();
+}
+
+function confirmedMaterials(mode: unknown, value: unknown) {
+  const consent = validateWorkdeskGenerationConsent(value);
+  if (consent && consent.audience !== (mode === 'work_report' ? 'work' : 'personal'))
+    throw new AppError(ERROR_CODES.INVALID_INPUT, '素材授权用途与生成模式不一致。');
+  if (mode === 'work_report' && (consent?.audience !== 'work' || (!consent.ids.length && !consent.supplement)))
+    throw new AppError(ERROR_CODES.INVALID_INPUT, '请先确认本次工作汇报素材，至少选择或补充一项成果');
+  return consent;
 }
 
 export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
@@ -83,6 +95,7 @@ export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
       return deps.dailyPipeline.run({
         targetDate,
         reportMode: request.reportMode,
+        workdeskConsent: confirmedMaterials(request.reportMode, request.workdeskConsent),
         skipCollect: request.skipCollect,
         collectorIds,
         pushExternal: request.pushExternal
@@ -93,7 +106,7 @@ export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
   wrapIpc(trackRegisteredChannel(IPC_CHANNELS.PIPELINE_GENERATE_WEEKLY),
     (_event, request: WeeklyPipelineRequest) => {
       if (!deps.weeklyPipeline) throw new AppError(ERROR_CODES.INTERNAL_ERROR, '周总结流水线尚未初始化');
-      return deps.weeklyPipeline.run(request);
+      return deps.weeklyPipeline.run({ ...request, workdeskConsent: confirmedMaterials(request?.reportMode, request?.workdeskConsent) });
     });
 
   wrapIpc(
@@ -116,9 +129,38 @@ export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
       ) {
         throw new AppError(ERROR_CODES.INVALID_INPUT, 'reportMode 必须为 personal_review 或 work_report。');
       }
-      return deps.monthlyPipeline.run({ targetMonth, reportMode: request.reportMode });
+      return deps.monthlyPipeline.run({ targetMonth, reportMode: request.reportMode, workdeskConsent: confirmedMaterials(request.reportMode, request.workdeskConsent) });
     }
   );
+
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.PIPELINE_GENERATE_QUARTERLY),
+    (_event, request: QuarterlyPipelineRequest) => {
+      if (!deps.yearlyPipeline) throw new AppError(ERROR_CODES.INTERNAL_ERROR, '季度工作汇报流水线尚未初始化。');
+      if (!request || typeof request !== 'object' || Array.isArray(request) ||
+          (request.reportMode !== undefined && request.reportMode !== 'work_report'))
+        throw new AppError(ERROR_CODES.INVALID_INPUT, '无效的季度工作汇报生成参数。');
+      const targetQuarter = requireNonEmptyString(request.targetQuarter, 'targetQuarter');
+      return deps.yearlyPipeline.runQuarterly({
+        targetQuarter, reportMode: 'work_report', workdeskConsent: confirmedMaterials('work_report', request.workdeskConsent)!
+      });
+    });
+
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.PIPELINE_GENERATE_YEARLY),
+    (_event, request: YearlyPipelineRequest) => {
+      if (!deps.yearlyPipeline) throw new AppError(ERROR_CODES.INTERNAL_ERROR, '年度工作汇报流水线尚未初始化。');
+      if (!request || typeof request !== 'object' || Array.isArray(request) ||
+          (request.reportMode !== undefined && request.reportMode !== 'work_report'))
+        throw new AppError(ERROR_CODES.INVALID_INPUT, '无效的年度工作汇报生成参数。');
+      const targetYear = requireNonEmptyString(request.targetYear, 'targetYear');
+      return deps.yearlyPipeline.run({
+        targetYear, reportMode: 'work_report', workdeskConsent: confirmedMaterials('work_report', request.workdeskConsent)!
+      });
+    });
+
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.PIPELINE_ORGANIZE_MATERIALS), (_event, value: unknown) => {
+    if (!deps.yearlyPipeline) throw new AppError(ERROR_CODES.INTERNAL_ERROR, '素材整理流水线尚未初始化。');
+    return deps.yearlyPipeline.organize(confirmedMaterials('work_report', value)!);
+  });
 
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.PIPELINE_LIST_SUMMARIES),

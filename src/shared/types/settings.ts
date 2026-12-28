@@ -2,6 +2,7 @@ import type { StorageBackendMode, FeishuWorkspaceConfig } from './feishu-workspa
 import { CLI_TOOL_NAMES, type CliToolKind } from './ai';
 import type {
   AiProviderKind,
+  ReasoningEffort,
   CcSwitchAuthHeaderMode,
   CcSwitchProviderConfig
 } from './ai';
@@ -32,6 +33,8 @@ export interface SystemConfig {
   minimizeToTray: boolean;
   autoStart: boolean;
   quickNoteShortcut: string;
+  /** Opt-in OS shortcut. Empty or absent disables clipboard access through a shortcut. */
+  quickNotePasteShortcut?: string;
   theme: 'light' | 'dark' | 'system';
   language: string;
 }
@@ -50,11 +53,15 @@ export interface ApiProviderConfig {
 export interface MagpieProviderConfig {
   gatewayUrlOverride?: string;
   selectedModel: string;
+  reasoningEffort?: ReasoningEffort | '';
   gatewaySecretRef?: string;
 }
 
 export interface CliProviderConfig {
   tool: CliToolKind;
+  /** Per-run model override; empty keeps the CLI's configured default. */
+  model?: string;
+  reasoningEffort?: ReasoningEffort | '';
   binaryPath?: string;
   extraArgs?: string[];
   timeoutMs: number;
@@ -101,6 +108,7 @@ export interface AiFallbackConfig {
   mode: AiFallbackMode;
   /** mode === 'magpie_model' 时生效 */
   magpieModel: string;
+  magpieReasoningEffort?: ReasoningEffort | '';
   /** mode === 'provider' 时生效（不得与主引擎相同） */
   provider: AiProviderKind;
   /** mode === 'provider' 时可选覆写目标模型名（api / magpie / cc_switch 生效，留空沿用其自身配置） */
@@ -122,10 +130,20 @@ export interface AiConfig {
   fallbackProfileId?: string | null;
 }
 
+export type PromptOverrideKey =
+  | 'weeklyPersonal' | 'workDaily' | 'workWeekly' | 'workMonthly'
+  | 'chatDaily' | 'chatWeekly' | 'chatMonthly' | 'chatGoal' | 'chatBrowser' | 'chatGlobal'
+  | 'readingPart' | 'readingSummary' | 'captureSplit' | 'scheduledSystem';
+
 export interface PromptsConfig {
   dailyTemplate: string;
   monthlyTemplate: string;
+  /** Sparse user changes. Absent keys always use the built-in prompt. */
+  overrides?: Partial<Record<PromptOverrideKey, string>>;
 }
+
+/** Partial saves merge at the main process, not from stale renderer snapshots. */
+export type PromptsUpdate = Partial<PromptsConfig>;
 
 export interface CollectorsConfig {
   git: GitCollectorConfig;
@@ -208,7 +226,8 @@ export function isProfileSameAsLegacyPrimary(
     case 'cli':
       return (
         profile.cli.tool === config.cli.tool &&
-        (profile.cli.binaryPath ?? '').trim() === (config.cli.binaryPath ?? '').trim()
+        (profile.cli.binaryPath ?? '').trim() === (config.cli.binaryPath ?? '').trim() &&
+        (profile.cli.model ?? '').trim() === (config.cli.model ?? '').trim()
       );
   }
 }
@@ -336,6 +355,24 @@ export function syncTopLevelFromActiveProfile(config: AiConfig): AiConfig {
     }
   }
   return next;
+}
+
+/** Update only the chosen Magpie profile; the router already uses its saved model on fallback. */
+export function applyMagpieFallbackModel(
+  profiles: AiModelProfile[],
+  selection: { profileId: string; model: string; effort?: ReasoningEffort | '' } | null
+): AiModelProfile[] {
+  if (!selection) return profiles;
+  return profiles.map((profile) => {
+    if (profile.id !== selection.profileId || profile.provider !== 'magpie') return profile;
+    const effort = selection.effort ?? (profile.magpie.selectedModel === selection.model ? profile.magpie.reasoningEffort : undefined);
+    if (profile.magpie.selectedModel === selection.model && effort === profile.magpie.reasoningEffort) return profile;
+    return {
+      ...profile,
+      magpie: { ...profile.magpie, selectedModel: selection.model, reasoningEffort: effort || '' },
+      updatedAt: new Date().toISOString()
+    };
+  });
 }
 
 export function fallbackProblem(config: AiConfig): string | undefined {

@@ -1,4 +1,6 @@
-import { dialog } from 'electron';
+import { clearBrowserCache } from '../browser/cache';
+import { BROWSER_PARTITION } from '../browser/url-safety';
+import { dialog, session } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import type {
   BrowserBounds,
@@ -77,6 +79,9 @@ export function registerBrowserIpcHandlers(getManager: () => BrowserManagerDeleg
     if (!current) invalid('The in-app browser is unavailable while the window is closed.');
     return current;
   };
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.BROWSER_CLEAR_CACHE), () =>
+    clearBrowserCache(session.fromPartition(BROWSER_PARTITION))
+  );
   wrapIpc(trackRegisteredChannel(IPC_CHANNELS.BROWSER_GET_STATE), () => manager().getState());
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.BROWSER_OPEN_URL),

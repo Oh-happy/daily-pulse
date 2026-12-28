@@ -5,6 +5,7 @@ import { dateRange, result } from '../registry';
 import { readCcSwitchUsage } from './cc-switch-usage.source';
 import { MagpieSource } from './magpie.source';
 import { readLocal } from './local-logs.source';
+import { AI_SESSION_DATE_EVIDENCE_VERSION } from './date-evidence';
 
 export class AiSessionsCollector implements CollectorPlugin<AiSessionsCollectorConfig> {
   readonly id = 'ai_sessions';
@@ -50,6 +51,6 @@ export class AiSessionsCollector implements CollectorPlugin<AiSessionsCollectorC
         warnings.push('读取 CC-Switch 当日用量失败');
       }
     }
-    return result(this.id, range, [...items.values()], { ...stats, count: items.size }, warnings);
+    return result(this.id, range, [...items.values()], { ...stats, count: items.size, dateEvidenceVersion: AI_SESSION_DATE_EVIDENCE_VERSION }, warnings);
   }
 }

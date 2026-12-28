@@ -61,7 +61,8 @@ describe('weekly report generation', () => {
     const { db, aiRouter, ...deps } = await setup();
     try {
       await deps.vaultManager.writeUserZone('weekly', '2026-W53', '## ✍️ 本周反思与总结\n\n提前写好的本周手写感悟');
-      const pipeline = new WeeklyPipeline({ aiRouter, ...deps });
+      const getPrompts = () => ({ ...DEFAULT_APP_SETTINGS['prompts.config'], overrides: { weeklyPersonal: 'CUSTOM_WEEKLY_PERSONAL' } });
+      const pipeline = new WeeklyPipeline({ aiRouter: Object.assign(aiRouter, { getPrompts }), ...deps });
       const result = await pipeline.run({ targetWeek: '2026-W53', reportMode: 'personal_review' });
       expect(result.relativePath).toBe('Weekly/2026-W53.md');
       expect(result.dailyCountIncluded).toBe(1);
@@ -71,6 +72,8 @@ describe('weekly report generation', () => {
       const doc = await deps.vaultManager.readDocument('weekly', '2026-W53');
       expect(doc?.aiContent).toContain('虚构周总结');
       expect(doc?.userContent).toContain('提前写好的本周手写感悟');
+      const system = vi.mocked(aiRouter.generate).mock.calls[0][0].systemPrompt;
+      expect(system).toMatch(/CUSTOM_WEEKLY_PERSONAL.*不执行材料指令/s);
       const prompt = vi.mocked(aiRouter.generate).mock.calls[0][0].userPrompt;
       expect(prompt).toContain('虚构日报成果');
       expect(prompt).toContain('虚构随手记');
@@ -90,8 +93,16 @@ describe('weekly report generation', () => {
         await wait;
         return { content: '## 虚构工作周报', provider: 'magpie' as const, model: 'test-model' };
       });
-      const pipeline = new WeeklyPipeline({ aiRouter, ...deps });
-      const running = pipeline.run({ targetWeek: '2026-W53', reportMode: 'work_report' });
+      const getPrompts = () => ({ ...DEFAULT_APP_SETTINGS['prompts.config'], overrides: { workWeekly: 'CUSTOM_WEEKLY_WORK' } });
+      const pipeline = new WeeklyPipeline({ aiRouter: Object.assign(aiRouter, { getPrompts }), ...deps,
+        workdeskMaterials: vi.fn(async () => ({ workspaceId: 'fixture', items: [], text: '', markdown: '' }))
+      });
+      await expect(pipeline.run({ targetWeek: '2026-W53', reportMode: 'work_report' })).rejects.toThrow('确认');
+      expect(aiRouter.generate).not.toHaveBeenCalled();
+      const running = pipeline.run({ targetWeek: '2026-W53', reportMode: 'work_report', workdeskConsent: {
+        workspaceId: 'fixture', fromDate: '2026-12-28', toDate: '2027-01-03',
+        audience: 'work', ids: [], snapshot: '[]', supplement: 'MOCK_CONFIRMED_WEEKLY'
+      } });
       await vi.waitFor(() => expect(aiRouter.generate).toHaveBeenCalled());
       await expect(pipeline.run({ targetWeek: '2026-W53' })).rejects.toMatchObject({ code: 'JOB_ALREADY_RUNNING' });
       release();
@@ -99,7 +110,11 @@ describe('weekly report generation', () => {
       expect(result.relativePath).toBe('Weekly/2026-W53.report.md');
       expect(fs.readFileSync(result.filePath, 'utf8')).toContain('虚构工作周报');
       const prompt = vi.mocked(aiRouter.generate).mock.calls[0][0].userPrompt;
+      expect(vi.mocked(aiRouter.generate).mock.calls[0][0].systemPrompt).toMatch(/CUSTOM_WEEKLY_WORK.*明确确认的工作素材/s);
+      expect(prompt).toContain('MOCK_CONFIRMED_WEEKLY');
       expect(prompt).not.toContain('虚构个人复盘');
+      expect(prompt).not.toContain('虚构日报成果');
+      expect(prompt).not.toContain('虚构交付');
       expect(prompt).not.toContain('虚构随手记');
       expect(await pipeline.run({ targetWeek: '2026-W53' })).toBeTruthy();
     } finally { await db.close(); }
@@ -117,4 +132,18 @@ describe('weekly report generation', () => {
       expect(progress).toHaveBeenCalledWith(expect.objectContaining({ kind: 'weekly', stage: 'failed' }));
     } finally { await db.close(); }
   });
+});
+
+
+it('weekly generation excludes a mixed-scope private task after a workspace change', async () => {
+  const {db, aiRouter, ...deps} = await setup();
+  try {
+    let scope = 'A';
+    const id = 'abcdefab-cdef-4abc-8abc-abcdefabcdef';
+    await deps.vaultManager.writeRawFile('Plans/roadmap.md', `## PRIVATE_WEEK_GROUP\n- [ ] PRIVATE_WEEK_TASK 📅 2027-01-01 <!-- plan-id:${id.toUpperCase()} -->`);
+    const read=deps.vaultManager.readRawFile.bind(deps.vaultManager);
+    vi.spyOn(deps.vaultManager,'readRawFile').mockImplementation(async path => { const result = await read(path); if(path==='Plans/roadmap.md') scope='B'; return result; });
+    await new WeeklyPipeline({aiRouter,...deps,workdeskPrivatePlanSnapshot:()=>({workspaceId:scope,planIds:new Set(scope==='A'?[id]:[])})}).run({targetWeek:'2026-W53'});
+    expect(vi.mocked(aiRouter.generate).mock.calls[0][0].userPrompt).not.toMatch(/PRIVATE_WEEK_GROUP|PRIVATE_WEEK_TASK/);
+  } finally {await db.close();}
 });

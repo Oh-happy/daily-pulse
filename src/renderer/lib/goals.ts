@@ -6,6 +6,20 @@ export interface GoalStep {
   done: boolean;
 }
 
+/**
+ * A growth plan under a goal. Task and meeting references are separate namespaces;
+ * goal/plan editing never owns or copies the underlying records.
+ */
+export interface GoalPlan {
+  id: string;
+  title: string;
+  taskIds: string[];
+  /** Stable Workdesk event IDs; meetings never enter task progress. */
+  eventIds?: string[];
+  /** Historical manual marker, kept as metadata rather than task progress. */
+  done?: boolean;
+}
+
 export interface GoalItem {
   id: string;
   horizon: GoalHorizon;
@@ -15,6 +29,7 @@ export interface GoalItem {
   motivation?: string;
   manualProgress?: number;
   steps: GoalStep[];
+  plans?: GoalPlan[];
 }
 
 export interface GoalsSummary {
@@ -51,6 +66,7 @@ interface DraftGoal {
   motivation?: string;
   parsedProgress?: number;
   steps: GoalStep[];
+  plans: GoalPlan[];
 }
 
 function nextFenceState(
@@ -171,6 +187,81 @@ function allocateUniqueId(baseId: string, usedIds: Set<string>): string {
   return unique;
 }
 
+const goalPlanIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const roadmapTaskIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+/** Roadmap task markers are canonicalized case-insensitively, matching WorkDesk. */
+export function canonicalGoalTaskId(value: unknown): string | undefined {
+  return typeof value === 'string' && roadmapTaskIdPattern.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+/** Meeting UUIDs are stored separately even when an ID coincides with a task ID. */
+export function canonicalGoalEventId(value: unknown): string | undefined {
+  return typeof value === 'string' && roadmapTaskIdPattern.test(value)
+    ? value.toLowerCase()
+    : undefined;
+}
+
+function normalizePlanTitle(title: string): string {
+  return title.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
+}
+
+function normalizePlans(plans?: readonly GoalPlan[]): GoalPlan[] {
+  const used = new Set<string>();
+  return (plans ?? []).flatMap(plan => {
+    const title = normalizePlanTitle(plan.title);
+    if (!title || !goalPlanIdPattern.test(plan.id)) return [];
+    const root = plan.id;
+    let id = root;
+    let suffix = 2;
+    while (used.has(id)) {
+      const tail = '-' + suffix++;
+      id = root.slice(0, 128 - tail.length) + tail;
+    }
+    used.add(id);
+    const taskIds = [...new Set(plan.taskIds.map(canonicalGoalTaskId).filter((id): id is string => !!id))];
+    const eventIds = [...new Set((plan.eventIds ?? []).map(canonicalGoalEventId).filter((id): id is string => !!id))];
+    return [{ id, title, taskIds, ...(eventIds.length ? { eventIds } : {}),
+      ...(typeof plan.done === 'boolean' ? { done: plan.done } : {}) }];
+  });
+}
+
+// Include the plan title as readable Markdown. Percent-encoded metadata keeps
+// arbitrary JSON/text from creating HTML comments or Markdown block boundaries.
+const goalPlanLine = /^\s*[-*+]\s+计划[：:]\s*(.*?)\s+<!-- goal-plan:v1:([^\s]+) -->\s*$/;
+
+function decodePlanLine(line: string): GoalPlan | undefined {
+  const match = line.match(goalPlanLine);
+  if (!match) return;
+  const title = normalizePlanTitle(match[1].replace(/&(amp|lt|gt);/g,
+    (_, entity: 'amp' | 'lt' | 'gt') => ({ amp: '&', lt: '<', gt: '>' }[entity])));
+  if (!title) return;
+  try {
+    const data = JSON.parse(decodeURIComponent(match[2])) as Partial<GoalPlan> | null;
+    if (!data || typeof data.id !== 'string' || !goalPlanIdPattern.test(data.id) ||
+        !Array.isArray(data.taskIds) || data.taskIds.some(id => !canonicalGoalTaskId(id)) ||
+        (data.eventIds !== undefined && (!Array.isArray(data.eventIds) || data.eventIds.some(id => !canonicalGoalEventId(id)))) ||
+        (data.done !== undefined && typeof data.done !== 'boolean')) return;
+    return { id: data.id, title, taskIds: data.taskIds,
+      ...(data.eventIds?.length ? { eventIds: data.eventIds } : {}),
+      ...(data.done !== undefined ? { done: data.done } : {}) };
+  } catch {
+    // Unrecognized or damaged metadata is user content, never rewritten/deleted.
+    return;
+  }
+}
+
+function encodePlanLine(plan: GoalPlan): string {
+  const title = plan.title.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]!));
+  const metadata = encodeURIComponent(JSON.stringify({
+    id: plan.id, taskIds: plan.taskIds, ...(plan.eventIds?.length ? { eventIds: plan.eventIds } : {}),
+    ...(plan.done === undefined ? {} : { done: plan.done })
+  })).replace(/-/g, '%2D');
+  return `- 计划：${title} <!-- goal-plan:v1:${metadata} -->`;
+}
+
 function finalizeGoal(draft: DraftGoal): GoalItem {
   const item: GoalItem = {
     id: draft.id,
@@ -179,6 +270,8 @@ function finalizeGoal(draft: DraftGoal): GoalItem {
     status: draft.status,
     steps: draft.steps
   };
+  const plans = normalizePlans(draft.plans);
+  if (plans.length) item.plans = plans;
   if (draft.targetDate) {
     item.targetDate = draft.targetDate;
   }
@@ -254,6 +347,7 @@ interface GoalBlock {
   rawId?: string;
   fields: Record<Field, number[]>;
   steps: number[];
+  plans: number[];
 }
 
 export function parseGoalsMarkdown(text: string): GoalItem[] {
@@ -322,15 +416,21 @@ function scanGoals(raw: string) {
     const title = line.match(/^###\s+(.+)$/)?.[1]?.trim();
     if (title) {
       flush(i);
-      current = { id: pending?.id ?? '', horizon, title, status: 'active', steps: [] };
+      current = { id: pending?.id ?? '', horizon, title, status: 'active', steps: [], plans: [] };
       block = {
         goal: current, title: i, start: pending?.line ?? i, end: i, idLine: pending?.line,
-        fields: { status: [], targetDate: [], motivation: [], progress: [] }, steps: []
+        fields: { status: [], targetDate: [], motivation: [], progress: [] }, steps: [], plans: []
       };
       pending = undefined;
       continue;
     }
     if (!current || !block) continue;
+    const plan = decodePlanLine(line);
+    if (plan) {
+      block.plans.push(i);
+      current.plans.push(plan);
+      continue;
+    }
     const stepMatch = line.match(/^\s*[-*+]\s+\[([ xX])\]\s*(.*)$/);
     if (stepMatch) {
       const stepText = sanitizeSingleLine(stepMatch[2]);
@@ -372,7 +472,7 @@ export function serializeGoalsMarkdown(goals: GoalItem[]): string {
   const lines: string[] = [
     '# 未来目标与长期计划',
     '',
-    '> 本文件由 DailyPulse 与 Obsidian 双向同步，并自动纳入每日总结与月度成长的 AI 上下文。'
+    '> 目标与计划使用 Markdown 保存。工作汇报只使用为当前汇报确认的工作素材。'
   ];
 
   const usedIds = new Set<string>();
@@ -416,6 +516,8 @@ function normalizeGoalInput(goal: GoalItem): GoalItem {
     status,
     steps
   };
+  const plans = normalizePlans(goal.plans);
+  if (plans.length) normalized.plans = plans;
   const targetDate = goal.targetDate ? sanitizeSingleLine(goal.targetDate) : '';
   const motivation = goal.motivation ? sanitizeSingleLine(goal.motivation) : '';
   if (targetDate) normalized.targetDate = targetDate;
@@ -443,6 +545,7 @@ function buildGoalBlockLines(goal: GoalItem): string[] {
   } else if (clean.manualProgress !== undefined) {
     out.push(`- 进度：${clean.manualProgress}%`);
   }
+  for (const plan of clean.plans ?? []) out.push(encodePlanLine(plan));
   return out;
 }
 
@@ -475,10 +578,10 @@ export function applyGoalChanges(raw: string, previous: GoalItem[], next: GoalIt
     const old = block.goal;
     const goal = remaining.get(old.id);
     remaining.delete(old.id);
-    const { title, idLine, fields, steps } = block;
+    const { title, idLine, fields, steps, plans } = block;
     if (!goal && previousIds.has(old.id)) {
       // Unknown lines are user content, even when deleting a goal.
-      for (const i of [title, idLine, ...Object.values(fields).flat(), ...steps]) {
+      for (const i of [title, idLine, ...Object.values(fields).flat(), ...steps, ...plans]) {
         if (i !== undefined) source[i] = '';
       }
       continue;
@@ -507,8 +610,10 @@ export function applyGoalChanges(raw: string, previous: GoalItem[], next: GoalIt
     if (old.targetDate !== goal.targetDate) field('targetDate', '目标时间', goal.targetDate);
     if (old.motivation !== goal.motivation) field('motivation', '成长方向', goal.motivation);
     const stepsChanged = JSON.stringify(goal.steps) !== JSON.stringify(old.steps);
-    if (stepsChanged || old.manualProgress !== goal.manualProgress || (goal.steps.length && old.status !== goal.status)) {
-      const progress = goal.steps.length ? computeGoalProgress(goal) : goal.manualProgress;
+    if (stepsChanged || old.manualProgress !== goal.manualProgress) {
+      const progress = goal.steps.length
+        ? Math.round(goal.steps.filter(step => step.done).length / goal.steps.length * 100)
+        : goal.manualProgress;
       field('progress', '进度', progress === undefined ? undefined : progress + '%');
     }
     steps.forEach((i, n) => {
@@ -521,6 +626,28 @@ export function applyGoalChanges(raw: string, previous: GoalItem[], next: GoalIt
     });
     for (const step of goal.steps.slice(steps.length)) {
       append(steps.at(-1) ?? anchor, '- [' + (step.done ? 'x' : ' ') + '] ' + step.text);
+    }
+    if (JSON.stringify(old.plans ?? []) !== JSON.stringify(goal.plans ?? [])) {
+      const previousPlans = old.plans ?? [];
+      const nextPlans = goal.plans ?? [];
+      const nextById = new Map(nextPlans.map(plan => [plan.id, plan]));
+      const retainedIds = new Set(previousPlans.filter(plan => nextById.has(plan.id)).map(plan => plan.id));
+      plans.forEach((i, n) => {
+        const oldPlan = previousPlans[n];
+        const nextPlan = nextById.get(oldPlan.id);
+        if (!nextPlan) { source[i] = ''; return; }
+        // Persist the disambiguated ID even if the visible plan did not change
+        // when a neighboring duplicate has been edited or removed.
+        if (JSON.stringify(oldPlan) !== JSON.stringify(nextPlan) || decodePlanLine(lines[i])?.id !== oldPlan.id) {
+          replace(i, encodePlanLine(nextPlan));
+        }
+      });
+      // An insertion cannot be anchored on a just-deleted raw line (which could
+      // otherwise produce an extra leading line break or go before new steps).
+      const lastRetained = plans.filter((_, n) => retainedIds.has(previousPlans[n].id)).at(-1);
+      for (const plan of nextPlans) {
+        if (!retainedIds.has(plan.id)) append(lastRetained ?? steps.filter(i => source[i]).at(-1) ?? anchor, encodePlanLine(plan));
+      }
     }
     if (old.horizon !== goal.horizon) {
       insert(goal.horizon, source.slice(block.start, block.end).join(''));

@@ -85,8 +85,8 @@ export function isMemoSaveKey(key: string, ctrlKey: boolean, metaKey: boolean, a
 
 export function nextFocusAfterTab(current: Element | null, dialog: Element, reverse: boolean): Element | null {
   const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
-    'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
-  )).filter(element => element.getAttribute('aria-hidden') !== 'true');
+    'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
+  )).filter(element => element.getAttribute('aria-hidden') !== 'true' && !element.closest?.('[hidden], [aria-hidden="true"], [inert]'));
   if (!focusable.length) return null;
   const index = focusable.indexOf(current as HTMLElement);
   if (index < 0) return focusable[reverse ? focusable.length - 1 : 0];

@@ -9,6 +9,9 @@ import {
   sanitizeSensitiveText,
   type AiConfig,
   type AiGenerateRequest,
+  type AiModelOption,
+  isReasoningEffort,
+  CLAUDE_REASONING_EFFORTS,
   type AiGenerateResponse,
   type AiProviderTestResult
 } from '@shared/types';
@@ -24,7 +27,7 @@ const ALLOWED_BINARY_NAME_RE = /^(?:claude|codex|dsh)(?:\.(?:exe|cmd))?$/i;
 export type SpawnLike = (
   command: string,
   args: string[],
-  options: { shell: false; env: NodeJS.ProcessEnv; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] }
+  options: { shell: false; env: NodeJS.ProcessEnv; cwd?: string; windowsHide: boolean; stdio: ['pipe', 'pipe', 'pipe'] }
 ) => ChildProcess;
 
 interface CliSearchOptions {
@@ -230,17 +233,100 @@ export function safeCliArg(arg: unknown): arg is string {
     !/^--(?:profile)?(?:=|$)/i.test(arg.trim());
 }
 
+/** A single CLI argument, not an option or a shell fragment. Claude model suffixes such as [1m] are supported. */
+export function validateCliModel(value: unknown): string {
+  if (typeof value !== 'string') throw new AppError(ERROR_CODES.INVALID_INPUT, 'CLI 模型 ID 必须为字符串');
+  const model = value.trim();
+  if (model.length > 256 || /[\x00-\x1f\x7f]/.test(value) ||
+      (model && !/^[a-zA-Z0-9][a-zA-Z0-9._/:@+\-]*(?:\[[a-zA-Z0-9]+\])?$/.test(model))) {
+    throw new AppError(ERROR_CODES.INVALID_INPUT, 'CLI 模型 ID 格式无效');
+  }
+  return model;
+}
+
+export function parseMagpieClaudeModels(stdout: string): AiModelOption[] {
+  const options = new Map<string, AiModelOption>();
+  // Stable table layout from the documented read-only "magpie models claude".
+  for (const line of stdout.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/)) {
+    const row = line.match(/^  (\S+\/\S+)\s{2,}(.+?)\s*$/);
+    if (!row) continue;
+    let id: string;
+    try { id = validateCliModel(row[1]); } catch { continue; }
+    if (!id) continue;
+    const columns = row[2].split(/\s{2,}/);
+    const name = columns[0] || id;
+    const levels = columns.at(-1)?.split('/').filter(isReasoningEffort)
+      .filter(level => CLAUDE_REASONING_EFFORTS.includes(level));
+    options.set(id, { id, name, provider: 'cli', ...(columns.length > 1 && levels?.length ? {reasoningEfforts: [...new Set(levels)]} : {}) });
+  }
+  return [...options.values()];
+}
+
 export function buildCliArgs(config: AiConfig['cli']): string[] {
   const supplied = config.extraArgs ?? [];
   if (!supplied.every(safeCliArg)) {
     throw new AppError(ERROR_CODES.INVALID_INPUT, 'CLI 参数无效，禁止 -- 和 --profile');
   }
   const extra = supplied.filter(Boolean);
+  const model = config.model === undefined ? '' : validateCliModel(config.model);
+  if (model && config.tool === 'dsh') {
+    throw new AppError(ERROR_CODES.INVALID_INPUT, 'DSH 暂不支持独立配置模型 ID，请使用其本机默认配置');
+  }
+  if (model && extra.some(a => /^--model(?:=|$)|^-m(?:=|$|[^-])/i.test(a.trim()))) {
+    throw new AppError(ERROR_CODES.INVALID_INPUT, 'CLI 模型与额外参数中的 --model/-m 冲突，请保留一种方式');
+  }
+  const effort = config.reasoningEffort;
+  if (effort && (config.tool !== 'claude' || !model || !CLAUDE_REASONING_EFFORTS.includes(effort))) {
+    throw new AppError(ERROR_CODES.INVALID_INPUT, '推理强度仅支持已选择模型的 Claude Code CLI 档案');
+  }
+  if (effort && extra.some(a => /^--effort(?:=|$)/i.test(a.trim()))) {
+    throw new AppError(ERROR_CODES.INVALID_INPUT, 'CLI 推理强度与额外参数中的 --effort 冲突');
+  }
   if (config.tool === 'claude') {
-    return ['-p', '--output-format', 'text', ...extra];
+    return ['-p', '--output-format', 'text', ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...extra];
   }
   if (config.tool === 'dsh') return ['--profile', 'headless', ...extra, '-'];
-  return ['exec', ...extra, '-'];
+  return ['exec', ...(model ? ['-m', model] : []), ...extra, '-'];
+}
+
+const REPORT_RESTRICTED_FLAGS = [
+  '--safe-mode', '--restricted', '--tools', '', '--strict-mcp-config',
+  '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '', '--settings', '{}',
+  '--disable-slash-commands', '--no-session-persistence', '--no-chrome',
+  '--permission-mode', 'dontAsk', '--permission-prompts', 'none'
+];
+
+/** Keep authenticated routing, not arbitrary env injected by Claude settings/plugins.
+ * Ordinary CLI calls retain their existing configuration. */
+function reportCliEnv(env: NodeJS.ProcessEnv, deps: CliProviderDeps): NodeJS.ProcessEnv {
+  const safe = { ...env };
+  const transportKeys = /^(ANTHROPIC_(?:API_KEY|AUTH_TOKEN|BASE_URL|DEFAULT_(?:HAIKU|OPUS|SONNET)_MODEL|SMALL_FAST_MODEL))$/;
+  for (const key of Object.keys(safe)) {
+    if (/^CLAUDE_CODE_|^NODE_OPTIONS$|^ENABLE_TOOL_SEARCH$|^MCP_/i.test(key)) delete safe[key];
+  }
+  const home = deps.home ?? env.USERPROFILE ?? env.HOME ?? os.homedir();
+  const configDir = env.CLAUDE_CONFIG_DIR?.trim() || path.join(home, '.claude');
+  try {
+    const file = path.join(configDir, 'settings.json');
+    if (fs.statSync(file).size <= 1024 * 1024) {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { env?: Record<string, unknown> };
+      for (const [key, value] of Object.entries(raw.env ?? {})) {
+        if (transportKeys.test(key) && typeof value === 'string' && safe[key] === undefined) safe[key] = value;
+      }
+    }
+  } catch { /* OAuth/native authentication or inherited API environment may still work. */ }
+  return safe;
+}
+
+function assertNoManagedClaudeHooks(env: NodeJS.ProcessEnv, platform: NodeJS.Platform) {
+  // Claude help documents that admin-managed hooks survive safe mode. Refuse
+  // managed file-based installations rather than exposing selected materials.
+  const root = platform === 'darwin' ? '/Library/Application Support/ClaudeCode'
+    : platform === 'win32' ? path.win32.join(env.ProgramFiles ?? 'C:\\Program Files', 'ClaudeCode')
+      : '/etc/claude-code';
+  if (Object.keys(env).some(key => /^CLAUDE_CODE_MANAGED/i.test(key)) ||
+      ['managed-settings.json', 'managed-settings.d', 'managed-mcp.json'].some(part => fs.existsSync(path.join(root, part))))
+    throw new AppError(ERROR_CODES.INVALID_INPUT, '当前 Claude Code 存在组织管理配置，无法确认禁用外部工具。请为汇报选择纯模型 API。');
 }
 
 export class CliProvider {
@@ -257,7 +343,8 @@ export class CliProvider {
     args: string[],
     stdinText: string | null,
     timeoutMs: number,
-    externalSignal?: AbortSignal
+    externalSignal?: AbortSignal,
+    cwd?: string
   ): Promise<{ stdout: string; stderr: string; exitCode: number | null }> {
     return new Promise((resolve, reject) => {
       if (externalSignal?.aborted) {
@@ -270,6 +357,7 @@ export class CliProvider {
         child = this.spawnImpl(command, entry ? [entry, ...args] : args, {
           shell: false,
           env,
+          ...(cwd && { cwd }),
           windowsHide: true,
           stdio: ['pipe', 'pipe', 'pipe']
         });
@@ -407,12 +495,42 @@ export class CliProvider {
     });
   }
 
+  /** Read-only: does not run Claude or any model, and never changes Magpie's selected agent/model. */
+  async listClaudeModels(signal?: AbortSignal, configuredPath?: string): Promise<AiModelOption[]> {
+    // Shared with the AI-session collector, so non-PATH installations can be discovered too.
+    const name = configuredPath?.trim() || 'magpie';
+    const windows = (this.deps.platform ?? process.platform) === 'win32';
+    const paths = windows ? path.win32 : path.posix;
+    if (name !== 'magpie' && (!localAbsolute(name, windows) || !/^magpie(?:\.exe)?$/i.test(paths.basename(name)))) {
+      throw new AppError(ERROR_CODES.INVALID_INPUT, 'Magpie 路径必须是 magpie 或其本机绝对路径');
+    }
+    const launch = resolveLaunch(name, this.deps);
+    const { stdout, exitCode } = await this.runProcess(launch, ['models', 'claude'], null, TEST_TIMEOUT_MS, signal);
+    const models = exitCode === 0 ? parseMagpieClaudeModels(stdout) : [];
+    if (!models.length) throw new AppError(
+      ERROR_CODES.AI_PROVIDER_UNAVAILABLE, '未获取到 Magpie 为 Claude Code 暴露的模型；可手动填写模型 ID'
+    );
+    return models;
+  }
+
   async generate(
     request: AiGenerateRequest,
-    config: AiConfig['cli']
+    config: AiConfig['cli'],
+    magpieBinaryPath?: string
   ): Promise<AiGenerateResponse> {
-    const launch = resolveLaunch(configuredBinary(config, this.deps), this.deps);
+    const guarded = Boolean(request.beforeSend);
+    if (guarded && (config.tool !== 'claude' || config.extraArgs?.some(arg => Boolean(arg.trim())))) {
+      throw new AppError(ERROR_CODES.INVALID_INPUT,
+        '受授权约束的汇报只支持已验证的 Claude Code 无工具模式或纯模型 API。请移除 Claude 的额外参数并重新确认。');
+    }
+    const original = resolveLaunch(configuredBinary(config, this.deps), this.deps);
+    const launch = guarded ? { ...original, env: reportCliEnv(original.env, this.deps) } : original;
     const args = buildCliArgs(config);
+    if (config.reasoningEffort && !(await this.listClaudeModels(request.signal, magpieBinaryPath)).some(
+      model => model.id === config.model?.trim() && model.reasoningEfforts?.includes(config.reasoningEffort as typeof CLAUDE_REASONING_EFFORTS[number])
+    )) {
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '当前 Claude Code 模型目录未确认该推理强度，请刷新模型列表。');
+    }
     const rawTimeout = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const timeoutMs = Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, rawTimeout));
     const combinedPrompt = [
@@ -421,14 +539,27 @@ export class CliProvider {
       request.userPrompt
     ].filter(Boolean).join('\n\n');
 
-    const { stdout, stderr, exitCode } = await this.runProcess(
-      launch,
-      args,
-      combinedPrompt,
-      timeoutMs,
-      request.signal
-    );
-
+    let cwd: string | undefined;
+    let result: Awaited<ReturnType<CliProvider['runProcess']>>;
+    try {
+      if (guarded) {
+        assertNoManagedClaudeHooks(original.env, this.deps.platform ?? process.platform);
+        cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-pulse-report-cli-'));
+        // Probe only the installed CLI's help, never perform a model call or pass
+        // selected materials in this phase. Unknown flag sets are not safe.
+        const help = await this.runProcess(launch, ['--help'], null, TEST_TIMEOUT_MS, request.signal, cwd)
+          .catch(() => { throw new AppError(ERROR_CODES.INVALID_INPUT, '无法确认 Claude Code 支持无工具模式，请更新后重新确认。'); });
+        if (help.exitCode !== 0 || REPORT_RESTRICTED_FLAGS.filter(flag => flag.startsWith('--')).some(flag =>
+          !help.stdout.includes(flag)))
+          throw new AppError(ERROR_CODES.INVALID_INPUT, 'Claude Code 未提供完整的无工具汇报模式，请更新后重新确认。');
+        args.push(...REPORT_RESTRICTED_FLAGS);
+      }
+      request.beforeSend?.();
+      result = await this.runProcess(launch, args, combinedPrompt, timeoutMs, request.signal, cwd);
+    } finally {
+      if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
+    }
+    const { stdout, stderr, exitCode } = result;
     if (exitCode !== 0) {
       const detail = sanitizeSensitiveText((stderr || stdout || '').trim().slice(0, 400));
       throw new AppError(
@@ -445,7 +576,7 @@ export class CliProvider {
     return {
       content,
       provider: 'cli',
-      model: `${config.tool}-cli`
+      model: config.model?.trim() || `${config.tool}-cli`
     };
   }
 
@@ -474,7 +605,7 @@ export class CliProvider {
       return {
         ok: true,
         provider: 'cli',
-        model: `${config.tool}-cli`,
+        model: config.model?.trim() || `${config.tool}-cli`,
         message: `CLI ${config.tool} 可用（${version}） · ${binary}`,
         details: { binary, version }
       };

@@ -220,14 +220,14 @@ function Local() {
       <Source title="本地随手记" name="quickNotes" id="quick_notes">
         {() => <small>将当日随手记纳入采集。</small>}
       </Source>
-      <Source title="微信记录" name="wechat" id="wechat">
+      <Source title="消息记录" name="wechat" id="wechat">
         {(c, p) => (
           <>
             <details className="guide">
               <summary>📖 配置指南 · 合规导出与隐私脱敏说明</summary>
               <ul>
                 <li>
-                  <strong>合规采集方式</strong>：仅读取你主动导出的本地目录，或在下方「微信记录快捷粘贴 / 拖拽导入」区手动导入文本，<strong>绝不读取微信加密数据库</strong>，也不进行自动化操作。
+                  <strong>合规采集方式</strong>：仅读取你指定的微信导出目录，或在下方「消息记录快捷粘贴 / 拖拽导入」区手动导入其他来源的通用文本，<strong>绝不读取微信加密数据库</strong>，也不进行自动化操作。
                 </li>
                 <li>
                   <strong>会话过滤</strong>：会话白名单留空表示不过滤；需要排除敏感聊天请填入「隐私忽略黑名单」（黑名单优先于白名单）。
@@ -238,7 +238,7 @@ function Local() {
               </ul>
             </details>
             <small>
-              仅合规读取你指定的本地微信导出目录或软件内粘贴/拖入记录；绝不触碰微信加密数据库或执行自动化控制。符号链接会自动跳过。
+              仅合规读取你指定的本地微信导出目录或软件内手动导入的消息记录。自动扫描目录仍仅用于微信导出文件，不会自动连接其他消息平台；绝不触碰微信加密数据库或执行自动化控制。符号链接会自动跳过。
             </small>
             <Paths
               label="添加微信导出目录"
@@ -294,7 +294,7 @@ function Local() {
         )}
       </Source>
       <section>
-        <h2>微信记录快捷粘贴 / 拖拽导入</h2>
+        <h2>消息记录快捷粘贴 / 拖拽导入</h2>
         <WeChatImportPanel defaultDate={day} onImported={refresh} />
       </section>
     </>

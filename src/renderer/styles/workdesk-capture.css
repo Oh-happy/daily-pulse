@@ -1,0 +1,134 @@
+.workdesk-capture,
+.workdesk-derive {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+}
+.workdesk-capture :is(input, textarea, select) { box-sizing: border-box; }
+.workdesk-capture textarea {
+  min-height: 82px;
+  max-height: 40vh;
+  resize: vertical;
+}
+.workdesk-capture[data-compact='true'] {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
+.workdesk-capture[data-compact='true'] textarea { min-height: 70px; }
+.workdesk-chips, .workdesk-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.workdesk-actions { justify-content: flex-end; }
+.workdesk-actions button { min-height: 36px; }
+.workdesk-chips button { font-size: 12px; }
+.workdesk-input-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 8px 12px;
+}
+.workdesk-capture label.workdesk-check, .workdesk-derive label.workdesk-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+}
+.workdesk-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  accent-color: var(--accent);
+}
+.workdesk-error { color: var(--danger); margin: 0; }
+.workdesk-derive { padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--rail); }
+.workdesk-capture :is(button, textarea, input, select):focus-visible,
+.workdesk-inbox :is(button, textarea, input, select):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.workdesk-floating-capture { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }
+.workdesk-floating-capture .workdesk-capture textarea { height: 74px; }
+.memo-workdesk-capture { flex-shrink: 0; max-height: 55dvh; overflow-y: auto; }
+@media (max-height: 640px) {
+  .memo-workdesk-capture { max-height: 52dvh; }
+}
+
+.workdesk-inbox { display: grid; gap: 14px; }
+.workdesk-inbox-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.workdesk-inbox-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 8px;
+}
+.workdesk-search { display: flex; align-items: center; gap: 8px; }
+.workdesk-search > svg { flex: 0 0 16px; color: var(--muted); }
+.workdesk-inbox-grid { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.workdesk-inbox-grid[data-split='true'] { grid-template-columns: minmax(0, 1fr) 360px; }
+.workdesk-inbox-list, .workdesk-inbox-detail {
+  min-width: 0;
+  min-height: 100px;
+  max-height: min(65vh, 720px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+}
+.workdesk-inbox-list { display: grid; align-content: start; gap: 8px; }
+.workdesk-inbox-detail { padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.workdesk-inbox-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  text-align: center;
+  padding: 18px;
+}
+button.workdesk-record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  justify-items: start;
+  width: 100%;
+  min-height: 48px;
+  gap: 4px;
+  text-align: left;
+  font-weight: inherit;
+}
+.workdesk-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workdesk-record-detail { display: grid; gap: 11px; }
+.workdesk-record-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); }
+.workdesk-record-detail dl { display: grid; gap: 5px; margin: 0; }
+.workdesk-record-detail dl > div { display: grid; grid-template-columns: 65px minmax(0, 1fr); gap: 5px; }
+.workdesk-record-detail dt { color: var(--muted); }
+.workdesk-record-detail dd { margin: 0; overflow-wrap: anywhere; }
+.workdesk-record-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.workdesk-record-expander { padding-block: 4px; }
+.workdesk-record-expander summary { cursor: pointer; color: var(--accent); }
+.workdesk-copy { justify-self: start; }
+@media (max-width: 680px) {
+  .detail-dialog:has(.workdesk-record-detail) {
+    margin: 0;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+  }
+}
+
+.workdesk-record-detail:has(.workdesk-record-expander[open]) > .workdesk-preview,
+.workdesk-record-expander:not([open]) summary > span:last-child,
+.workdesk-record-expander[open] summary > span:first-child { display: none; }
+.workdesk-paste-shortcut { display: grid; gap: 5px; }

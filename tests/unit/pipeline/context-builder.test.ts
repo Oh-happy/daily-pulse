@@ -202,6 +202,7 @@ describe('ContextBuilder & Prompt Template Helpers', () => {
       '## 长期愿景',
       '### 打造稳定本地知识复盘系统',
       '- 状态：进行中',
+      '- 计划：形成可核验的发布记录 <!-- goal-plan:v1:%7BOPAQUE_PLAN_AND_TASK_IDS%7D -->',
       '- 备注：token=supersecretgoalvalue'
     ].join('\n');
 
@@ -236,6 +237,8 @@ describe('ContextBuilder & Prompt Template Helpers', () => {
     expect(dailyWithBoth.existingRoadmap).toContain('### 待办与路线图（Plans/roadmap.md）');
     expect(dailyWithBoth.existingRoadmap).toContain('完成任务 11');
     expect(dailyWithBoth.existingRoadmap).not.toContain('supersecretgoalvalue');
+    expect(dailyWithBoth.existingRoadmap).toContain('形成可核验的发布记录');
+    expect(dailyWithBoth.existingRoadmap).not.toMatch(/goal-plan:v1|OPAQUE_PLAN_AND_TASK_IDS/);
 
     const dailyGoalsOnly = buildDailyContext({
       targetDate: '2026-12-27',
@@ -278,6 +281,8 @@ describe('ContextBuilder & Prompt Template Helpers', () => {
     expect(monthlyWithBoth.roadmap).toContain('复盘本月工作对长期目标的实际推进度');
     expect(monthlyWithBoth.roadmap).toContain('### 长期目标与计划（Plans/goals.md）');
     expect(monthlyWithBoth.roadmap).toContain('打造稳定本地知识复盘系统');
+    expect(monthlyWithBoth.roadmap).toContain('形成可核验的发布记录');
+    expect(monthlyWithBoth.roadmap).not.toMatch(/goal-plan:v1|OPAQUE_PLAN_AND_TASK_IDS/);
     expect(monthlyWithBoth.roadmap).toContain('### 待办与路线图（Plans/roadmap.md）');
     expect(monthlyWithBoth.roadmap).toContain('完成任务 11');
     expect(monthlyWithBoth.roadmap).not.toContain('supersecretgoalvalue');
@@ -367,4 +372,51 @@ it('includes substantive personal reflections while skipping blank templates and
   expect(monthlyCtx.userReflections).toContain('提前写下的月度感悟');
   expect(monthlyCtx.userReflections).toContain('真实日反思');
   expect(monthlyCtx.userReflections).not.toContain('2026-12-01 手写反思');
+});
+
+it('never feeds legacy whole-session snapshots or wrong-day AI snippets into the daily prompt', () => {
+  const date = '2026-12-28';
+  const timestamp = new Date(date+'T12:00:00').toISOString();
+  const historical = new Date('2026-12-22T12:00:00').toISOString();
+  const make = (title: string, when: string, evidence?: string): import('@shared/types/collector').CollectedItem => ({
+    id:title, source:'ai_sessions' as const, category:'ai_session', title, summary:title,
+    timestamp:when, metrics: evidence ? {agent:'codex', dateEvidence:evidence} : {agent:'codex'}
+  });
+  const old = { collectorId:'ai_sessions' as const, targetDate:date,status:'success' as const,
+    items:[make('OLD SNAPSHOT TASK',timestamp)],stats:{},warnings:[],collectedAt:timestamp };
+  const base = { targetDate:date,quickNotes:[],roadmap:null };
+  const legacy = buildDailyContext({...base,snapshots:[old]});
+  expect(legacy.collectedContext).not.toContain('OLD SNAPSHOT TASK');
+  expect(legacy.collectedContext).toContain('旧缓存');
+  expect(legacy.totalItems).toBe(0);
+  const fresh = buildDailyContext({...base,snapshots:[{ ...old,stats:{dateEvidenceVersion:3},
+    items:[make('CURRENT EVENT',timestamp,'event'),make('HISTORICAL EVENT',historical,'event'),
+      make('OLD TITLE IN METADATA',timestamp,'metadata'),make('UNPROVEN TITLE',timestamp)]
+  }]});
+  expect(fresh.totalItems).toBe(2);
+  expect(fresh.collectedContext).toContain('CURRENT EVENT');
+  expect(fresh.collectedContext).toContain('仅时间，具体事项未知');
+  expect(fresh.collectedContext).toContain('不代表交付完成');
+  expect(fresh.collectedContext).not.toMatch(/HISTORICAL EVENT|OLD TITLE IN METADATA|UNPROVEN TITLE/);
+});
+
+it('keeps the request and unverified reply role-separated and never treats historical whole-session schema2 as trusted', () => {
+  const targetDate = '2026-12-28';
+  const timestamp = new Date(targetDate + 'T12:00:00').toISOString();
+  const item = {source:'ai_sessions' as const, category:'ai_session', id:'session-id', timestamp,
+    title:'AlphaData 简历（今日请求）', summary:'UNSTRUCTURED LIFETIME CLAIM',
+    metrics:{agent:'codex',dateEvidence:'event',requests:1,replies:1,toolResults:2,errors:1,
+      requestExcerpt:'今天只读复查之前任务。'+ '长请求'.repeat(200),
+      replyExcerpt:'未修改任何文件、未验证成功。'}};
+  const snapshot={collectorId:'ai_sessions' as const,targetDate,status:'success' as const,items:[item],stats:{dateEvidenceVersion:3},warnings:[],collectedAt:timestamp};
+  const ctx=buildDailyContext({targetDate,snapshots:[snapshot],quickNotes:[],roadmap:null});
+  expect(ctx.collectedContext).toContain('当日会话主题（非交付证据）');
+  expect(ctx.collectedContext).toContain('当日请求（未证实交付）');
+  expect(ctx.collectedContext).toContain('当日助手回复（未独立验证）');
+  expect(ctx.collectedContext).toContain('未修改任何文件、未验证成功');
+  expect(ctx.collectedContext).toContain('明确协议错误 1');
+  expect(ctx.collectedContext).not.toContain('UNSTRUCTURED LIFETIME CLAIM');
+  const v2=buildDailyContext({targetDate,snapshots:[{...snapshot,stats:{dateEvidenceVersion:2}}],quickNotes:[],roadmap:null});
+  expect(v2.collectedContext).toContain('旧缓存');
+  expect(v2.collectedContext).not.toContain('AlphaData');
 });

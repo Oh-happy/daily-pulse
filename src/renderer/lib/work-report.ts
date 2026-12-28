@@ -1,5 +1,5 @@
 import type { ReportKind } from '@shared/types';
-import { workReportPath } from '@shared/work-report';
+import { stripLocalWorkdeskReportMarker, workReportPath } from '@shared/work-report';
 
 export interface WorkReport {
   path: string;
@@ -22,7 +22,7 @@ export function readWorkReport(
   const path = workReportPath(kind, period);
   let active = true;
   read(path).then(
-    file => { if (active) publish({ path, content: file?.content ?? '' }); },
+    file => { if (active) publish({ path, content: stripLocalWorkdeskReportMarker(file?.content ?? '') }); },
     error => { if (active) publish({ path, error: failure(error) }); }
   );
   return () => { active = false; };

@@ -218,6 +218,7 @@ export const DEFAULT_APP_SETTINGS: AppSettingsMap = {
     minimizeToTray: true,
     autoStart: false,
     quickNoteShortcut: 'CommandOrControl+Shift+N',
+    quickNotePasteShortcut: '',
     theme: 'system',
     language: 'zh-CN'
   },
@@ -255,7 +256,8 @@ export const DEFAULT_APP_SETTINGS: AppSettingsMap = {
   },
   'prompts.config': {
     dailyTemplate: DEFAULT_DAILY_PROMPT_TEMPLATE,
-    monthlyTemplate: DEFAULT_MONTHLY_PROMPT_TEMPLATE
+    monthlyTemplate: DEFAULT_MONTHLY_PROMPT_TEMPLATE,
+    overrides: {}
   },
   'collectors.config': {
     git: DEFAULT_GIT_CONFIG,

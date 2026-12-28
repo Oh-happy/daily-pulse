@@ -48,3 +48,29 @@ it('clears whitespace paths and blocks unsafe paths and reserved options before 
   }
   expect(setSection).toHaveBeenCalledTimes(1);
 });
+
+it('persists explicit model in the CLI profile, rejects invalid IDs, and clears incompatible models at engine switch', async () => {
+  const base = DEFAULT_APP_SETTINGS['ai.config'];
+  let config = structuredClone(base);
+  registerSettingsIpcHandlers({
+    settingsRepo: { getSection: () => config, setSection: (_key: string, value: typeof config) => (config=value) }
+  } as never);
+  const update = handlers.get(IPC_CHANNELS.SETTINGS_UPDATE_SECTION)!;
+  await update({}, 'ai.config', {
+    activeProvider:'cli',
+    profiles:[{ id:'my-claude', name:'Claude model', provider:'cli', cli:{ tool:'claude', model:'my-claude/glm-5.4[1m]', timeoutMs:180000 } }],
+    activeProfileId:'my-claude'
+  });
+  expect(config.cli.model).toBe('my-claude/glm-5.4[1m]');
+  expect(config.profiles?.[0]).toMatchObject({cli:{model:'my-claude/glm-5.4[1m]'}});
+  for (const model of ['--model','x\n--other','x;touch']) {
+    await expect(update({}, 'ai.config',{cli:{model}})).rejects.toThrow();
+  }
+  await update({}, 'ai.config', {
+    profiles:[{ id:'my-claude', name:'Codex model', provider:'cli', cli:{ tool:'codex', model:'', timeoutMs:180000 } }]
+  });
+  expect(config.cli.model).toBe('');
+  await expect(update({}, 'ai.config',{cli:{tool:'dsh',model:'unverified-model'}})).rejects.toThrow();
+  await update({}, 'ai.config', { profiles:[], activeProfileId:null, cli:{tool:'dsh'} });
+  expect(config.cli.model).toBeUndefined();
+});

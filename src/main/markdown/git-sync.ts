@@ -32,6 +32,7 @@ const initial = {
 const ignores = [
   '.dailypulse-backups/',
   '.dailypulse-data/',
+  '.migration-backups/',
   '*.sqlite*',
   '.DS_Store',
   'Thumbs.db',
@@ -262,6 +263,7 @@ class Conflict extends Error {
 interface Options {
   allowLocalRemoteForTest?: boolean;
   onStatusChanged?: (status: VaultSyncStatus) => void;
+  assertVaultShareable?: (vaultPath: string) => void;
 }
 
 export class VaultGitSyncService {
@@ -400,6 +402,7 @@ export class VaultGitSyncService {
       throw new AppError(ERROR_CODES.VAULT_SYNC_IN_PROGRESS, '正在同步，请稍后重试');
     const c = this.config(override);
     const cwd = this.vault().vaultPath;
+    if (cwd) this.options.assertVaultShareable?.(cwd);
     this.syncInFlight = true;
     const stats = { committedFiles: 0, pushedCommits: 0, pulledCommits: 0 };
     let outcome: VaultSyncResult['outcome'] = 'noop',
@@ -496,6 +499,7 @@ export class VaultGitSyncService {
       }
     }
     if ((await repo.changes()).length) {
+      this.options.assertVaultShareable?.(repo.cwd);
       await repo.git(['add', '-A']);
       const staged = await repo.git(['diff', '--cached', '--name-only', '-z']);
       stats.committedFiles = staged.split('\0').filter(Boolean).length;
@@ -565,6 +569,7 @@ export class VaultGitSyncService {
         ? (await repo.counts()).ahead
         : Number(await repo.git(['rev-list', '--count', 'HEAD']));
       if (!count) return;
+      this.options.assertVaultShareable?.(repo.cwd);
       try {
         await repo.git(['push', '-u', 'origin', 'HEAD:' + repo.ref], true);
         stats.pushedCommits = count;

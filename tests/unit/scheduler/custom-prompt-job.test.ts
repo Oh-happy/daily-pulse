@@ -1,3 +1,4 @@
+import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScheduledJob } from '@shared/types';
 import {
@@ -63,7 +64,9 @@ describe('custom prompt scheduled job runner', () => {
     const onNotesChanged = vi.fn();
 
     const baseDeps = {
-      aiRouter: { generate },
+      aiRouter: { generate, getPrompts: () => ({
+        ...DEFAULT_APP_SETTINGS['prompts.config'], overrides: { scheduledSystem: 'CUSTOM_SCHEDULE_SYSTEM' }
+      }) },
       notesRepo: {
         listByDate: () => [
           {
@@ -82,7 +85,10 @@ describe('custom prompt scheduled job runner', () => {
       collectorRegistry: { getSnapshots: () => [] },
       vaultManager: {
         getVaultStatus: () => ({ configured: true, exists: true, vaultPath: '/tmp/v', directories: { daily: true, monthly: true, plans: true, growth: true } }),
-        readRawFile: vi.fn().mockResolvedValue(null),
+        readRawFile: vi.fn(async (file: string) => file === 'Plans/goals.md' ? {
+          content: '- 计划：周会演练 <!-- goal-plan:v1:%7BOPAQUE_PLAN_AND_TASK_IDS%7D -->',
+          sha256: 'mock', mtimeMs: 0, relativePath: file
+        } : null),
         writeRawFile
       },
       onNotesChanged
@@ -94,7 +100,10 @@ describe('custom prompt scheduled job runner', () => {
       signal: new AbortController().signal
     });
     expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0].systemPrompt).toMatch(/CUSTOM_SCHEDULE_SYSTEM.*不调用工具/s);
     expect(generate.mock.calls[0][0].userPrompt).not.toContain('AKIA1234567890ABCDEF');
+    expect(generate.mock.calls[0][0].userPrompt).toContain('周会演练');
+    expect(generate.mock.calls[0][0].userPrompt).not.toMatch(/goal-plan:v1|OPAQUE_PLAN_AND_TASK_IDS/);
     expect(createNote).toHaveBeenCalledTimes(1);
     expect(onNotesChanged).toHaveBeenCalledTimes(1);
     expect(noteRes.detail.savedTo).toBe('quick_note');
@@ -110,4 +119,30 @@ describe('custom prompt scheduled job runner', () => {
     );
     expect(vaultRes.detail.relativePath).toBe('Custom/周五周报-2026-12-28.md');
   });
+});
+
+
+it('custom scheduled generation cannot read private task text across workspace switch', async () => {
+  let scope = 'A';
+  const id = 'abcdefab-cdef-4abc-8abc-abcdefabcdef';
+  const generate = vi.fn().mockResolvedValue({content:'safe output', provider:'cli', model:'mock'});
+  const deps = {
+    aiRouter: {generate},
+    notesRepo: { listByDate: () => [], create: vi.fn().mockResolvedValue({id:'out',noteDate:'2026-12-28'}) },
+    collectorRegistry: {getSnapshots:()=>[]},
+    vaultManager: {
+      getVaultStatus: () => ({ configured: true, exists: true, vaultPath: '/tmp/v', directories: { daily: true, monthly: true, plans: true, growth: true } }),
+      readRawFile: vi.fn(async (file: string) => {
+        if (file !== 'Plans/roadmap.md') return null;
+        scope = 'B';
+        return {content: `## PRIVATE_GROUP_A\n- [ ] PRIVATE_PLAN_A <!-- plan-id:${id.toUpperCase()} -->`, sha256: 'mock', mtimeMs: 0, relativePath: file};
+      }),
+      writeRawFile: vi.fn()
+    },
+    workdeskPrivatePlanSnapshot: () => ({workspaceId: scope, planIds: new Set(scope === 'A' ? [id] : [])})
+  };
+  await runCustomPromptJob(deps as unknown as Parameters<typeof runCustomPromptJob>[0], {
+    job: makeJob({customPrompt:'总结', outputTarget:'quick_note'}), periodKey:'2026-12-28',signal:new AbortController().signal
+  });
+  expect(generate.mock.calls[0][0].userPrompt).not.toMatch(/PRIVATE_GROUP_A|PRIVATE_PLAN_A/);
 });

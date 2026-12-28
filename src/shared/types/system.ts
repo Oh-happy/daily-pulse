@@ -72,6 +72,10 @@ export interface AutoStartStatus {
   reason?: string;
 }
 
+export type QuickNotePastePayload =
+  | { kind: 'text'; text: string }
+  | { kind: 'empty' | 'too-large' | 'unavailable' };
+
 export interface ShortcutRegistrationResult {
   shortcut: string;
   registered: boolean;

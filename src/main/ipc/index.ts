@@ -1,3 +1,4 @@
+import { registerWorkdeskIpcHandlers, type WorkdeskIpcServices } from './workdesk.ipc';
 import { registerMobileBridgeIpcHandlers } from './mobile-bridge.ipc';
 import { registerBrowserIpcHandlers } from './browser.ipc';
 import { registerFeishuWorkspaceIpcHandlers } from './feishu-workspace.ipc';
@@ -5,7 +6,7 @@ import { registerVaultSyncIpcHandlers } from './vault-sync.ipc';
 import type { CollectorRegistry } from '../collectors/registry';
 import type { AppTrackerService } from '../collectors/app-tracker';
 import type { AiRouter } from '../ai';
-import type { DailyPipeline, MonthlyPipeline } from '../pipeline';
+import type { DailyPipeline, MonthlyPipeline, YearlyPipeline } from '../pipeline';
 import { registerReadingIpcHandlers } from './reading.ipc';
 import { registerReviewChatIpcHandlers } from './review-chat.ipc';
 import { registerAiIpcHandlers } from './ai.ipc';
@@ -23,6 +24,7 @@ import {
   type IpcError,
   type IpcResult,
   type NotesChangedEvent,
+  type QuickNotePastePayload,
   type ShortcutRegistrationResult,
   type SystemConfig
 } from '@shared/types';
@@ -98,6 +100,7 @@ export function wrapIpc<TArgs extends unknown[], TResult>(
 }
 
 export interface IpcDependencies {
+  workdesk?: WorkdeskIpcServices;
   browserManager?: import('../browser').InAppBrowserManager;
   getBrowserManager?: () => import('../browser').InAppBrowserManager | undefined;
   mobileBridge?: import('../mobile-bridge').MobileBridgeServer;
@@ -109,6 +112,7 @@ export interface IpcDependencies {
   dailyPipeline?: DailyPipeline;
   weeklyPipeline?: import('../pipeline/weekly.pipeline').WeeklyPipeline;
   monthlyPipeline?: MonthlyPipeline;
+  yearlyPipeline?: YearlyPipeline;
   summaryRepo?: SummaryRepository;
   growthRepo?: GrowthRepository;
   databasePath: string;
@@ -129,6 +133,9 @@ export interface IpcDependencies {
   hideQuickNoteWindow?: () => void;
   getQuickNoteShortcutStatus?: () => ShortcutRegistrationResult;
   setQuickNoteShortcut?: (shortcut: string) => ShortcutRegistrationResult;
+  getQuickNotePasteShortcutStatus?: () => ShortcutRegistrationResult;
+  setQuickNotePasteShortcut?: (shortcut: string) => ShortcutRegistrationResult;
+  takeQuickNotePaste?: (event: IpcMainInvokeEvent) => QuickNotePastePayload | null;
   onAutoStartChanged?: () => void;
   onSystemConfigUpdated?: (next: SystemConfig, prev: SystemConfig) => Promise<void> | void;
   onNotesChanged?: (event: NotesChangedEvent) => void;
@@ -154,11 +161,17 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
   registerSystemIpcHandlers(deps);
   registerSettingsIpcHandlers(deps);
   registerNotesIpcHandlers(deps);
+  if (deps.workdesk) registerWorkdeskIpcHandlers(deps, deps.workdesk);
   if (deps.wechatImportsRepo) {
     registerWeChatIpcHandlers(deps);
   }
   registerMarkdownIpcHandlers(deps);
-  if (deps.feishuWorkspaceService) registerFeishuWorkspaceIpcHandlers(deps.feishuWorkspaceService);
+  if (deps.feishuWorkspaceService) registerFeishuWorkspaceIpcHandlers(deps.feishuWorkspaceService, (plan) => {
+    if (plan.sourceId && deps.workdesk?.privatePlanIds().has(plan.sourceId.toLowerCase())) {
+      throw new AppError(ERROR_CODES.WORKDESK_PRIVATE_VAULT, '该任务仅限本地，不能同步到飞书。');
+    }
+    deps.workdesk?.assertVaultShareable?.(deps.vaultManager.getVaultStatus().vaultPath, 'cloud');
+  });
   if (deps.schedulerEngine) {
     registerSchedulerIpcHandlers(deps);
   }
@@ -167,7 +180,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     registerReadingIpcHandlers(deps.aiRouter);
     registerReviewChatIpcHandlers(deps, deps.aiRouter);
   }
-  if (deps.weeklyPipeline || deps.dailyPipeline || deps.monthlyPipeline || deps.summaryRepo || deps.growthRepo) {
+  if (deps.weeklyPipeline || deps.dailyPipeline || deps.monthlyPipeline || deps.yearlyPipeline || deps.summaryRepo || deps.growthRepo) {
     registerPipelineIpcHandlers(deps);
   }
 }

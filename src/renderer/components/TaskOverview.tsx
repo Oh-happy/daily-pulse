@@ -13,6 +13,7 @@ import { editTask, tasks, validDate, type RoadmapTask } from '../lib/roadmap';
 import { MarkdownDualEditor } from './Markdown';
 import { WeeklyQuickAdd } from './WeeklyQuickAdd';
 import { api, failure, ipc, useRead, useSpace } from './ui';
+import { useWorkdeskTaskActions, useWorkdeskTaskState } from '../lib/workdesk-task-client';
 
 const names = { day: '今日', week: '本周', month: '本月' };
 export function ScopePicker({ scope, select }: { scope: Scope; select: (scope: Scope) => void }) {
@@ -83,8 +84,12 @@ export function MonthReviewMatrix({ day, reviews, monthlyReports, loading = fals
 }
 
 type Save = (text: string) => Promise<boolean>;
-function TaskPanel({ text, save, scope, locked }: { locked: boolean; text: string; save: Save; scope: Scope }) {
+function TaskPanel({ text, save, scope, locked, sha }: { locked: boolean; text: string; save: Save; scope: Scope; sha?: string }) {
   const { day } = useSpace();
+  const { status, meta } = useWorkdeskTaskState();
+  const command = useWorkdeskTaskActions();
+  const [changing, setChanging] = useState(false);
+  const commandsLocked = locked || changing || !!api.workdesk && !status;
   const [filter, setFilter] = useState('');
   const [failed, setFailed] = useState(false);
   const all = tasks(text);
@@ -94,13 +99,20 @@ function TaskPanel({ text, save, scope, locked }: { locked: boolean; text: strin
   const selected = cards.find(card => card.id === filter);
   async function toggle(item: RoadmapTask) {
     setFailed(false);
-    const saved = await save(editTask(text, item.index, !item.done));
-    setFailed(!saved);
+    if (commandsLocked) return;
+    setChanging(true);
+    try {
+      if (status?.canWriteTasks) {
+        const rowMeta = item.planId ? meta.find(row => row.planId === item.planId) : undefined;
+        await command.update(item, sha ?? '', rowMeta?.revision, { state: item.done ? 'pending' : 'done' });
+      } else setFailed(!(await save(editTask(text, item.index, !item.done))));
+    } catch { setFailed(true); }
+    finally { setChanging(false); }
   }
   const { due, completed, overdue, rate } = taskStats(all,day,scope);
   const list = (items: RoadmapTask[]) => items.length ? items.map(item =>
     <label className="overview-task" key={item.index}>
-      <input type="checkbox" disabled={locked} checked={item.done} onChange={() => void toggle(item)} />
+      <input type="checkbox" disabled={commandsLocked} checked={item.done} onChange={() => void toggle(item)} />
       <span>{item.displayName || item.group}</span><small>{item.dueDate}</small>
     </label>) : <small>暂无任务</small>;
   return <div className="stack" data-task-scope={scope}>
@@ -178,8 +190,8 @@ export function TaskOverview({ period, reviews }: { period?: Scope; reviews: str
     {scope === 'month' && <MonthReviewMatrix day={day} reviews={reviews}
       monthlyReports={monthly.reports ?? []} loading={monthly.loading} error={monthly.error} retry={monthly.retry} />}
     {vault.exists && storageMode !== 'feishu' ?
-      <MarkdownDualEditor kind="roadmap" confirmedTasksOnly renderTasks={(text,save,locked) =>
-        <TaskPanel locked={locked} text={text} save={save} scope={scope} />} />
+      <MarkdownDualEditor kind="roadmap" confirmedTasksOnly renderTasks={(text,save,locked,sha) =>
+        <TaskPanel locked={locked} text={text} save={save} scope={scope} sha={sha} />} />
       : <small>连接本地或混合知识库后可管理 Plans/roadmap.md 中的任务。</small>}
   </div>;
 }

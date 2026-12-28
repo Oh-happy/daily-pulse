@@ -38,6 +38,8 @@ export interface CollectorResult {
   warnings: string[];
   errorMessage?: string;
   collectedAt: string;
+  /** Active material workspace at capture; older snapshots may be unscoped. */
+  materialWorkspaceId?: string;
 }
 
 export interface CollectorTestResult {
@@ -75,6 +77,7 @@ export interface AiSessionsCollectorConfig {
     orca: boolean;
     claudeCode: boolean;
     codex: boolean;
+    antigravity: boolean;
     cursor: boolean;
     workbuddy: boolean;
     trae: boolean;

@@ -1,4 +1,4 @@
-import type { PipelineProgressEvent, ReportKind } from '@shared/types';
+import type { PipelineProgressEvent, ReportKind, ReportMode, ReportTokenUsage } from '@shared/types';
 import { advanceProgress, startProgress, type PipelineProgress } from './pipeline-progress';
 
 export interface PipelineProgressEntry {
@@ -6,6 +6,9 @@ export interface PipelineProgressEntry {
   hidden: boolean;
   collapsed: boolean;
   requestSeq: number;
+  pairPhase?: 'work' | 'personal';
+  reportMode?: ReportMode;
+  results?: Partial<Record<ReportMode, {model: string; usage: ReportTokenUsage; timestamp: string}>>;
 }
 
 type ProgressListener = () => void;
@@ -46,7 +49,32 @@ export function subscribe(listener: ProgressListener): () => void {
   };
 }
 
-export function start(kind: ReportKind, period: string, now = Date.now()): number {
+export function reservePair(kind: ReportKind, period: string): boolean {
+  const key = progressKey(kind, period);
+  const prev = getSnapshot(key);
+  if (prev.pairPhase || prev.progress?.status === 'running') return false;
+  entries.set(key, { ...prev, pairPhase: 'work' });
+  emit();
+  return true;
+}
+
+export function continuePair(kind: ReportKind, period: string): void {
+  const key = progressKey(kind, period);
+  const prev = getSnapshot(key);
+  if (!prev.pairPhase) return;
+  entries.set(key, { ...prev, pairPhase: 'personal' });
+  emit();
+}
+
+export function releasePair(kind: ReportKind, period: string): void {
+  const key = progressKey(kind, period);
+  const prev = getSnapshot(key);
+  if (!prev.pairPhase) return;
+  entries.set(key, { ...prev, pairPhase: undefined });
+  emit();
+}
+
+export function start(kind: ReportKind, period: string, now = Date.now(), reportMode?: ReportMode): number {
   const key = progressKey(kind, period);
   const prev = entries.get(key);
   const requestSeq = (prev?.requestSeq ?? 0) + 1;
@@ -54,10 +82,23 @@ export function start(kind: ReportKind, period: string, now = Date.now()): numbe
     progress: startProgress(now),
     hidden: false,
     collapsed: false,
-    requestSeq
+    requestSeq,
+    ...(prev?.pairPhase ? { pairPhase: prev.pairPhase } : {}),
+    ...(reportMode ? { reportMode } : {}),
+    ...(prev?.results ? { results: prev.results } : {})
   });
   emit();
   return requestSeq;
+}
+
+/** The actual provider-returned usage, not an estimate. Keep both versions separate. */
+export function recordReportResult(kind: ReportKind, period: string, seq: number, mode: ReportMode,
+  model: string, usage: ReportTokenUsage, timestamp: string): void {
+  const key = progressKey(kind, period);
+  const prev = getSnapshot(key);
+  if (prev.requestSeq !== seq) return;
+  entries.set(key, { ...prev, results: { ...prev.results, [mode]: { model, usage, timestamp } } });
+  emit();
 }
 
 export function dismiss(kind: ReportKind, period: string): void {
@@ -98,7 +139,9 @@ function receiveEvent(event: PipelineProgressEvent): void {
       progress: next,
       hidden: false,
       collapsed: false,
-      requestSeq: (prev?.requestSeq ?? 0) + 1
+      requestSeq: (prev?.requestSeq ?? 0) + 1,
+      ...(prev?.pairPhase ? { pairPhase: prev.pairPhase } : {}),
+      ...(prev?.results ? { results: prev.results } : {})
     });
   } else {
     entries.set(key, {
