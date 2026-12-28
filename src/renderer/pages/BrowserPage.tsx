@@ -401,6 +401,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
             </div>
             <small>最多打开 8 个标签 · 仅支持 HTTP/HTTPS · 无 Node.js / IPC 权限</small>
             <small>💡 省 Token 建议：超长飞书 / Notion 文档建议先导出为 Markdown、PDF 或 Word，再用上方「导入文档」读取，无网页噪音且更完整</small>
+            <small>🔗 系统集成：支持文档「右键 → 打开方式 → DailyPulse」或拖到程序图标自动导入总结，也支持 dailypulse://open?url=... 与 dailypulse://note?text=... 快捷指令直达</small>
           </section>
         )}
         {active?.error && <div className="notice warn browser-error">网页加载失败：{active.error}</div>}

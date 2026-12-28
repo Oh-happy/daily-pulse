@@ -21,6 +21,47 @@
   "build": {
     "appId": "com.dailypulse.desktop",
     "productName": "DailyPulse",
+    "protocols": [
+      {
+        "name": "DailyPulse",
+        "schemes": [
+          "dailypulse"
+        ]
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown Document",
+        "role": "Viewer"
+      },
+      {
+        "ext": "txt",
+        "name": "Plain Text Document",
+        "role": "Viewer"
+      },
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "role": "Viewer"
+      },
+      {
+        "ext": "docx",
+        "name": "Word Document",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "HTML Document",
+        "role": "Viewer"
+      }
+    ],
     "directories": {
       "buildResources": "resources",
       "output": "release/${version}"

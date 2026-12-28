@@ -1,5 +1,6 @@
 import { MobileBridgeServer, safeRun } from './mobile-bridge';
 import { InAppBrowserManager } from './browser';
+import { readLocalDocument } from './browser/document-reader';
 import { MobileDevicesRepository } from './storage';
 import { FeishuWorkspaceService } from './feishu';
 import { FeishuDocMappingsRepository } from './storage';
@@ -37,6 +38,7 @@ import {
   type NotesChangedEvent
 } from '@shared/types';
 import { registerIpcHandlers, unregisterIpcHandlers } from './ipc';
+import { summarizeArticle } from './ipc/reading.ipc';
 import {
   VaultGitSyncService,
   VaultManager,
@@ -65,7 +67,9 @@ import {
   GlobalShortcutManager,
   PowerMonitorService,
   TrayManager,
+  createDeepLinkCoordinator,
   isHiddenStartup,
+  registerDefaultProtocolClient,
   resolveTrayIconPath,
   validateSmokeUserDataIsolation
 } from './system';
@@ -89,6 +93,7 @@ let isQuitting = false;
 let cleanedUp = false;
 let appTracker: AppTrackerService | null = null;
 let browserManager: InAppBrowserManager | null = null;
+let deepLinkCoordinator: ReturnType<typeof createDeepLinkCoordinator> | null = null;
 
 function getMinimizeToTray(settingsRepo: SettingsRepository | null): boolean {
   if (!settingsRepo) {
@@ -136,7 +141,11 @@ function attachMainWindowHandlers(win: BrowserWindow, settingsRepo: SettingsRepo
     }
   });
 
+  win.webContents.on('did-start-loading', () => {
+    deepLinkCoordinator?.markRendererUnready();
+  });
   win.on('closed', () => {
+    deepLinkCoordinator?.markRendererUnready();
     browserManager?.destroyAll();
     browserManager = null;
     if (mainWindow === win) {
@@ -403,8 +412,31 @@ if (!startupAborted && !smokeFinished) {
     }
   } else {
     let cachedSettingsRepo: SettingsRepository | null = null;
+    deepLinkCoordinator = createDeepLinkCoordinator({
+      sendUiEvent: (event) => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          return false;
+        }
+        mainWindow.webContents.send(IPC_CHANNELS.SYSTEM_DEEP_LINK_EVENT, event);
+        return true;
+      }
+    });
 
-    app.on('second-instance', () => {
+    app.on('open-url', (event, url) => {
+      event.preventDefault();
+      if (!isSmokeTest) {
+        deepLinkCoordinator?.enqueueUrl(url);
+      }
+    });
+
+    app.on('open-file', (event, filePath) => {
+      event.preventDefault();
+      if (!isSmokeTest) {
+        deepLinkCoordinator?.enqueueFile(filePath);
+      }
+    });
+
+    app.on('second-instance', (_event, commandLine) => {
       if (cachedSettingsRepo) {
         showMainWindow(cachedSettingsRepo);
       } else if (mainWindow && !mainWindow.isDestroyed()) {
@@ -413,6 +445,9 @@ if (!startupAborted && !smokeFinished) {
         }
         mainWindow.show();
         mainWindow.focus();
+      }
+      if (!isSmokeTest) {
+        deepLinkCoordinator?.enqueueArgv(commandLine, { isPackaged: app.isPackaged });
       }
     });
 
@@ -784,6 +819,7 @@ if (!startupAborted && !smokeFinished) {
               app.exit(0);
             });
           },
+          consumePendingDeepLinks: () => deepLinkCoordinator?.consumePendingUiEvents() ?? [],
           settingsRepo,
           notesRepo,
           wechatImportsRepo,
@@ -811,8 +847,22 @@ if (!startupAborted && !smokeFinished) {
         });
 
         installContentSecurityPolicy();
+        if (!isSmokeTest) {
+          registerDefaultProtocolClient(app);
+        }
         const startHidden = isHiddenStartup() && initialSystemConfig.minimizeToTray;
         const win = ensureMainWindow(settingsRepo, { showOnReady: !startHidden && !isSmokeTest });
+
+        deepLinkCoordinator?.attachServices({
+          notesRepo,
+          showMainWindow: () => showMainWindow(settingsRepo),
+          broadcastNotesChanged,
+          readDocument: readLocalDocument,
+          summarizeDocument: (input) => summarizeArticle(aiRouter, input)
+        });
+        if (!isSmokeTest) {
+          deepLinkCoordinator?.enqueueArgv(process.argv, { isPackaged: app.isPackaged });
+        }
 
         app.on('activate', () => {
           showMainWindow(settingsRepo);

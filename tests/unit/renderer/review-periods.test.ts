@@ -16,6 +16,7 @@ it('routes archive, roadmap, milestone and reading deep links to separate sectio
   expect(growthTab('archive')).toBe(1);
   expect(growthTab('roadmap')).toBe(2);
   expect(growthTab('reading:read-1')).toBe(3);
+  expect(growthTab('reflections')).toBe(4);
 });
 
 it('uses a Monday through Sunday week even across calendar years', () => {

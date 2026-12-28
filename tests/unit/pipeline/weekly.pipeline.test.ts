@@ -60,6 +60,7 @@ describe('weekly report generation', () => {
   it('writes personal weekly dual zones with daily, notes, roadmap and focus context', async () => {
     const { db, aiRouter, ...deps } = await setup();
     try {
+      await deps.vaultManager.writeUserZone('weekly', '2026-W53', '## ✍️ 本周反思与总结\n\n提前写好的本周手写感悟');
       const pipeline = new WeeklyPipeline({ aiRouter, ...deps });
       const result = await pipeline.run({ targetWeek: '2026-W53', reportMode: 'personal_review' });
       expect(result.relativePath).toBe('Weekly/2026-W53.md');
@@ -69,10 +70,12 @@ describe('weekly report generation', () => {
       expect(content).toContain('虚构周总结');
       const doc = await deps.vaultManager.readDocument('weekly', '2026-W53');
       expect(doc?.aiContent).toContain('虚构周总结');
+      expect(doc?.userContent).toContain('提前写好的本周手写感悟');
       const prompt = vi.mocked(aiRouter.generate).mock.calls[0][0].userPrompt;
       expect(prompt).toContain('虚构日报成果');
       expect(prompt).toContain('虚构随手记');
       expect(prompt).toContain('虚构交付');
+      expect(prompt).toContain('提前写好的本周手写感悟');
       expect(prompt).not.toContain('previousReview":null');
       expect(fs.existsSync(path.join(path.dirname(result.filePath), '2026-W53.report.md'))).toBe(false);
     } finally { await db.close(); }

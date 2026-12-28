@@ -10,6 +10,7 @@ import {
   type ChangeDataLocationInput,
   type ChangeDataLocationResult,
   type DataLocationInfo,
+  type DeepLinkUiEvent,
   type ResetDataLocationOptions,
   type SelectDirectoryOptions,
   type SelectFileOptions,
@@ -442,5 +443,10 @@ export function registerSystemIpcHandlers(deps: IpcDependencies): void {
       }
       deps.relaunchApp();
     }
+  );
+
+  wrapIpc(
+    trackRegisteredChannel(IPC_CHANNELS.SYSTEM_CONSUME_PENDING_DEEP_LINKS),
+    (): DeepLinkUiEvent[] => deps.consumePendingDeepLinks?.() ?? []
   );
 }

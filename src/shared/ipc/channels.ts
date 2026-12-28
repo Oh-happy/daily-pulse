@@ -68,6 +68,8 @@ export const IPC_CHANNELS = {
   SYSTEM_CHANGE_DATA_LOCATION: 'system:changeDataLocation',
   SYSTEM_RESET_DATA_LOCATION: 'system:resetDataLocation',
   SYSTEM_RELAUNCH_APP: 'system:relaunchApp',
+  SYSTEM_DEEP_LINK_EVENT: 'system:deepLinkEvent',
+  SYSTEM_CONSUME_PENDING_DEEP_LINKS: 'system:consumePendingDeepLinks',
 
   // Settings & Secrets
   SETTINGS_GET_ALL: 'settings:getAll',

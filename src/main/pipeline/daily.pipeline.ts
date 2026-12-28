@@ -153,12 +153,27 @@ export class DailyPipeline {
             itemCount: s.items.length
           }))
       });
-      const [roadmapFile, goalsFile] = await Promise.all([
+      const [roadmapFile, goalsFile, existingDailyDoc] = await Promise.all([
         cloud
           ? cloud.context('plans', options.signal)
           : this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
-        cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
+        cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null),
+        workReport
+          ? null
+          : cloud
+            ? cloud.readDoc('daily', targetDate, options.signal).catch(() => null)
+            : this.deps.vaultManager.readDocument('daily', targetDate).catch(() => null)
       ]);
+      const personalReflection = workReport
+        ? null
+        : existingDailyDoc && (!('exists' in existingDailyDoc) || existingDailyDoc.exists)
+          ? [
+              existingDailyDoc.userContent,
+              'extraUserContent' in existingDailyDoc ? existingDailyDoc.extraUserContent : ''
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : null;
       const quickNotes = this.deps.notesRepo.listByDate(targetDate);
       const habits = workReport ? undefined : this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG);
       const scoreText = formatDailyScoreContext(habits?.scores, targetDate);
@@ -167,7 +182,8 @@ export class DailyPipeline {
         snapshots: snapshots.filter((s) => s.collectorId !== 'quick_notes'),
         quickNotes,
         roadmap: roadmapFile?.content ?? null,
-        goals: workReport ? null : goalsFile?.content
+        goals: workReport ? null : goalsFile?.content,
+        personalReflection
       });
 
       const template = workReport
@@ -196,7 +212,13 @@ export class DailyPipeline {
       const generated = await this.deps.aiRouter.generate({
         systemPrompt:
           `你是 DailyPulse 的日报助手。严格依据事实，不编造指标。只输出结构化中文 Markdown 正文，不重复日期 H1 标题，不输出任何 DAILYPULSE 注释标记。${modeDirective}`,
-        userPrompt: [userPrompt, habits && formatHabitsContext(habits.items, targetDate), scoreText, formatMoodContext(habits?.moods, targetDate)]
+        userPrompt: [
+          userPrompt,
+          context.personalReflection,
+          habits && formatHabitsContext(habits.items, targetDate),
+          scoreText,
+          formatMoodContext(habits?.moods, targetDate)
+        ]
           .filter(Boolean).join('\n\n'),
         signal: options.signal,
         onProgress: (ai) => {

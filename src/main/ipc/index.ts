@@ -19,6 +19,7 @@ import {
   isKnownErrorCode,
   sanitizeJsonValue,
   sanitizeSensitiveText,
+  type DeepLinkUiEvent,
   type IpcError,
   type IpcResult,
   type NotesChangedEvent,
@@ -113,6 +114,7 @@ export interface IpcDependencies {
   databasePath: string;
   dataLocationManager?: DataLocationManager;
   relaunchApp?: () => void;
+  consumePendingDeepLinks?: () => DeepLinkUiEvent[];
   settingsRepo: SettingsRepository;
   notesRepo: NotesRepository;
   wechatImportsRepo?: WeChatImportsRepository;

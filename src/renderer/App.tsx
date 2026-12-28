@@ -1,6 +1,7 @@
 import { workspaceKey } from './lib/review-context';
 import { clearReviewSessions, ReviewChatDrawer, type ChatTarget } from './components/ReviewChatDrawer';
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { DeepLinkUiEvent } from '@shared/types';
 import {
   Activity,
   BookOpen,
@@ -431,6 +432,29 @@ function Desktop() {
     lastWorkspace.current = workspace;
   }, [workspace]);
   const ready = !!settings && !!vault;
+  const openBrowserRef = useRef(openBrowser);
+  openBrowserRef.current = openBrowser;
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (!ready) return;
+    const handle = (event: DeepLinkUiEvent) => {
+      if (event.kind === 'open-url') {
+        setSearchOpen(false);
+        setMemoOpen(false);
+        openBrowserRef.current(event.url);
+        if (event.message) notify(event.message);
+        return;
+      }
+      if (event.refresh) refreshRef.current();
+      notify(event.message);
+    };
+    const off = api.system.onDeepLinkEvent(handle);
+    void ipc(api.system.consumePendingDeepLinks())
+      .then((events) => events.forEach(handle))
+      .catch(() => {});
+    return off;
+  }, [ready]);
   const next = jobs
     .filter((j) => j.enabled && j.nextRunAt)
     .map((j) => Date.parse(j.nextRunAt!))

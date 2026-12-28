@@ -1,8 +1,8 @@
 import { initialReflection } from '@shared/initial-reflection';
 import { reportView, type WorkReport } from '../lib/work-report';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Copy, LockKeyhole, Trash2 } from 'lucide-react';
-import type { MarkdownDocKind } from '@shared/types';
+import { Copy, Trash2 } from 'lucide-react';
+import type { MarkdownDocKind, ReportMode } from '@shared/types';
 import { extractSuggestedActions, nextDay, normalizeActionKey } from '../lib/ai-actions';
 import {
   applySaveConflict,
@@ -426,7 +426,7 @@ function SuggestedActionsCard({ actions, period }: { actions: string[]; period: 
   return (
     <div className="ai-actions">
       <div className="ai-actions-head">
-        <strong className="ai-actions-title">明日建议行动项 · {actions.length} 条</strong>
+        <strong className="ai-actions-title">✨ 建议加入待办 · {actions.length} 条</strong>
         <div className="ai-actions-controls">
           <select
             aria-label="目标分组"
@@ -455,13 +455,13 @@ function SuggestedActionsCard({ actions, period }: { actions: string[]; period: 
             disabled={busy || !loaded || pendingActions.length === 0}
             onClick={() => void importActions(pendingActions, 'all')}
           >
-            一键全部加入待办
+            一键全部加入
           </button>
           <button
             type="button"
             onClick={() => openTodo?.(due && validDate(due) ? due : undefined)}
           >
-            前往待办事项 →
+            待办事项 →
           </button>
         </div>
       </div>
@@ -488,14 +488,14 @@ function SuggestedActionsCard({ actions, period }: { actions: string[]; period: 
             <div key={normalizeActionKey(action)} className="ai-action-row">
               <span className="ai-action-text">{action}</span>
               {exists ? (
-                <span className="ai-action-done">✓ 已在待办</span>
+                <span className="ai-action-done">✓ 已加入</span>
               ) : (
                 <button
                   type="button"
                   disabled={busy || !loaded}
                   onClick={() => void importActions([action], 'single')}
                 >
-                  {busyItem === action ? '加入中…' : '+ 加入待办'}
+                  {busyItem === action ? '加入中…' : '+ 加入'}
                 </button>
               )}
             </div>
@@ -505,6 +505,8 @@ function SuggestedActionsCard({ actions, period }: { actions: string[]; period: 
     </div>
   );
 }
+export type ReportLayoutView = 'both' | 'personal' | 'work';
+
 export function MarkdownDualEditor({
   kind,
   period = '',
@@ -515,6 +517,9 @@ export function MarkdownDualEditor({
   confirmedTasksOnly = false,
   onAskAi,
   workReport,
+  activeReportMode = 'personal_review',
+  initialReportView = 'both',
+  initialDraft,
   emptyAction
 }: {
   kind: MarkdownDocKind;
@@ -526,6 +531,9 @@ export function MarkdownDualEditor({
   renderTasks?: (value: string, save: (text: string) => Promise<boolean>, locked: boolean) => ReactNode;
   onAskAi?: () => void;
   workReport?: WorkReport;
+  activeReportMode?: ReportMode;
+  initialReportView?: ReportLayoutView;
+  initialDraft?: EditorDraft;
   emptyAction?: (label: string) => ReactNode;
 }) {
   const { vault, storageMode, version, refresh } = useSpace();
@@ -537,15 +545,15 @@ export function MarkdownDualEditor({
     roadmap: 'Plans/roadmap.md',
     milestones: 'Growth/milestones.md'
   }[kind];
-  const displayPath = workReport?.path ?? path;
-  const full = joinVaultPath(vault.vaultPath, displayPath);
-  const [draft, setDraft] = useState<EditorDraft>(),
+  const full = joinVaultPath(vault.vaultPath, path);
+  const workFull = workReport ? joinVaultPath(vault.vaultPath, workReport.path) : '';
+  const [draft, setDraft] = useState<EditorDraft | undefined>(initialDraft),
     [loadError, setLoadError] = useState(''),
     [busy, lock] = useState(false),
     [preview, show] = useState(false),
-    [raw, toggle] = useState(false);
-  const [showAi, setShowAi] = useState(true),
-    [showPersonal, setShowPersonal] = useState(true);
+    [rawPersonal, toggleRawPersonal] = useState(false),
+    [rawWork, toggleRawWork] = useState(false),
+    [reportViewMode, setReportViewMode] = useState<ReportLayoutView>(initialReportView);
   const [queryHit, setQueryHit] = useState<{ index: number; total: number; label: string } | null>(
     null
   );
@@ -556,7 +564,7 @@ export function MarkdownDualEditor({
     saving = useRef(false),
     mounted = useRef(true),
     lastVersionRef = useRef(version),
-    draftRef = useRef<EditorDraft | undefined>(undefined);
+    draftRef = useRef<EditorDraft | undefined>(initialDraft);
   draftRef.current = draft;
   const dirty = isDraftDirty(draft);
 
@@ -681,6 +689,7 @@ export function MarkdownDualEditor({
   }
 
   useEffect(() => {
+    if (dual) return;
     function shortcut(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -692,10 +701,28 @@ export function MarkdownDualEditor({
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [path, kind, period]);
+  }, [dual, path, kind, period]);
 
-  const view = dual ? reportView(kind, draft?.base.ai ?? '', workReport) : undefined;
-  const aiContent = view?.content ?? '';
+  const personalView = dual ? reportView(kind, draft?.base.ai ?? '', undefined) : undefined;
+  const personalContent = (personalView?.content ?? '').trim();
+  const workView = dual && workReport ? reportView(kind, '', workReport) : undefined;
+  const workContent = (workView?.content ?? '').trim();
+  const hasPersonal = Boolean(personalContent);
+  const hasWork = Boolean(workContent);
+  const hasBoth = hasPersonal && hasWork;
+  const workLoading = Boolean(workReport && workReport.content === undefined && !workReport.error);
+  const effectiveView: ReportLayoutView =
+    reportViewMode === 'both'
+      ? hasBoth
+        ? 'both'
+        : hasPersonal
+          ? 'personal'
+          : hasWork
+            ? 'work'
+            : activeReportMode === 'work_report'
+              ? 'work'
+              : 'personal'
+      : reportViewMode;
 
   // 从全局搜索跳转而来时：自动预览 Markdown 并统计/滚动到第一个关键词命中。
   useEffect(() => {
@@ -706,9 +733,8 @@ export function MarkdownDualEditor({
     }
     if (!draft) return;
     show(true);
-    setShowAi(true);
-    setShowPersonal(true);
-    toggle(false);
+    toggleRawPersonal(false);
+    toggleRawWork(false);
   }, [focusQuery, focusToken, draft?.base.sha]);
 
   useEffect(() => {
@@ -727,13 +753,14 @@ export function MarkdownDualEditor({
       const marks = article.querySelectorAll('mark.search-match');
       total += marks.length;
       if (!label && marks.length > 0) {
-        const section = article.closest('section');
-        label = section?.querySelector('h2')?.textContent?.trim() ?? '';
+        const pane = article.closest('.editorial-ai-pane, .editorial-work-pane, section');
+        label = pane?.querySelector('h2')?.textContent?.trim() ?? '';
       }
     }
     if (total === 0) {
       // Frontmatter, link destinations and other hidden Markdown syntax have no preview node.
-      const snippet = buildSnippet(workReport ? aiContent : sourceText.current, tokenizeQuery(q));
+      const combined = dual ? [sourceText.current, workContent].filter(Boolean).join('\n') : sourceText.current;
+      const snippet = buildSnippet(combined, tokenizeQuery(q));
       setSourceMatch(snippet.highlights.length ? snippet.text : undefined);
       setQueryHit(null);
       return;
@@ -742,12 +769,18 @@ export function MarkdownDualEditor({
     setQueryHit({ index: 1, total, label });
     const target = root.querySelector('mark.search-match');
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [focusQuery, focusToken, draft?.text, aiContent, preview, raw, showAi, showPersonal]);
+  }, [focusQuery, focusToken, draft?.text, personalContent, workContent, preview, rawPersonal, rawWork, dual, effectiveView]);
 
-  const suggestedActions = useMemo(
-    () => (dual && kind === 'daily' ? extractSuggestedActions(aiContent) : []),
-    [dual, kind, aiContent]
-  );
+  const suggestedActions = useMemo(() => {
+    if (!dual) return [];
+    const source =
+      effectiveView === 'personal'
+        ? personalContent
+        : effectiveView === 'work'
+          ? workContent
+          : personalContent || workContent;
+    return extractSuggestedActions(source);
+  }, [dual, effectiveView, personalContent, workContent]);
 
   if (!draft) {
     return (
@@ -763,9 +796,150 @@ export function MarkdownDualEditor({
   }
 
   const { text, base, conflict } = draft;
-  const canOpen = vault.exists && !!full && (workReport ? !!aiContent : !!base.sha);
+  const canOpenPersonal = vault.exists && !!full && !!base.sha;
+  const canOpenWork = vault.exists && !!workFull && hasWork;
+
+  function renderPersonalPane() {
+    return (
+      <div className="editorial-ai-pane">
+        <div className="editorial-pane-head">
+          <div className="editorial-pane-title">
+            <h2>个人复盘版</h2>
+            {meta && <small>{meta}</small>}
+          </div>
+          <div className="editorial-pane-tools">
+            {onAskAi && (
+              <button type="button" className="editorial-mini-btn" onClick={onAskAi}>
+                追问 AI
+              </button>
+            )}
+            <button type="button" className="editorial-mini-btn" onClick={() => toggleRawPersonal(!rawPersonal)}>
+              {rawPersonal ? '预览' : '源码'}
+            </button>
+            <CopyText text={personalContent} label="复制" />
+            <Action className="editorial-mini-btn" disabled={!canOpenPersonal} run={() => ipc(api.system.openPath(full))}>
+              系统打开
+            </Action>
+            <Action
+              className="editorial-mini-btn"
+              disabled={!canOpenPersonal}
+              run={() =>
+                ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(full)))
+              }
+            >
+              Obsidian
+            </Action>
+          </div>
+        </div>
+        {rawPersonal ? (
+          <pre>{personalContent}</pre>
+        ) : (
+          <div className="editorial-prose">
+            <Markdown text={personalContent} focusQuery={focusQuery} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderWorkPane() {
+    return (
+      <div className="editorial-work-pane">
+        <div className="editorial-pane-head">
+          <div className="editorial-pane-title">
+            <h2>工作汇报版</h2>
+            {workReport && <small>{workReport.path}</small>}
+          </div>
+          <div className="editorial-pane-tools">
+            <button type="button" className="editorial-mini-btn" onClick={() => toggleRawWork(!rawWork)}>
+              {rawWork ? '预览' : '源码'}
+            </button>
+            <CopyText text={workContent} label="复制" />
+            <Action className="editorial-mini-btn" disabled={!canOpenWork} run={() => ipc(api.system.openPath(workFull))}>
+              系统打开
+            </Action>
+            <Action
+              className="editorial-mini-btn"
+              disabled={!canOpenWork}
+              run={() =>
+                ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(workFull)))
+              }
+            >
+              Obsidian
+            </Action>
+          </div>
+        </div>
+        {rawWork ? (
+          <pre>{workContent}</pre>
+        ) : (
+          <div className="editorial-prose">
+            <Markdown text={workContent} focusQuery={focusQuery} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderEmptyPane(target: 'personal' | 'work') {
+    const isWork = target === 'work';
+    const view = isWork ? workView : personalView;
+    return (
+      <div className={isWork ? 'editorial-work-pane' : 'editorial-ai-pane'}>
+        <div className="editorial-pane-head">
+          <div className="editorial-pane-title">
+            <h2>{isWork ? '工作汇报版' : '个人复盘版'}</h2>
+          </div>
+          <div className="editorial-pane-tools">
+            {!isWork && onAskAi && (
+              <button type="button" className="editorial-mini-btn" onClick={onAskAi}>
+                追问 AI
+              </button>
+            )}
+            <Action
+              className="editorial-mini-btn"
+              disabled={isWork ? !canOpenWork : !canOpenPersonal}
+              run={() => ipc(api.system.openPath(isWork ? workFull : full))}
+            >
+              系统打开
+            </Action>
+            <Action
+              className="editorial-mini-btn"
+              disabled={isWork ? !canOpenWork : !canOpenPersonal}
+              run={() =>
+                ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(isWork ? workFull : full)))
+              }
+            >
+              Obsidian
+            </Action>
+          </div>
+        </div>
+        {isWork && workReport?.error ? (
+          <small role="alert">{workReport.error}</small>
+        ) : isWork && workLoading ? (
+          <small>正在读取工作汇报版…</small>
+        ) : (
+          <div className="editorial-empty">
+            <h3>{view?.emptyTitle}</h3>
+            <p>通过右上角「✍️ 写个人反思」记录的反思独立保留，重新生成 AI 总结永不覆盖。</p>
+            {view && emptyAction?.(view.emptyAction)}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const showBoth = effectiveView === 'both' && hasBoth;
+  const showSinglePersonal = effectiveView === 'personal';
+  const showSingleWork = effectiveView === 'work';
+  const hasActiveSingleContent = (showSinglePersonal && hasPersonal) || (showSingleWork && hasWork);
+  const sheetClassName = showBoth
+    ? 'editorial-sheet dual-reports'
+    : hasActiveSingleContent && suggestedActions.length > 0
+      ? 'editorial-sheet with-actions'
+      : 'editorial-sheet single';
+
   return (
-    <div className="stack" data-dirty={dirty || conflict} ref={rootRef}>
+    <div className="stack" data-dirty={(!dual && dirty) || conflict} ref={rootRef}>
       {focusQuery?.trim() && sourceMatch && !queryHit && (
         <div className="notice">原文匹配片段　{highlightText(sourceMatch, tokenizeQuery(focusQuery))}</div>
       )}
@@ -797,58 +971,32 @@ export function MarkdownDualEditor({
           <Action run={() => load(true)}>重新读取</Action>
         </div>
       )}
-      <div className="editorial-bar">
-        {dual ? (
-          <div className="editorial-seg" role="group" aria-label="视图模式">
-            <button
-              type="button"
-              aria-pressed={showAi && showPersonal}
-              onClick={() => { setShowAi(true); setShowPersonal(true); }}
-            >
-              双栏对照
-            </button>
-            <button
-              type="button"
-              aria-pressed={showAi && !showPersonal}
-              onClick={() => { setShowAi(true); setShowPersonal(false); }}
-            >
-              只看简报
-            </button>
-            <button
-              type="button"
-              aria-pressed={!showAi && showPersonal}
-              onClick={() => { setShowAi(false); setShowPersonal(true); }}
-            >
-              专注手写
-            </button>
-            {!showPersonal && dirty && <small className="editorial-dirty-dot">未保存</small>}
-          </div>
-        ) : (
+      {!dual && (
+        <div className="editorial-bar">
           <small className="editorial-path">{path}</small>
-        )}
-        <div className="editorial-bar-right">
-          {dual && <small className="editorial-path">{displayPath}</small>}
-          <Action className="editorial-mini-btn" disabled={!canOpen} run={() => ipc(api.system.openPath(full))}>
-            系统打开
-          </Action>
-          <Action
-            className="editorial-mini-btn"
-            disabled={!canOpen}
-            run={() =>
-              ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(full)))
-            }
-          >
-            Obsidian
-          </Action>
+          <div className="editorial-bar-right">
+            <Action className="editorial-mini-btn" disabled={!canOpenPersonal} run={() => ipc(api.system.openPath(full))}>
+              系统打开
+            </Action>
+            <Action
+              className="editorial-mini-btn"
+              disabled={!canOpenPersonal}
+              run={() =>
+                ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(full)))
+              }
+            >
+              Obsidian
+            </Action>
+          </div>
         </div>
-      </div>
+      )}
       {conflict && (
         <div className="notice warn row" role="alert">
           文件已在外部修改
           <Action disabled={busy} run={() => load(true)}>
             重新加载外部版本
           </Action>
-          {!renderTasks && (
+          {!renderTasks && !dual && (
             <Action disabled={busy} run={() => save(text, true)}>
               覆盖保存我的修改
             </Action>
@@ -880,113 +1028,124 @@ export function MarkdownDualEditor({
           </fieldset>
         </div>
       )}
-      {!renderTasks && (
-        <div className={dual ? (showAi && showPersonal ? 'editorial-sheet' : 'editorial-sheet single') : 'stack'}>
-          {dual && showAi && (
-            <div className="editorial-ai-pane">
-              <div className="editorial-pane-head">
-                <div className="editorial-pane-title">
-                  <h2>{workReport ? '工作汇报版' : '个人复盘版'}</h2>
-                  {meta && <small>{meta}</small>}
-                </div>
-                <div className="editorial-pane-tools">
-                  {onAskAi && (
-                    <button type="button" className="editorial-mini-btn" onClick={onAskAi}>
-                      追问 AI
-                    </button>
-                  )}
-                  {aiContent && (
-                    <button type="button" className="editorial-mini-btn" onClick={() => toggle(!raw)}>
-                      {raw ? '预览' : '源码'}
-                    </button>
-                  )}
-                  {aiContent && <CopyText text={aiContent} label="复制" />}
-                </div>
+      {!renderTasks && dual && (
+        <>
+          {(hasPersonal || hasWork) && (
+            <div className="editorial-report-bar">
+              <div className="editorial-seg" role="group" aria-label="报告视图">
+                <button
+                  type="button"
+                  disabled={!hasBoth}
+                  title={hasBoth ? '左右并排对照个人复盘与工作汇报' : '同时生成个人复盘版与工作汇报版后可并排对照'}
+                  aria-pressed={hasBoth && effectiveView === 'both'}
+                  onClick={() => setReportViewMode('both')}
+                >
+                  并排对照
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={effectiveView === 'personal'}
+                  onClick={() => setReportViewMode('personal')}
+                >
+                  个人复盘
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={effectiveView === 'work'}
+                  onClick={() => setReportViewMode('work')}
+                >
+                  工作汇报
+                </button>
               </div>
-              {workReport?.error ? (
-                <small role="alert">{workReport.error}</small>
-              ) : workReport && workReport.content === undefined ? (
-                <small>正在读取工作汇报版…</small>
-              ) : aiContent.trim() ? (
-                raw ? (
-                  <pre>{aiContent}</pre>
-                ) : (
-                  <div className="editorial-prose">
-                    <Markdown text={aiContent} focusQuery={focusQuery} />
-                  </div>
-                )
-              ) : (
-                <div className="editorial-empty">
-                  <h3>{view?.emptyTitle}</h3>
-                  <p>{workReport ? '汇报单独保存，个人复盘和手写反思保持不变。' : '生成仅更新左侧 AI 简报区，右侧个人手写反思独立保留。'}</p>
-                  {view && emptyAction?.(view.emptyAction)}
-                </div>
-              )}
-              {dual && kind === 'daily' && suggestedActions.length > 0 && (
-                <SuggestedActionsCard actions={suggestedActions} period={period} />
-              )}
             </div>
           )}
-          {(!dual || showPersonal) && (
-            <div className={dual ? 'editorial-write-pane' : undefined}>
-              <div className="editorial-pane-head">
-                <div className="editorial-pane-title">
-                  <h2>
-                    {dual ? '个人手写反思' : 'Markdown 原文'}
-                    {dirty ? ' · 未保存' : ''}
-                  </h2>
-                </div>
-                <div className="editorial-pane-tools">
-                  <button type="button" className="editorial-mini-btn" onClick={() => show(!preview)}>
-                    {preview ? '编辑' : '预览'}
-                  </button>
-                  <Action
-                    className={dirty ? 'primary' : 'editorial-mini-btn'}
-                    disabled={!dirty || busy || conflict}
-                    run={() => save(text)}
-                  >
-                    {dirty ? `保存 ${mod}+S` : '已保存'}
-                  </Action>
-                </div>
-              </div>
-              {preview ? (
-                <div className="editorial-prose">
-                  <Markdown text={text} focusQuery={focusQuery} />
-                </div>
+          <div className={sheetClassName}>
+            {showBoth ? (
+              <>
+                {renderPersonalPane()}
+                {renderWorkPane()}
+              </>
+            ) : showSinglePersonal ? (
+              hasPersonal ? (
+                <>
+                  {renderPersonalPane()}
+                  {suggestedActions.length > 0 && (
+                    <aside className="editorial-actions-pane" aria-label="建议加入待办">
+                      <SuggestedActionsCard actions={suggestedActions} period={period} />
+                    </aside>
+                  )}
+                </>
               ) : (
-                <textarea
-                  className={dual ? 'editorial-textarea' : 'editor'}
+                renderEmptyPane('personal')
+              )
+            ) : showSingleWork && hasWork ? (
+              <>
+                {renderWorkPane()}
+                {suggestedActions.length > 0 && (
+                  <aside className="editorial-actions-pane" aria-label="建议加入待办">
+                    <SuggestedActionsCard actions={suggestedActions} period={period} />
+                  </aside>
+                )}
+              </>
+            ) : (
+              renderEmptyPane('work')
+            )}
+          </div>
+          {showBoth && suggestedActions.length > 0 && (
+            <section className="editorial-actions-below" aria-label="建议加入待办">
+              <SuggestedActionsCard actions={suggestedActions} period={period} />
+            </section>
+          )}
+        </>
+      )}
+      {!renderTasks && !dual && (
+        <div className="stack">
+          <div>
+            <div className="editorial-pane-head">
+              <div className="editorial-pane-title">
+                <h2>
+                  Markdown 原文
+                  {dirty ? ' · 未保存' : ''}
+                </h2>
+              </div>
+              <div className="editorial-pane-tools">
+                <button type="button" className="editorial-mini-btn" onClick={() => show(!preview)}>
+                  {preview ? '编辑' : '预览'}
+                </button>
+                <Action
+                  className={dirty ? 'primary' : 'editorial-mini-btn'}
+                  disabled={!dirty || busy || conflict}
+                  run={() => save(text)}
+                >
+                  {dirty ? `保存 ${mod}+S` : '已保存'}
+                </Action>
+              </div>
+            </div>
+            {preview ? (
+              <div className="editorial-prose">
+                <Markdown text={text} focusQuery={focusQuery} />
+              </div>
+            ) : (
+              <textarea
+                className="editor"
+                disabled={busy}
+                value={text}
+                onChange={(e) => updateDraftText(() => e.target.value)}
+              />
+            )}
+            <div className="editorial-write-footer">
+              {!preview && (
+                <button
+                  type="button"
+                  className="editorial-mini-btn"
                   disabled={busy}
-                  value={text}
-                  onChange={(e) => updateDraftText(() => e.target.value)}
-                />
+                  onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
+                >
+                  ＋ 插入待办
+                </button>
               )}
-              <div className="editorial-write-footer">
-                {!preview && (
-                  <button
-                    type="button"
-                    className="editorial-mini-btn"
-                    disabled={busy}
-                    onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
-                  >
-                    ＋ 插入待办
-                  </button>
-                )}
-                {(kind === 'daily' || kind === 'weekly') && !preview && (
-                  <button type="button" className="editorial-mini-btn" disabled={busy}
-                    onClick={() => updateDraftText(prev => prev + (kind === 'weekly' ? '\n\n## 核心复盘\n\n### 本周最关键的产出是什么？\n\n### 哪些决策需要调整？\n\n### 下周最重要的一件事是什么？\n\n' : '\n\n## 核心复盘\n\n### 今天最重要的一件事是什么？\n\n### 最大情绪波动发生在什么时候？\n\n### 今天最关键的产出是什么？\n\n### 明日锚定哪一件事？\n\n'))}>
-                    ✨ 核心复盘模板
-                  </button>
-                )}
-                {dual && (
-                  <span className="editorial-lock-note">
-                    <LockKeyhole />
-                    手写区独立保护 · 重新生成永不覆盖
-                  </span>
-                )}
-              </div>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>

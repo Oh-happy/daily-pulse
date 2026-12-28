@@ -1692,6 +1692,11 @@ function Desktop() {
             {status?.error || status?.shortcut}
           </small>
         )}
+        <small>
+          快捷集成：支持文档「右键 → 打开方式 → DailyPulse」（MD / PDF / DOCX / TXT / HTML）自动导入总结，并支持{' '}
+          <code>dailypulse://note?text=...&amp;category=memo&amp;tags=...</code> 与{' '}
+          <code>dailypulse://open?url=...</code> 协议直达。
+        </small>
       </section>
     </>
   );

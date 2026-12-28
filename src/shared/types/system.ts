@@ -77,3 +77,16 @@ export interface ShortcutRegistrationResult {
   registered: boolean;
   error?: string;
 }
+
+export type DeepLinkUiEvent =
+  | {
+      kind: 'open-url';
+      url: string;
+      message?: string;
+    }
+  | {
+      kind: 'notice';
+      level: 'info' | 'success' | 'error';
+      message: string;
+      refresh?: boolean;
+    };

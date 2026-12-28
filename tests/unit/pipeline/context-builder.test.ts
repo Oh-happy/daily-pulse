@@ -326,3 +326,45 @@ it('reserves space for handwriting after a long capture and cleans tags', () => 
   expect(result.userNotes).not.toContain('ASIA');
   expect(result.userNotes.length).toBeLessThanOrEqual(9600);
 });
+
+it('includes substantive personal reflections while skipping blank templates and redacting secrets', async () => {
+  const { initialReflection } = await import('@shared/initial-reflection');
+  const emptyDaily = buildDailyContext({
+    targetDate: '2026-12-28',
+    snapshots: [],
+    quickNotes: [],
+    roadmap: null,
+    personalReflection: initialReflection.daily
+  });
+  expect(emptyDaily.personalReflection).toBe('');
+
+  const richDaily = buildDailyContext({
+    targetDate: '2026-12-28',
+    snapshots: [],
+    quickNotes: [],
+    roadmap: null,
+    personalReflection: '## ✍️ 今日反思与总结\n\n提前写下的关键思考 sk-1234567890abcdef1234567890abcdef'
+  });
+  expect(richDaily.personalReflection).toContain('用户已写当日个人反思');
+  expect(richDaily.personalReflection).toContain('提前写下的关键思考');
+  expect(richDaily.personalReflection).not.toContain('sk-1234567890abcdef');
+
+  const monthlyCtx = buildMonthlyContext({
+    targetMonth: '2026-12',
+    dailyEntries: [
+      { date: '2026-12-01', aiSummary: '日报1', userReflection: initialReflection.daily },
+      { date: '2026-12-02', aiSummary: '日报2', userReflection: '## ✍️ 今日反思与总结\n\n真实日反思' }
+    ],
+    currentMonthReflection: '## ✍️ 本月自评与复盘\n\n提前写下的月度感悟',
+    previousMonthSummary: null,
+    monthlyAppStats: { periodKey: '2026-12', totalActiveSec: 0, apps: [] },
+    previousMonthAppStats: null,
+    roadmap: null,
+    existingMilestones: [],
+    existingMilestonesMarkdown: null,
+    quickNotesCount: 0
+  });
+  expect(monthlyCtx.userReflections).toContain('提前写下的月度感悟');
+  expect(monthlyCtx.userReflections).toContain('真实日反思');
+  expect(monthlyCtx.userReflections).not.toContain('2026-12-01 手写反思');
+});

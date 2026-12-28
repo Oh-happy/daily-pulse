@@ -35,6 +35,7 @@ import type {
   DailyPipelineRequest,
   DailyPipelineResult,
   DataLocationInfo,
+  DeepLinkUiEvent,
   GrowthMilestone,
   ImportCcSwitchProfileInput,
   ImportCcSwitchProfileResult,
@@ -186,6 +187,8 @@ export interface DailyPulseApi {
       options?: ResetDataLocationOptions
     ) => Promise<IpcResult<ChangeDataLocationResult>>;
     relaunchApp: () => Promise<IpcResult<void>>;
+    consumePendingDeepLinks: () => Promise<IpcResult<DeepLinkUiEvent[]>>;
+    onDeepLinkEvent: (listener: (event: DeepLinkUiEvent) => void) => () => void;
   };
   settings: {
     getAll: () => Promise<IpcResult<AppSettingsMap>>;

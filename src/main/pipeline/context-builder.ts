@@ -1,4 +1,5 @@
 import { scrubSensitiveText as scrubContextText } from '@shared/web-safety';
+import { hasSubstantiveReflection, type ReflectionPeriodKind } from '@shared/reflection-form';
 import { parseReadingMarkdown } from '@shared/reading';
 import { MILESTONES_BLOCK_END, MILESTONES_BLOCK_START } from '@shared/constants/markers';
 import { detectAiProduct } from '@shared/constants/ai-products';
@@ -199,6 +200,7 @@ export interface BuildDailyContextInput {
   quickNotes: QuickNote[];
   roadmap: string | null;
   goals?: string | null;
+  personalReflection?: string | null;
   budgetChars?: number;
 }
 
@@ -207,7 +209,23 @@ export interface DailyContextOutput {
   collectedContext: string;
   userNotes: string;
   existingRoadmap: string;
+  personalReflection: string;
   totalItems: number;
+}
+
+export function formatPersonalReflectionContext(
+  reflection: string | null | undefined,
+  kind: ReflectionPeriodKind,
+  budget = 4_000
+): string {
+  if (!hasSubstantiveReflection(reflection, kind)) return '';
+  const periodLabel = kind === 'daily' ? '当日' : kind === 'weekly' ? '本周' : '本月';
+  const header = `### 用户已写${periodLabel}个人反思（仅供参考，严禁覆盖用户手写区）`;
+  const body = truncateText(
+    scrubContextText((reflection ?? '').trim()),
+    Math.max(0, budget - header.length - 1)
+  );
+  return body ? `${header}\n${body}` : '';
 }
 
 export function buildDailyContext(input: BuildDailyContextInput): DailyContextOutput {
@@ -259,11 +277,18 @@ export function buildDailyContext(input: BuildDailyContextInput): DailyContextOu
     'daily'
   );
 
+  const personalReflection = formatPersonalReflectionContext(
+    input.personalReflection,
+    'daily',
+    Math.min(4_000, Math.max(800, Math.floor(budget * 0.15)))
+  );
+
   return {
     weekday: getWeekdayLabel(input.targetDate),
     collectedContext,
     userNotes,
     existingRoadmap,
+    personalReflection,
     totalItems
   };
 }
@@ -278,6 +303,7 @@ export interface BuildMonthlyContextInput {
   readingMarkdown?: string;
   targetMonth: string;
   dailyEntries: DailyEntryForMonthly[];
+  currentMonthReflection?: string | null;
   previousMonthSummary: string | null;
   monthlyAppStats: AppUsageReport;
   previousMonthAppStats: AppUsageReport | null;
@@ -434,8 +460,13 @@ export function buildMonthlyContext(input: BuildMonthlyContextInput): MonthlyCon
       : `本月暂无 Daily AI 日报文档${quickNotesFooter}。`;
 
   const reflectionBlocks = sortedEntries
-    .filter((entry) => entry.userReflection.trim().length > 0)
+    .filter((entry) => hasSubstantiveReflection(entry.userReflection, 'daily'))
     .map((entry) => `#### ${entry.date} 手写反思\n${scrubContextText(entry.userReflection.trim())}`);
+  if (hasSubstantiveReflection(input.currentMonthReflection, 'monthly')) {
+    reflectionBlocks.unshift(
+      `#### ${input.targetMonth} 本月手写自评与感悟（仅供参考，严禁覆盖用户手写区）\n${scrubContextText(input.currentMonthReflection!.trim())}`
+    );
+  }
   const userReflections =
     reflectionBlocks.length > 0
       ? formatEntriesWithFairBudget(reflectionBlocks, reflectionsBudget)

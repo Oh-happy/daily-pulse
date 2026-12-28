@@ -7,6 +7,7 @@ import type {
   ChangeDataLocationInput,
   CreateQuickNoteInput,
   DailyPipelineRequest,
+  DeepLinkUiEvent,
   ImportCcSwitchProfileInput,
   JobRunRecord,
   ListJobRunsFilter,
@@ -134,7 +135,18 @@ const api: DailyPulseApi = {
       ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_CHANGE_DATA_LOCATION, input),
     resetDataLocation: (options?: ResetDataLocationOptions) =>
       ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_RESET_DATA_LOCATION, options),
-    relaunchApp: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_RELAUNCH_APP)
+    relaunchApp: () => ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_RELAUNCH_APP),
+    consumePendingDeepLinks: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.SYSTEM_CONSUME_PENDING_DEEP_LINKS),
+    onDeepLinkEvent: (listener: (event: DeepLinkUiEvent) => void) => {
+      const wrapped = (_ipcEvent: IpcRendererEvent, payload: DeepLinkUiEvent) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.SYSTEM_DEEP_LINK_EVENT, wrapped);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.SYSTEM_DEEP_LINK_EVENT, wrapped);
+      };
+    }
   },
   settings: {
     getAll: () => ipcRenderer.invoke(IPC_CHANNELS.SETTINGS_GET_ALL),

@@ -28,6 +28,8 @@ import { CloudLink, FeishuDocEditor } from '../components/FeishuDocEditor';
 import { FeishuPlansBoard, FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
 import { Generate, persistReportMode, readReportMode, ReportModePicker } from '../components/Generate';
 import { MarkdownDualEditor } from '../components/Markdown';
+import { ReflectionTriggerButton } from '../components/ReflectionModal';
+import { ReflectionArchive } from '../components/ReflectionArchive';
 const categories = {
   skill: '技能',
   delivery: '交付',
@@ -237,7 +239,7 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
     () =>
       api.markdown.onFileChanged((e) => {
         const normalized = e.relativePath.replaceAll('\\', '/');
-        if (normalized.startsWith('Daily/') || normalized.startsWith('Monthly/')) {
+        if (normalized.startsWith('Daily/') || normalized.startsWith('Weekly/') || normalized.startsWith('Monthly/')) {
           refreshFiles((v) => v + 1);
         }
       }),
@@ -320,6 +322,9 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
         </div>
           <div className="review-header-right">
             <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} />
+            {!cloud && vault.exists && (
+              <ReflectionTriggerButton kind={kind} period={period} fileVersion={fileVersion} />
+            )}
             <button
               type="button"
               className="review-chat-btn"
@@ -352,13 +357,14 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
           )}
           {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={query} /> :
           <div className="stack">
-          {hybrid && <div className="row"><small>{work ? '工作汇报仅保存在本地，不同步飞书' : '本地编辑 · 生成时同步飞书 AI 区'}</small>{!work && <CloudLink url={links?.find(x => x.periodKey === period)?.documentUrl} />}</div>}
+          {hybrid && <div className="row"><small>个人复盘同步飞书 AI 区 · 工作汇报仅保存在本地</small><CloudLink url={links?.find(x => x.periodKey === period)?.documentUrl} /></div>}
           <MarkdownDualEditor
             key={period}
             kind={kind}
             period={period}
-            workReport={work ? report : undefined}
-            meta={!work && record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
+            workReport={report}
+            activeReportMode={reportMode}
+            meta={record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
             focusQuery={query}
             focusToken={token}
             onAskAi={storageReady ? handleOpenChat : undefined}
@@ -433,12 +439,13 @@ function WeekReview({ day }: { day: string }) {
       <h2>{week} 周总结</h2>
       <ReportModePicker mode={reportMode} disabled={!available}
         select={next => { setReportMode(next); persistReportMode(next); }} />
+      {available && <ReflectionTriggerButton kind="weekly" period={week} />}
       <button type="button" onClick={() => openChat({ scene: 'weekly', key: week, title: week + ' · 周总结' })}>
         <MessageSquareText />追问 AI
       </button>
       <Generate kind="weekly" period={week} reportMode={reportMode} label={work ? workReportLabel(report) : '生成本周总结'} />
     </div>
-    <MarkdownDualEditor key={week} kind="weekly" period={week} workReport={work ? report : undefined} />
+    <MarkdownDualEditor key={week} kind="weekly" period={week} workReport={report} activeReportMode={reportMode} />
   </section> : <section><small>连接本地或混合知识库后可生成并编辑 Weekly/{week}.md 周总结。</small></section>}
   </>;
 }
@@ -586,11 +593,12 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
       </div>
     </div>
     <GrowthStats day={day} scope={scope} />
-    <Tabs items={['里程碑审核', '已采纳时间线', '未来计划路线图', '好文精读']} index={tab}
+    <Tabs items={['里程碑审核', '已采纳时间线', '未来计划路线图', '好文精读', '个人反思与感悟']} index={tab}
       set={next => { if (next !== tab && canLeave()) { setTab(next); setFocus({}); } }} />
     {tab === 0 ? <Milestones key={month + ':' + focus.focusToken} month={month} focusId={milestoneId} /> :
       tab === 3 ? (vault.exists ? <ReadingLibrary key={focus.focusToken} focusId={readingId} /> :
         <small>连接本地知识库后可查看好文精读。</small>) :
+      tab === 4 ? <ReflectionArchive day={day} scope={scope} /> :
       <>
         {tab === 1 && <Milestones />}
         {(storageMode === 'hybrid' || cloud) && <TableToolbar archive={tab === 1} />}

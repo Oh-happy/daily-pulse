@@ -1,6 +1,8 @@
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import { DEFAULT_HABITS_CONFIG, isDailyScore } from '@shared/habits';
 import { isoWeek, validWeek, weekDates, weekStart } from '@shared/iso-week';
+import { hasSubstantiveReflection } from '@shared/reflection-form';
+import { scrubSensitiveText } from '@shared/web-safety';
 import { AppError, ERROR_CODES, formatSafeError, type PipelineStage,
   type WeeklyPipelineRequest, type WeeklyPipelineResult } from '@shared/types';
 import { tasks } from '../../renderer/lib/roadmap';
@@ -39,8 +41,15 @@ export class WeeklyPipeline {
       for (const date of dates) {
         const doc = await vault.readDocument('daily', date);
         if (doc) daily.push({ date, summary: doc.aiContent.slice(0, 4000),
-          reflection: work ? undefined : doc.userContent.slice(0, 2000) });
+          reflection: !work && hasSubstantiveReflection(doc.userContent, 'daily')
+            ? scrubSensitiveText(doc.userContent.slice(0, 2000))
+            : undefined });
       }
+      const existingWeekly = work ? null : await vault.readDocument('weekly', key).catch(() => null);
+      const currentReflection =
+        existingWeekly && hasSubstantiveReflection(existingWeekly.userContent, 'weekly')
+          ? scrubSensitiveText(existingWeekly.userContent.trim().slice(0, 4000))
+          : undefined;
       const roadmap = await vault.readRawFile('Plans/roadmap.md');
       const due = tasks(roadmap?.content ?? '').filter(t => t.dueDate && dates.includes(t.dueDate))
         .map(({ displayName, dueDate, done }) => ({ displayName, dueDate, done }));
@@ -51,6 +60,7 @@ export class WeeklyPipeline {
       const usage = work ? null : appUsageRepo.report(key);
       const context = {
         week: key, dates, daily, due, notes: work ? [] : notes.slice(0, 100),
+        ...(currentReflection && { currentReflection }),
         ...(previous && { previousReview: [previous.aiContent, previous.userContent].join('\n').slice(0, 8000) }),
         scores: work ? undefined : dates.filter(d => isDailyScore(d, scores[d])).map(d => [d, scores[d]]),
         focusSeconds: usage?.apps.slice(0, 20).map(a => [a.appName, a.totalDurationSec])

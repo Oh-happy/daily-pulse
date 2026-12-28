@@ -222,7 +222,7 @@ export class MonthlyPipeline {
       const { startDate, endDate } = getMonthDateBounds(targetMonth);
       const monthNotes = this.deps.notesRepo.listByRange(startDate, endDate);
 
-      const [roadmapFile, goalsFile, milestonesFile, readingFile] = await Promise.all([
+      const [roadmapFile, goalsFile, milestonesFile, readingFile, existingMonthlyDoc] = await Promise.all([
         cloud
           ? cloud.context('plans', options.signal)
           : this.deps.vaultManager.readRawFile('Plans/roadmap.md').catch(() => null),
@@ -230,8 +230,23 @@ export class MonthlyPipeline {
         cloud
           ? cloud.context('milestones', options.signal)
           : this.deps.vaultManager.readRawFile('Growth/milestones.md').catch(() => null),
-        this.deps.vaultManager.readRawFile('Growth/reading.md').catch(() => null)
+        this.deps.vaultManager.readRawFile('Growth/reading.md').catch(() => null),
+        workReport
+          ? null
+          : cloud
+            ? cloud.readDoc('monthly', targetMonth, options.signal).catch(() => null)
+            : this.deps.vaultManager.readDocument('monthly', targetMonth).catch(() => null)
       ]);
+      const currentMonthReflection = workReport
+        ? null
+        : existingMonthlyDoc && (!('exists' in existingMonthlyDoc) || existingMonthlyDoc.exists)
+          ? [
+              existingMonthlyDoc.userContent,
+              'extraUserContent' in existingMonthlyDoc ? existingMonthlyDoc.extraUserContent : ''
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : null;
       const existingMilestones = this.deps.growthRepo.listAll();
 
       emit('building_context', '正在聚合整月反思、上月对比与成长档案...', 45, {
@@ -240,6 +255,7 @@ export class MonthlyPipeline {
       const context = buildMonthlyContext({
         targetMonth,
         dailyEntries,
+        currentMonthReflection,
         previousMonthSummary: prevMonthSummary,
         monthlyAppStats,
         previousMonthAppStats,
