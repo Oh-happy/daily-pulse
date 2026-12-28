@@ -357,8 +357,15 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
             showNotice(`开启伴读失败：${failure(error)}`, 'error', 6000);
           }
         }}>问 AI（伴读）</Action>
-        <Action disabled={!active?.url || active.loading || newTabDraft} run={capturePage}><BookOpenText />读正文入总结</Action>
-        <Action title="导入本地导出的 Markdown / PDF / Word / TXT / HTML 文档并提炼入总结" run={importDocument}><FileUp />导入文档</Action>
+        <Action
+          disabled={!active?.url || active.loading || newTabDraft}
+          title="抓取当前网页正文写入今日总结（适合短文/普通网页；超长飞书文档建议导出 MD/PDF 后用「导入文档」，更省 Token）"
+          run={capturePage}
+        ><BookOpenText />读正文入总结</Action>
+        <Action
+          title="推荐：长文档（如飞书/Notion）优先导出为 Markdown / PDF / Word 后导入，无网页噪音、内容最完整且最省 Token"
+          run={importDocument}
+        ><FileUp />导入文档</Action>
         <Action disabled={!active?.url || active.loading || newTabDraft} run={saveLink}><Save />仅存链接</Action>
         <Action
           disabled={!active?.url || active.loading || newTabDraft}
@@ -393,6 +400,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
               ))}
             </div>
             <small>最多打开 8 个标签 · 仅支持 HTTP/HTTPS · 无 Node.js / IPC 权限</small>
+            <small>💡 省 Token 建议：超长飞书 / Notion 文档建议先导出为 Markdown、PDF 或 Word，再用上方「导入文档」读取，无网页噪音且更完整</small>
           </section>
         )}
         {active?.error && <div className="notice warn browser-error">网页加载失败：{active.error}</div>}
