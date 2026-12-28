@@ -58,6 +58,17 @@ export function validateFullCaptureLength(
 export const FULL_PAGE_CAPTURE_SCRIPT = String.raw`(async (maxChars) => {
   const SKIP_SELECTOR =
     'head, script, style, noscript, template, input, textarea, select, option, button, output, nav, aside, footer, [role="navigation"], [role="banner"], [role="complementary"], [hidden], [aria-hidden="true" i]';
+  const COMMENTS = '#js_cmt_list, .discuss_list, .comment-list, [class*="comment"][class*="list"], [data-testid*="comment"]';
+  // Comment threads may live in a visible aside/footer outside the main article.
+  const COMMENT_SKIP = 'head, script, style, noscript, template, input, textarea, select, option, button, output, [hidden], [aria-hidden="true" i]';
+  const hidden = (el, style, comments) => el.matches(comments ? COMMENT_SKIP : SKIP_SELECTOR) || style.display === 'none' ||
+    style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0;
+  const visibleAncestors = (el, comments = false) => {
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      if (hidden(parent, getComputedStyle(parent), comments)) return false;
+    }
+    return true;
+  };
   const CONTENT_SELECTORS = [
     '.page-block-children',
     '.docx-page-block',
@@ -72,7 +83,7 @@ export const FULL_PAGE_CAPTURE_SCRIPT = String.raw`(async (maxChars) => {
   ];
   const ZERO_WIDTH = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
-  const extractBlocks = (rootEl, limit) => {
+  const extractBlocks = (rootEl, limit, comments = false) => {
     const blocks = [];
     let current = '';
     let total = 0;
@@ -89,12 +100,7 @@ export const FULL_PAGE_CAPTURE_SCRIPT = String.raw`(async (maxChars) => {
       let descend = true;
       if (node.nodeType === 1) {
         const style = getComputedStyle(node);
-        descend =
-          !node.matches(SKIP_SELECTOR) &&
-          style.display !== 'none' &&
-          style.visibility !== 'hidden' &&
-          style.visibility !== 'collapse' &&
-          Number(style.opacity) !== 0;
+        descend = !hidden(node, style, comments) && (comments || !node.matches(COMMENTS));
         if (descend && (node.tagName === 'BR' || style.display !== 'inline')) {
           flush();
         }
@@ -130,7 +136,7 @@ export const FULL_PAGE_CAPTURE_SCRIPT = String.raw`(async (maxChars) => {
   for (const selector of CONTENT_SELECTORS) {
     try {
       const candidate = document.querySelector(selector);
-      if (candidate && (candidate.innerText || '').trim().length >= 80) {
+      if (candidate && !candidate.closest(COMMENTS) && visibleAncestors(candidate) && (candidate.innerText || '').trim().length >= 80) {
         contentRoot = candidate;
         break;
       }
@@ -222,6 +228,23 @@ export const FULL_PAGE_CAPTURE_SCRIPT = String.raw`(async (maxChars) => {
       }
     } finally {
       scroller.scrollTop = savedTop;
+    }
+  }
+
+  if (!truncated) {
+    const divider = '--- 评论区摘录 ---';
+    let started = false;
+    for (const root of document.querySelectorAll(COMMENTS)) {
+      if (root.parentElement?.closest(COMMENTS) || !visibleAncestors(root, true)) continue;
+      const blocks = extractBlocks(root, maxChars - totalChars + 200, true)
+        .filter(block => !seenRecent.has(block) && block !== divider);
+      if (!blocks.length) continue;
+      if (!started) {
+        if (totalChars + divider.length + 1 >= maxChars) { truncated = true; break; }
+        appendBlocks([divider]);
+        started = true;
+      }
+      if (!appendBlocks(blocks)) break;
     }
   }
 

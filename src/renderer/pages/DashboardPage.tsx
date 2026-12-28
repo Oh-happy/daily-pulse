@@ -1,3 +1,9 @@
+import { DetailDialog } from '../components/DetailDialog';
+import { ScopePicker, TaskOverview, useReviewDays } from '../components/TaskOverview';
+import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
+import type { Scope } from '../lib/overview';
+import { useWorkReport } from '../components/useWorkReport';
+import { workReportLabel } from '../lib/work-report';
 import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
@@ -9,32 +15,35 @@ import {
   RefreshCw,
   X
 } from 'lucide-react';
-import { Action, api, ipc, notify, stamp, useRead, useSpace, useTick } from '../components/ui';
+import { Action, api, ipc, notify, stamp, useRead, useSpace, useTick, Usage, canLeave } from '../components/ui';
 import { Notes, useNotes } from '../components/Notes';
 import { DailyHabitsCard } from '../components/DailyHabitsCard';
-import { CategoryBreakdownBar, DailyScoreStrip, ReviewHeatmap } from '../components/InsightsWidgets';
+import { CategoryBreakdownBar, DailyScoreStrip, ReviewHeatmap, CountdownCard, TimeAwarenessCard } from '../components/InsightsWidgets';
 import { DEFAULT_HABITS_CONFIG } from '@shared/habits';
 import { CloudLink } from '../components/FeishuDocEditor';
 import { Generate, readReportMode } from '../components/Generate';
 import { Markdown } from '../components/Markdown';
 import { WeChatImportPanel } from '../components/WeChatImportPanel';
 export default function Dashboard() {
-  const { day, version, vault, storageMode, go, refresh, settings, openDaily } = useSpace();
+  const { day, version, vault, storageMode, go, refresh, settings, openDaily, openGoals } = useSpace();
+  const reportMode = storageMode === 'feishu' ? 'personal_review' : readReportMode();
+  const work = reportMode === 'work_report';
+  const report = useWorkReport('daily', day);
   const [wechatOpen, setWechatOpen] = useState(false);
   const habitsConfig = settings['habits.config'] ?? DEFAULT_HABITS_CONFIG;
   const monthPrefix = day.slice(0, 7);
-  const monthDailyFiles = useRead<{ periodKey: string }[]>(
-    () =>
-      storageMode === 'feishu' && vault.feishuReady
-        ? api.feishuWorkspace.listDocs('daily')
-        : storageMode !== 'feishu' && vault.exists
-          ? api.markdown.listFiles('daily')
-          : Promise.resolve({ ok: true as const, data: [] }),
-    [version, vault.exists, storageMode, vault.feishuReady]
-  );
-  const monthReviewDays = (monthDailyFiles ?? [])
-    .map((f) => f.periodKey)
-    .filter((d) => d.startsWith(monthPrefix + '-'));
+  const [metric, setMetric] = useState<number | null>(null);
+  const [scope, setScope] = useState<Scope>('day');
+  const reviews = useReviewDays();
+  const monthReviewDays = reviews.filter(date => date.startsWith(monthPrefix + '-'));
+  const goalsFile = useRead(() => vault.exists && storageMode !== 'feishu'
+    ? api.markdown.readRawFile('Plans/goals.md')
+    : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, storageMode]);
+  const goals = parseGoalsMarkdown(goalsFile?.content ?? '');
+  const monthGoals = goals.filter(goal => goal.targetDate?.startsWith(monthPrefix + '-') ||
+    (!goal.targetDate && goal.horizon === 'monthly'));
+  const monthlyUsage = useRead(() => scope === 'month' ? api.appTracker.getMonthlyStats(monthPrefix)
+    : Promise.resolve({ ok: true as const, data: undefined }), [scope, monthPrefix, version]);
   const tick = useTick(30000);
   const notes = useNotes(),
     sources = useRead(api.collectors.getCatalog, [version]);
@@ -52,9 +61,9 @@ export default function Dashboard() {
   useEffect(
     () =>
       api.markdown.onFileChanged((e) => {
-        if (e.relativePath.replaceAll('\\', '/') === 'Daily/' + day + '.md') refresh();
+        if (e.relativePath.replaceAll('\\', '/') === (work ? report.path : 'Daily/' + day + '.md')) refresh();
       }),
-    [day, refresh]
+    [day, refresh, work, report.path]
   );
   const git = data.find((r) => r.collectorId === 'git'),
     ai = data.find((r) => r.collectorId === 'ai_sessions');
@@ -84,6 +93,7 @@ export default function Dashboard() {
     ],
     [NotebookPen, '随手记', notes.length, notes.filter((n) => n.pinned).length + ' 条置顶']
   ] as const;
+  const detailItems = (metric === 0 ? git : ai)?.items ?? [];
   const agenda = data
     .flatMap((r) => r.items)
     .filter((i) => ['meeting', 'task'].includes(i.category));
@@ -96,8 +106,12 @@ export default function Dashboard() {
             <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
               storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? '知识库已连接' : '知识库未配置'}</em>
           </div>
-          <h1>今日概览</h1>
+          <div className="row">
+            <h1>今日概览</h1>
+            <ScopePicker scope={scope} select={next => { if (next !== 'day' || canLeave()) setScope(next); }} />
+          </div>
         </div>
+        <div style={{ display: scope === 'day' ? 'contents' : 'none' }} className="row">
         <button type="button" onClick={() => setWechatOpen(true)}>
           <MessageSquare />
           导入微信记录{wechatImports.length > 0 ? ` (${wechatImports.length})` : ''}
@@ -118,19 +132,52 @@ export default function Dashboard() {
           <RefreshCw />
           采集今日数据
         </Action>
-        <Generate reportMode={readReportMode()} kind="daily" period={day} label="生成今日日报" />
+        <Generate reportMode={reportMode} kind="daily" period={day} label={work ? workReportLabel(report) : '生成今日日报'} />
+        </div>
       </div>
+      {scope !== 'day' && <TaskOverview period={scope} reviews={reviews} />}
+      {scope === 'month' && <>
+        <div className="insights-two-col">
+          <ReviewHeatmap month={monthPrefix} reviewDays={monthReviewDays} scores={habitsConfig.scores} onSelectDay={openDaily} />
+          <CategoryBreakdownBar stats={monthlyUsage} title="本月专注时间分布" />
+        </div>
+        <section className="insight-card">
+          <b>本月目标推进 · {monthGoals.filter(g => g.status === 'completed').length}/{monthGoals.length} 已完成</b>
+          {!monthGoals.length && <small>暂无本月目标</small>}
+          {monthGoals.map(goal => <button className="goal-countdown" key={goal.id} onClick={() => openGoals?.(goal.id)}>
+            <span>{goal.title}</span><b>{computeGoalProgress(goal)}%</b>
+          </button>)}
+        </section>
+      </>}
+      <div style={{ display: scope === 'day' ? 'contents' : 'none' }}>
       <div className="metrics">
-        {cards.map(([Icon, title, value, desc]) => (
-          <section key={title}>
-            <div className="row">
+        {cards.map(([Icon, title, value, desc], index) => (
+          <button type="button" className="detail-card" key={title} aria-haspopup="dialog" onClick={() => setMetric(index)}>
+            <span className="row">
               <Icon />
               {title}
-            </div>
+            </span>
             <strong>{value}</strong>
             <small>{desc}</small>
-          </section>
+          </button>
         ))}
+      </div>
+      {metric !== null && (
+        <DetailDialog title={'今日' + cards[metric][1]} close={() => setMetric(null)}>
+          {metric === 3 ? <Notes notes={notes} /> :
+            metric === 2 ? <Usage data={usage} title="按应用统计" /> :
+            detailItems.length ? detailItems.map(item => (
+              <article className="entry" key={item.id}>
+                <small>{[stamp(item.timestamp), item.projectOrContext, item.metrics?.model].filter(Boolean).join(' · ')}</small>
+                <h3>{item.title}</h3>
+                {item.summary !== item.title && <p className="whitespace-pre-wrap">{item.summary}</p>}
+              </article>
+            )) : <small>今天暂无{cards[metric][1]}记录。</small>}
+        </DetailDialog>
+      )}
+      <div className="insights-two-col">
+        <TimeAwarenessCard />
+        <CountdownCard goals={goals} />
       </div>
       <DailyScoreStrip day={day} config={habitsConfig} onSaved={refresh} />
       <Notes notes={notes} />
@@ -165,14 +212,14 @@ export default function Dashboard() {
       <div className="cols">
         <section>
           <div className="row">
-            <h2>日报预览</h2>
+            <h2>{work ? '工作汇报版预览' : '日报预览'}</h2>
             <CloudLink url={doc?.documentUrl} />
             <button onClick={() => go(1)}>
               每日总结 <ArrowUpRight />
             </button>
           </div>
           <div className="preview">
-            {doc?.aiContent ? (
+            {work ? (report.content ? <Markdown text={report.content} /> : <small>{report.error ?? (report.content === undefined ? '正在读取…' : '还没有生成工作汇报版')}</small>) : doc?.aiContent ? (
               <Markdown text={doc.aiContent} />
             ) : (
               <small>生成日报后，在这里查看摘要。</small>
@@ -228,6 +275,7 @@ export default function Dashboard() {
           );
         })}
       </section>
+      </div>
     </>
   );
 }

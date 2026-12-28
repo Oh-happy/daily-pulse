@@ -1,3 +1,4 @@
+import { initialReflection } from '@shared/initial-reflection';
 import {
   AI_ZONE_END,
   AI_ZONE_START,
@@ -29,14 +30,7 @@ export function buildDailyTemplate(
     '---',
     '',
     USER_ZONE_START,
-    '## ✍️ 今日反思与总结',
-    '',
-    '',
-    '## 🎯 未来计划增补',
-    '',
-    '',
-    '## 🌱 个人成长感悟',
-    '',
+    initialReflection.daily,
     USER_ZONE_END,
     ''
   ].join('\n');
@@ -66,11 +60,7 @@ export function buildMonthlyTemplate(
     '---',
     '',
     USER_ZONE_START,
-    '## ✍️ 本月自评与复盘',
-    '',
-    '',
-    '## 🗺️ 下月重点计划调整',
-    '',
+    initialReflection.monthly,
     USER_ZONE_END,
     ''
   ].join('\n');

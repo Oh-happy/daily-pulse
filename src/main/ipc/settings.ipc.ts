@@ -8,7 +8,7 @@ import path from 'node:path';
 import { isSecureLink, type FeishuWorkspaceConfig } from '@shared/types';
 import { updateMobileConfig } from './mobile-bridge.ipc';
 import { DEFAULT_APP_SETTINGS, DEFAULT_FEISHU_WORKSPACE_CONFIG } from '@shared/constants/defaults';
-import { isDailyScore, normalizeDailyScores, normalizeCompletedDates, type HabitsConfig } from '@shared/habits';
+import { isDailyMood, isDailyScore, normalizeDailyScores, normalizeCompletedDates, type HabitsConfig } from '@shared/habits';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
   AppError,
@@ -678,15 +678,24 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
           });
         }
         // Older habit editors send only items. An explicit {} clears the scores.
-        const scores = rawObj.scores === undefined
-          ? deps.settingsRepo.getSection('habits.config', DEFAULT_APP_SETTINGS['habits.config']).scores ?? {}
-          : rawObj.scores;
+        const existing = deps.settingsRepo.getSection('habits.config', DEFAULT_APP_SETTINGS['habits.config']);
+        const scores = rawObj.scores === undefined ? existing.scores ?? {} : rawObj.scores;
+        const moods = rawObj.moods === undefined ? existing.moods : rawObj.moods;
+        const cleanMoods: Record<string, string> = {};
+        if (moods !== undefined) {
+          requireInput(moods && typeof moods === 'object' && !Array.isArray(moods));
+          for (const [date, mood] of Object.entries(moods)) {
+            requireInput(isDailyMood(date, mood), '请选择有效日期和预设情绪');
+            cleanMoods[date] = mood;
+          }
+        }
         requireInput(scores && typeof scores === 'object' && !Array.isArray(scores));
         for (const [date, score] of Object.entries(scores)) {
           requireInput(isDailyScore(date, score), '状态分须使用有效日期和 1–10 的整数');
         }
         return (await deps.settingsRepo.setSection('habits.config', {
           items: cleaned,
+          ...(moods !== undefined ? { moods: cleanMoods } : {}),
           scores: normalizeDailyScores(scores as Record<string, unknown>)
         })) as AppSettingsMap[K];
       }

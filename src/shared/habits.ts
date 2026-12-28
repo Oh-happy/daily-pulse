@@ -10,6 +10,7 @@ export interface HabitsConfig {
   items: DailyHabitItem[];
   /** 每日状态分（YYYY-MM-DD -> 1..10） */
   scores?: Record<string, number>;
+  moods?: Record<string, string>;
 }
 
 export const DEFAULT_HABITS_CONFIG: HabitsConfig = {
@@ -61,11 +62,25 @@ export function toggleHabitDate(habit: DailyHabitItem, date: string): DailyHabit
   return { ...habit, completedDates: nextDates };
 }
 
-export function isDailyScore(date: string, value: unknown): value is number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) return false;
+function validDay(date: string) {
   if (!DATE_RE.test(date)) return false;
   const time = Date.parse(date + 'T00:00:00Z');
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+
+export function isDailyScore(date: string, value: unknown): value is number {
+  return validDay(date) && typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 10;
+}
+
+export const MOODS = ['舒服', '忙碌', '燃尽', '坐牢'] as const;
+
+export function isDailyMood(date: string, value: unknown): value is string {
+  return validDay(date) && MOODS.some(mood => mood === value);
+}
+
+export function formatMoodContext(moods: HabitsConfig['moods'], day: string) {
+  const mood = moods?.[day];
+  return isDailyMood(day, mood) ? '今日自评情绪：' + mood : '';
 }
 
 export function normalizeDailyScores(

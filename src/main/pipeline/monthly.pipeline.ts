@@ -109,6 +109,10 @@ export class MonthlyPipeline {
     const mode =
       this.deps.settingsRepo?.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
         ?.storageMode ?? 'local';
+    const workReport = options.reportMode === 'work_report';
+    if (workReport && mode === 'feishu') {
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '工作汇报版需独立本地文件，请切换至本地或混合模式。飞书主文档不会被修改。');
+    }
     const cloud = mode === 'feishu' ? requireWorkspace(this.deps.feishuWorkspace) : undefined;
     if (cloud) {
       await cloud.requireReady();
@@ -233,7 +237,6 @@ export class MonthlyPipeline {
       emit('building_context', '正在聚合整月反思、上月对比与成长档案...', 45, {
         detail: `已读取 ${dailyEntries.length} 天日报 · 已有 ${existingMilestones.length} 条里程碑`
       });
-      const workReport = options.reportMode === 'work_report';
       const context = buildMonthlyContext({
         targetMonth,
         dailyEntries,
@@ -302,6 +305,33 @@ export class MonthlyPipeline {
 
       const extracted = extractMilestonesFromOutput(generated.content);
 
+      const generatedAt = new Date().toISOString();
+      const aiRouting = {
+        primaryProvider: generated.primaryProvider ?? generated.provider,
+        primaryModel: generated.primaryModel ?? generated.model,
+        providerUsed: generated.provider,
+        modelUsed: generated.model,
+        fallbackUsed: Boolean(generated.fallbackUsed),
+        fallbackReason: generated.fallbackReason,
+        ...(generated.primaryProfileId ? { primaryProfileId: generated.primaryProfileId } : {}),
+        ...(generated.primaryProfileName
+          ? { primaryProfileName: generated.primaryProfileName }
+          : {}),
+        ...(generated.profileIdUsed ? { profileIdUsed: generated.profileIdUsed } : {}),
+        ...(generated.profileNameUsed ? { profileNameUsed: generated.profileNameUsed } : {})
+      };
+      if (workReport) {
+        emit('writing', '正在写入本地工作汇报版...', 85);
+        const file = await this.deps.vaultManager.writeWorkReport('monthly', targetMonth, extracted.cleanMarkdown);
+        emit('completed', `${targetMonth} 工作汇报版已生成`, 100);
+        return {
+          targetMonth, ...file, ...aiRouting, generatedAt, storageMode: mode,
+          dailyCountIncluded: dailyEntries.length,
+          hasPreviousMonthComparison: Boolean(prevMonthSummary?.trim()),
+          candidateMilestonesCount: 0,
+        };
+      }
+
       emit('writing', '正在写入月度成长总结并沉淀候选里程碑...', 85);
       const writeRes = await writeSummary(
         mode,
@@ -319,21 +349,6 @@ export class MonthlyPipeline {
         extracted.milestones
       );
 
-      const generatedAt = new Date().toISOString();
-      const aiRouting = {
-        primaryProvider: generated.primaryProvider ?? generated.provider,
-        primaryModel: generated.primaryModel ?? generated.model,
-        providerUsed: generated.provider,
-        modelUsed: generated.model,
-        fallbackUsed: Boolean(generated.fallbackUsed),
-        fallbackReason: generated.fallbackReason,
-        ...(generated.primaryProfileId ? { primaryProfileId: generated.primaryProfileId } : {}),
-        ...(generated.primaryProfileName
-          ? { primaryProfileName: generated.primaryProfileName }
-          : {}),
-        ...(generated.profileIdUsed ? { profileIdUsed: generated.profileIdUsed } : {}),
-        ...(generated.profileNameUsed ? { profileNameUsed: generated.profileNameUsed } : {})
-      };
       await this.deps.summaryRepo.upsert({
         kind: 'monthly',
         periodKey: targetMonth,

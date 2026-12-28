@@ -150,7 +150,7 @@ function Generation({ kind, period, label, reportMode }: Props) {
           : await ipc(api.pipeline.generateMonthly({ targetMonth: period, reportMode }));
       if (!mounted.current || id !== request.current) return;
       const errors = (result.externalPushResults ?? []).filter((r) => !r.ok);
-      const success = (kind === 'daily' ? '日报已生成' : '月度复盘已生成') +
+      const success = (reportMode === 'work_report' ? '工作汇报版已生成' : kind === 'daily' ? '日报已生成' : '月度复盘已生成') +
         (result.feishuSyncWarning ? '，飞书同步失败 · ' + result.feishuSyncWarning : '');
       finish('completed', success);
       notify(

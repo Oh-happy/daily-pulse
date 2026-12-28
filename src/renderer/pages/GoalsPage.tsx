@@ -1,3 +1,4 @@
+import { TaskOverview, useReviewDays } from '../components/TaskOverview';
 import { scrubSensitiveText } from '@shared/web-safety';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -15,7 +16,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { api, failure, ipc, notify, report, useSpace } from '../components/ui';
+import { api, Tabs, canLeave, failure, ipc, notify, report, useSpace } from '../components/ui';
 import { joinVaultPath } from '../lib/editor-state';
 import {
   GOAL_HORIZON_HEADINGS,
@@ -534,6 +535,10 @@ export default function GoalsPage({
   focusToken?: number;
 } = {}) {
   const { vault, version, refresh, choose } = useSpace();
+  const [tab, setTab] = useState(0);
+  const reviews = useReviewDays();
+  const tabs = <Tabs items={['长期目标', '任务全景']} index={tab}
+    set={next => { if (next !== tab && canLeave()) setTab(next); }} />;
   const [goals, setGoals] = useState<GoalItem[]>([]);
   const [fileSha, setFileSha] = useState<string | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
@@ -643,6 +648,7 @@ export default function GoalsPage({
 
   useEffect(() => {
     if (!focusGoalId || focusTokenRef.current === focusToken) return;
+    if (tab) { setTab(0); return; }
     if (filter !== 'all') { setFilter('all'); return; }
     if (!loaded || !goals.some(g => g.id === focusGoalId)) return;
     const target = document.querySelector('[data-goal-id="' + CSS.escape(focusGoalId) + '"]');
@@ -655,7 +661,7 @@ export default function GoalsPage({
       setHighlightId(null);
       highlightTimerRef.current = null;
     }, 6000);
-  }, [focusGoalId, focusToken, filter, loaded, goals]);
+  }, [focusGoalId, focusToken, filter, loaded, goals, tab]);
 
   useEffect(
     () => () => {
@@ -856,9 +862,10 @@ export default function GoalsPage({
     void saveGoals(nextGoals);
   }
 
+  if (tab) return <>{tabs}<TaskOverview reviews={reviews} /></>;
   if (!vault.exists) {
     return (
-      <section className="goal-empty">
+      <>{tabs}<section className="goal-empty">
         <div className="row" style={{ justifyContent: 'center' }}>
           <Target />
           <h2>连接知识库以管理长期目标与计划</h2>
@@ -871,7 +878,7 @@ export default function GoalsPage({
             选择知识库
           </button>
         </div>
-      </section>
+      </section></>
     );
   }
 
@@ -880,6 +887,7 @@ export default function GoalsPage({
 
   return (
     <div className="stack" data-dirty={hasStepsDraft || busy}>
+      {tabs}
       <div className="row">
         <div className="grow">
           <small>{GOALS_RELATIVE_PATH}</small>

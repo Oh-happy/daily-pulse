@@ -35,8 +35,8 @@ const remote = {
   created: true,
   revisionId: 3
 };
-async function setup(mode: 'feishu' | 'hybrid', failure?: string) {
-  const vaultPath = mode === 'hybrid' ? fs.mkdtempSync(path.join(os.tmpdir(), 'dp-hybrid-')) : null;
+async function setup(mode: 'feishu' | 'hybrid' | 'local', failure?: string) {
+  const vaultPath = mode !== 'feishu' ? fs.mkdtempSync(path.join(os.tmpdir(), 'dp-hybrid-')) : null;
   const db = await DailyPulseDatabase.open({ filePath: ':memory:' });
   cleanup.push(async () => {
     await db.close();
@@ -208,8 +208,9 @@ it('rejects a racing first milestone creation without accepting the milestone', 
 
 it.each([undefined, 'personal_review', 'work_report'] as const)(
   'sends mode-specific daily and monthly prompts for %s', async (reportMode) => {
-    const f = await setup('feishu');
-    await f.settingsRepo.setSection('habits.config', { items: [], scores: { [targetDate]: 9 } });
+    const f = await setup(reportMode === 'work_report' ? 'hybrid' : 'feishu');
+    if (reportMode === 'work_report') await f.vaultManager.writeAiZone('daily', targetDate, 'summary-daily');
+    await f.settingsRepo.setSection('habits.config', { items: [], scores: { [targetDate]: 9 }, moods: { [targetDate]: '忙碌' } });
     await f.daily.run({ targetDate, skipCollect: true, reportMode });
     await f.monthly.run({ targetMonth, reportMode });
     expect(f.prompts).toHaveLength(2);
@@ -226,12 +227,71 @@ it.each([undefined, 'personal_review', 'work_report'] as const)(
     }
     if (reportMode !== 'work_report') {
       expect(f.prompts[0]).toContain('状态评分：9/10');
+      expect(f.prompts[0]).toContain('今日自评情绪：忙碌');
       expect(f.prompts[1]).toContain('平均状态分：9.0/10');
     } else {
       expect(f.prompts[0]).toContain('明日重点');
+      expect(f.prompts[0]).not.toContain('忙碌');
       expect(f.prompts[1]).toContain('下月规划');
       expect(f.prompts[1]).toContain('summary-daily');
       expect(f.prompts[1]).toContain(MILESTONES_BLOCK_START);
     }
   }
 );
+
+it('rejects work reports in Feishu-only mode before generation or remote writes', async () => {
+  const f = await setup('feishu');
+  await expect(f.daily.run({ targetDate, reportMode: 'work_report' })).rejects.toThrow('本地或混合');
+  await expect(f.monthly.run({ targetMonth, reportMode: 'work_report' })).rejects.toThrow('本地或混合');
+  expect(f.prompts).toHaveLength(0);
+  expect(f.workspace.requireReady).not.toHaveBeenCalled();
+  expect(f.workspace.writeDailyAiZone).not.toHaveBeenCalled();
+  expect(f.workspace.writeMonthlyAiZone).not.toHaveBeenCalled();
+});
+
+it.each(['local', 'hybrid'] as const)('keeps both report versions independent in %s', async mode => {
+  const f = await setup(mode);
+  const vault = f.vaultManager;
+  let body = 'report only';
+  vi.spyOn(f.aiRouter, 'generate').mockImplementation(async () => ({
+    provider: 'magpie', model: 'mock', content: body
+  }));
+  for (const kind of ['daily', 'monthly'] as const) {
+    const daily = kind === 'daily';
+    const period = daily ? targetDate : targetMonth;
+    const reportPath = (daily ? 'Daily/' : 'Monthly/') + period + '.report.md';
+    const run = (reportMode?: 'work_report') => daily
+      ? f.daily.run({ targetDate, skipCollect: true, reportMode })
+      : f.monthly.run({ targetMonth, reportMode });
+    const sync = daily ? f.workspace.writeDailyAiZone : f.workspace.writeMonthlyAiZone;
+    body = 'report only';
+    const result = await run('work_report');
+    expect(result.relativePath).toBe(reportPath);
+    expect(fs.readFileSync(result.filePath, 'utf8')).toBe(body);
+    expect(await vault.readDocument(kind, period)).toBeNull();
+    expect(await vault.listDocuments(kind)).toEqual([]);
+    expect(sync).not.toHaveBeenCalled();
+    body = 'personal 1';
+    await run();
+    await vault.writeUserZone(kind, period, 'private draft');
+    const before = await vault.readDocument(kind, period);
+    const record = f.summaryRepo.getByKey(kind, period);
+    const pushes = f.fetch.mock.calls.length;
+    body = 'report 2';
+    if (!daily) body += '\n' + MILESTONES_BLOCK_START + '\n[]\n' + MILESTONES_BLOCK_END;
+    await run('work_report');
+    expect((await vault.readRawFile(reportPath))?.content).toBe('report 2');
+    expect((await vault.readDocument(kind, period))?.raw).toBe(before?.raw);
+    expect(f.summaryRepo.getByKey(kind, period)).toEqual(record);
+    expect(f.fetch.mock.calls).toHaveLength(pushes);
+    expect(sync).toHaveBeenCalledTimes(mode === 'hybrid' ? 1 : 0);
+    body = 'personal 2';
+    await run();
+    expect((await vault.readRawFile(reportPath))?.content).toBe('report 2');
+    expect(await vault.readDocument(kind, period)).toMatchObject({
+      aiContent: 'personal 2', userContent: 'private draft'
+    });
+    expect((await vault.listDocuments(kind)).map(f => f.periodKey)).toEqual([period]);
+    expect(sync).toHaveBeenCalledTimes(mode === 'hybrid' ? 2 : 0);
+  }
+});

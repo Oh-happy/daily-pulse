@@ -1,3 +1,5 @@
+import { initialReflection } from '@shared/initial-reflection';
+import { reportView, type WorkReport } from '../lib/work-report';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Copy, LockKeyhole, Trash2 } from 'lucide-react';
 import type { MarkdownDocKind } from '@shared/types';
@@ -510,7 +512,9 @@ export function MarkdownDualEditor({
   focusQuery,
   focusToken,
   renderTasks,
+  confirmedTasksOnly = false,
   onAskAi,
+  workReport,
   emptyAction
 }: {
   kind: MarkdownDocKind;
@@ -518,9 +522,11 @@ export function MarkdownDualEditor({
   meta?: string;
   focusQuery?: string;
   focusToken?: number;
-  renderTasks?: (value: string, save: (text: string) => Promise<boolean>) => ReactNode;
+  confirmedTasksOnly?: boolean;
+  renderTasks?: (value: string, save: (text: string) => Promise<boolean>, locked: boolean) => ReactNode;
   onAskAi?: () => void;
-  emptyAction?: ReactNode;
+  workReport?: WorkReport;
+  emptyAction?: (label: string) => ReactNode;
 }) {
   const { vault, storageMode, version, refresh } = useSpace();
   const dual = kind === 'daily' || kind === 'monthly';
@@ -530,7 +536,8 @@ export function MarkdownDualEditor({
     roadmap: 'Plans/roadmap.md',
     milestones: 'Growth/milestones.md'
   }[kind];
-  const full = joinVaultPath(vault.vaultPath, path);
+  const displayPath = workReport?.path ?? path;
+  const full = joinVaultPath(vault.vaultPath, displayPath);
   const [draft, setDraft] = useState<EditorDraft>(),
     [loadError, setLoadError] = useState(''),
     [busy, lock] = useState(false),
@@ -574,11 +581,7 @@ export function MarkdownDualEditor({
       return {
         sha: d?.sha256,
         raw: d?.raw,
-        body:
-          d?.userContent ??
-          (kind === 'daily'
-            ? '## 今日反思\n\n## 未来计划增补\n\n## 个人成长感悟\n'
-            : '## 本月复盘\n\n## 下月计划\n'),
+        body: d?.userContent ?? initialReflection[kind],
         ai: d?.aiContent ?? ''
       };
     }
@@ -642,7 +645,8 @@ export function MarkdownDualEditor({
     seq.current++;
     let saved = false;
     if (storageMode === 'hybrid' && kind === 'roadmap') text = ensurePlanIds(text);
-    const optimistic = { ...currentDraft, text };
+    // Overview checkboxes and counters reflect only the last confirmed file.
+    const optimistic = confirmedTasksOnly ? currentDraft : { ...currentDraft, text };
     draftRef.current = optimistic;
     if (mounted.current) setDraft(optimistic);
     try {
@@ -661,7 +665,7 @@ export function MarkdownDualEditor({
       return true;
     } catch (e) {
       if (e instanceof IpcClientError && e.code === 'MARKDOWN_CONFLICT') {
-        const conflicted = applySaveConflict(currentDraft, text);
+        const conflicted = applySaveConflict(currentDraft, optimistic.text);
         draftRef.current = conflicted;
         if (mounted.current) setDraft(conflicted);
       } else {
@@ -688,6 +692,9 @@ export function MarkdownDualEditor({
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, [path, kind, period]);
+
+  const view = dual ? reportView(kind, draft?.base.ai ?? '', workReport) : undefined;
+  const aiContent = view?.content ?? '';
 
   // 从全局搜索跳转而来时：自动预览 Markdown 并统计/滚动到第一个关键词命中。
   useEffect(() => {
@@ -725,7 +732,7 @@ export function MarkdownDualEditor({
     }
     if (total === 0) {
       // Frontmatter, link destinations and other hidden Markdown syntax have no preview node.
-      const snippet = buildSnippet(sourceText.current, tokenizeQuery(q));
+      const snippet = buildSnippet(workReport ? aiContent : sourceText.current, tokenizeQuery(q));
       setSourceMatch(snippet.highlights.length ? snippet.text : undefined);
       setQueryHit(null);
       return;
@@ -734,9 +741,8 @@ export function MarkdownDualEditor({
     setQueryHit({ index: 1, total, label });
     const target = root.querySelector('mark.search-match');
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [focusQuery, focusToken, draft?.text, draft?.base.ai, preview, raw, showAi, showPersonal]);
+  }, [focusQuery, focusToken, draft?.text, aiContent, preview, raw, showAi, showPersonal]);
 
-  const aiContent = draft?.base.ai ?? '';
   const suggestedActions = useMemo(
     () => (dual && kind === 'daily' ? extractSuggestedActions(aiContent) : []),
     [dual, kind, aiContent]
@@ -756,7 +762,7 @@ export function MarkdownDualEditor({
   }
 
   const { text, base, conflict } = draft;
-  const canOpen = vault.exists && !!full && !!base.sha;
+  const canOpen = vault.exists && !!full && (workReport ? !!aiContent : !!base.sha);
   return (
     <div className="stack" data-dirty={dirty || conflict} ref={rootRef}>
       {focusQuery?.trim() && sourceMatch && !queryHit && (
@@ -820,7 +826,7 @@ export function MarkdownDualEditor({
           <small className="editorial-path">{path}</small>
         )}
         <div className="editorial-bar-right">
-          {dual && <small className="editorial-path">{path}</small>}
+          {dual && <small className="editorial-path">{displayPath}</small>}
           <Action className="editorial-mini-btn" disabled={!canOpen} run={() => ipc(api.system.openPath(full))}>
             系统打开
           </Action>
@@ -858,8 +864,8 @@ export function MarkdownDualEditor({
               <Action run={() => load(true)}>放弃修改并重新读取</Action>
             </div>
           )}
-          <fieldset disabled={busy || dirty || conflict}>
-            {renderTasks(text, (s) => save(s))}
+          <fieldset disabled={!confirmedTasksOnly && (busy || dirty || conflict)}>
+            {renderTasks(text, (s) => save(s), busy || dirty || conflict)}
           </fieldset>
         </>
       )}
@@ -879,7 +885,7 @@ export function MarkdownDualEditor({
             <div className="editorial-ai-pane">
               <div className="editorial-pane-head">
                 <div className="editorial-pane-title">
-                  <h2>AI 复盘简报</h2>
+                  <h2>{workReport ? '工作汇报版' : '个人复盘版'}</h2>
                   {meta && <small>{meta}</small>}
                 </div>
                 <div className="editorial-pane-tools">
@@ -888,27 +894,31 @@ export function MarkdownDualEditor({
                       追问 AI
                     </button>
                   )}
-                  {base.ai && (
+                  {aiContent && (
                     <button type="button" className="editorial-mini-btn" onClick={() => toggle(!raw)}>
                       {raw ? '预览' : '源码'}
                     </button>
                   )}
-                  {base.ai && <CopyText text={base.ai} label="复制" />}
+                  {aiContent && <CopyText text={aiContent} label="复制" />}
                 </div>
               </div>
-              {base.ai ? (
+              {workReport?.error ? (
+                <small role="alert">{workReport.error}</small>
+              ) : workReport && workReport.content === undefined ? (
+                <small>正在读取工作汇报版…</small>
+              ) : aiContent.trim() ? (
                 raw ? (
-                  <pre>{base.ai}</pre>
+                  <pre>{aiContent}</pre>
                 ) : (
                   <div className="editorial-prose">
-                    <Markdown text={base.ai} focusQuery={focusQuery} />
+                    <Markdown text={aiContent} focusQuery={focusQuery} />
                   </div>
                 )
               ) : (
                 <div className="editorial-empty">
-                  <h3>{kind === 'monthly' ? '本月还没有生成月度大总结' : '今天还没有生成复盘简报'}</h3>
-                  <p>生成仅更新左侧 AI 简报区，右侧个人手写反思 100% 独立保留。</p>
-                  {emptyAction}
+                  <h3>{view?.emptyTitle}</h3>
+                  <p>{workReport ? '汇报单独保存，个人复盘和手写反思保持不变。' : '生成仅更新左侧 AI 简报区，右侧个人手写反思独立保留。'}</p>
+                  {view && emptyAction?.(view.emptyAction)}
                 </div>
               )}
               {dual && kind === 'daily' && suggestedActions.length > 0 && (
@@ -959,6 +969,12 @@ export function MarkdownDualEditor({
                     onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
                   >
                     ＋ 插入待办
+                  </button>
+                )}
+                {kind === 'daily' && !preview && (
+                  <button type="button" className="editorial-mini-btn" disabled={busy}
+                    onClick={() => updateDraftText(prev => prev + '\n\n## 核心复盘\n\n### 今天最重要的一件事是什么？\n\n### 最大情绪波动发生在什么时候？\n\n### 今天最关键的产出是什么？\n\n### 明日锚定哪一件事？\n\n')}>
+                    ✨ 核心复盘模板
                   </button>
                 )}
                 {dual && (

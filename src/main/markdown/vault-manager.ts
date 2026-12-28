@@ -1,3 +1,4 @@
+import { workReportPath } from '@shared/work-report';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -529,6 +530,14 @@ export class VaultManager {
         sha256
       };
     });
+  }
+
+  async writeWorkReport(kind: 'daily' | 'monthly', periodKey: string, content: string) {
+    this.getRelativePath(kind, periodKey); // Validate the period before constructing the sibling path.
+    const relativePath = workReportPath(kind, periodKey);
+    const filePath = this.resolveSafePath(relativePath);
+    await this.writeRawFile(relativePath, content);
+    return { relativePath, filePath };
   }
 
   async writeUserZone(

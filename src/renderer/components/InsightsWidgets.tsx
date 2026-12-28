@@ -1,8 +1,11 @@
+import { dayNumber, timePeriods } from '../lib/overview';
+import type { GoalItem } from '../lib/goals';
+import { validDate } from '../lib/roadmap';
 import { useMemo, useState } from 'react';
 import { Activity, CalendarDays, Flame } from 'lucide-react';
-import { DEFAULT_HABITS_CONFIG, isDailyScore, type HabitsConfig } from '@shared/habits';
+import { MOODS, isDailyScore, type HabitsConfig } from '@shared/habits';
 import type { AppUsageReport } from '@shared/types';
-import { api, ipc, notify, report, useSpace } from './ui';
+import { api, ipc, notify, report, useSpace, useTick } from './ui';
 
 function scoreLabel(score: number | undefined): string {
   if (!score) return '轻点记录今日状态';
@@ -26,23 +29,22 @@ export function DailyScoreStrip({
   const value = config.scores?.[day];
   const current = isDailyScore(day, value) ? value : undefined;
 
-  async function pick(score: number) {
+  async function pick(value: number | string) {
     if (saving) return;
     setSaving(true);
     try {
-      const nextScores = { ...(config.scores ?? {}) };
-      if (nextScores[day] === score) {
-        delete nextScores[day];
+      const scores = { ...config.scores };
+      const moods = { ...config.moods };
+      if (typeof value === 'number') {
+        if (scores[day] === value) delete scores[day];
+        else scores[day] = value;
       } else {
-        nextScores[day] = score;
+        if (moods[day] === value) delete moods[day];
+        else moods[day] = value;
       }
-      const next: HabitsConfig = {
-        items: config.items ?? DEFAULT_HABITS_CONFIG.items,
-        scores: nextScores
-      };
-      const saved = await ipc(api.settings.updateSection('habits.config', next));
-      onSaved(saved);
-      notify(nextScores[day] ? `今日状态分已记为 ${score}/10` : '已清除今日状态分');
+      const next = typeof value === 'number' ? { items: config.items, scores } : { items: config.items, moods };
+      onSaved(await ipc(api.settings.updateSection('habits.config', next)));
+      notify(typeof value === 'number' ? '状态分已更新' : '情绪已更新');
     } catch (error) {
       report(error);
     } finally {
@@ -72,6 +74,13 @@ export function DailyScoreStrip({
           >
             {n}
           </button>
+        ))}
+      </div>
+      <div className="row mood-options" role="group" aria-label="今日情绪">
+        <small>今日情绪</small>
+        {MOODS.map(mood => (
+          <button key={mood} type="button" disabled={saving} aria-pressed={config.moods?.[day] === mood}
+            onClick={() => void pick(mood)}>{mood}</button>
         ))}
       </div>
     </div>
@@ -266,5 +275,57 @@ export function CategoryBreakdownBar({
         ))}
       </div>
     </div>
+  );
+}
+
+export function TimeAwarenessCard() {
+  const now = new Date(useTick(1000));
+  const periods = timePeriods(now);
+  return (
+    <section className="insight-card">
+      <div className="insight-card-head">
+        <b>时间进度</b>
+        <time className="overview-clock">{now.toLocaleTimeString('zh-CN', { hour12: false })}</time>
+      </div>
+      <div className="time-awareness">
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          {periods.map(({ title, color, fraction }, i) => (
+            <g key={title} fill="none" strokeWidth="7" transform="rotate(-90 60 60)">
+              <circle cx="60" cy="60" r={54-i*12} stroke="var(--line)" />
+              <circle cx="60" cy="60" r={54-i*12} stroke={color} pathLength="100"
+                strokeDasharray={fraction*100 + ' 100'} strokeLinecap="round" />
+            </g>
+          ))}
+        </svg>
+        <div>
+          {periods.map(({ title, color, fraction, remaining }) => (
+            <div key={title} className="time-scale">
+              <div><b>{title} {(fraction*100).toFixed(1)}%</b><small>余 {remaining}</small></div>
+              <div><i style={{ background: color, width: fraction*100 + '%' }} /></div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function CountdownCard({ goals }: { goals: GoalItem[] }) {
+  const { day, openGoals } = useSpace();
+  const rows = goals.flatMap(goal =>
+    goal.status === 'active' && goal.targetDate && validDate(goal.targetDate)
+      ? [{ goal, days: dayNumber(goal.targetDate) - dayNumber(day) }] : []
+  ).sort((a,b) => a.days - b.days);
+  return (
+    <section className="insight-card">
+      <b>目标倒计时</b>
+      {!rows.length && <small>给进行中的目标设置截止日期，即可在这里查看倒计时。</small>}
+      {rows.map(({ goal, days }) => (
+        <button key={goal.id} className="goal-countdown" onClick={() => openGoals?.(goal.id)}>
+          <span>{goal.title}<small>{goal.targetDate}</small></span>
+          <b data-soon={days <= 3}>{days < 0 ? '逾期 ' + -days + ' 天' : days ? '剩 ' + days + ' 天' : '今天到期'}</b>
+        </button>
+      ))}
+    </section>
   );
 }

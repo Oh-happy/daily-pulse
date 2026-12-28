@@ -15,7 +15,7 @@ it('shows ten options with no selection for missing or invalid scores', () => {
   for (const value of [undefined, 0, 11, 1, 10]) {
     const config = { items: [], scores: value === undefined ? undefined : { [day]: value } };
     const html = renderToStaticMarkup(React.createElement(DailyScoreStrip, { day, config }));
-    expect(html.match(/<button/g)).toHaveLength(10);
+    expect(html.match(/class="score-pill/g)).toHaveLength(10);
     expect(html.includes('aria-pressed="true"')).toBe(value === 1 || value === 10);
   }
 });

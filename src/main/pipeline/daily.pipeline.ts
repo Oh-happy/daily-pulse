@@ -4,7 +4,7 @@ import {
   type FeishuWorkspaceService
 } from '../feishu/workspace.service';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
-import { DEFAULT_HABITS_CONFIG, formatDailyScoreContext, formatHabitsContext } from '@shared/habits';
+import { DEFAULT_HABITS_CONFIG, formatDailyScoreContext, formatMoodContext, formatHabitsContext } from '@shared/habits';
 import {
   AppError,
   ERROR_CODES,
@@ -72,6 +72,10 @@ export class DailyPipeline {
     const mode =
       this.deps.settingsRepo?.getSection('vault.config', DEFAULT_APP_SETTINGS['vault.config'])
         ?.storageMode ?? 'local';
+    const workReport = options.reportMode === 'work_report';
+    if (workReport && mode === 'feishu') {
+      throw new AppError(ERROR_CODES.INVALID_INPUT, '工作汇报版需独立本地文件，请切换至本地或混合模式。飞书主文档不会被修改。');
+    }
     const cloud = mode === 'feishu' ? requireWorkspace(this.deps.feishuWorkspace) : undefined;
     if (cloud) {
       await cloud.requireReady();
@@ -156,7 +160,6 @@ export class DailyPipeline {
         cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
       ]);
       const quickNotes = this.deps.notesRepo.listByDate(targetDate);
-      const workReport = options.reportMode === 'work_report';
       const habits = workReport ? undefined : this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG);
       const scoreText = formatDailyScoreContext(habits?.scores, targetDate);
       const context = buildDailyContext({
@@ -193,7 +196,7 @@ export class DailyPipeline {
       const generated = await this.deps.aiRouter.generate({
         systemPrompt:
           `你是 DailyPulse 的日报助手。严格依据事实，不编造指标。只输出结构化中文 Markdown 正文，不重复日期 H1 标题，不输出任何 DAILYPULSE 注释标记。${modeDirective}`,
-        userPrompt: [userPrompt, habits && formatHabitsContext(habits.items, targetDate), scoreText]
+        userPrompt: [userPrompt, habits && formatHabitsContext(habits.items, targetDate), scoreText, formatMoodContext(habits?.moods, targetDate)]
           .filter(Boolean).join('\n\n'),
         signal: options.signal,
         onProgress: (ai) => {
@@ -207,17 +210,6 @@ export class DailyPipeline {
         }
       });
       options.signal?.throwIfAborted();
-
-      emit('writing', '正在以双区保护模式写入日报...', 82);
-      const writeRes = await writeSummary(
-        mode,
-        this.deps.vaultManager,
-        this.deps.feishuWorkspace,
-        'daily',
-        targetDate,
-        generated.content,
-        options.signal
-      );
 
       const collectorStats: Record<string, { status: string; itemCount: number }> = {};
       for (const snap of snapshots) {
@@ -242,6 +234,27 @@ export class DailyPipeline {
         ...(generated.profileIdUsed ? { profileIdUsed: generated.profileIdUsed } : {}),
         ...(generated.profileNameUsed ? { profileNameUsed: generated.profileNameUsed } : {})
       };
+      if (workReport) {
+        emit('writing', '正在写入本地工作汇报版...', 85);
+        const file = await this.deps.vaultManager.writeWorkReport('daily', targetDate, generated.content);
+        emit('completed', `${targetDate} 工作汇报版已生成`, 100);
+        return {
+          targetDate, ...file, ...aiRouting, generatedAt, storageMode: mode,
+          collectorStats, externalPushResults: [],
+        };
+      }
+
+      emit('writing', '正在以双区保护模式写入日报...', 82);
+      const writeRes = await writeSummary(
+        mode,
+        this.deps.vaultManager,
+        this.deps.feishuWorkspace,
+        'daily',
+        targetDate,
+        generated.content,
+        options.signal
+      );
+
       await this.deps.summaryRepo.upsert({
         kind: 'daily',
         periodKey: targetDate,

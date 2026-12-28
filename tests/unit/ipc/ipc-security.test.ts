@@ -1092,6 +1092,13 @@ describe('report input validation', () => {
       expect(await save({ items: [{}], scores: {} })).toMatchObject({ ok: false });
       expect(await save({ items: [] })).toEqual({ ok: true, data: { items: [], scores } });
       expect(await save({ items: [], scores: {} })).toEqual({ ok: true, data: { items: [], scores: {} } });
+      const moods = { '2024-02-29': '舒服' };
+      expect(await save({ items: [], moods, scores })).toMatchObject({ ok: true, data: { moods, scores } });
+      for (const bad of [null, [], { bad: '忙碌' }, { '2023-02-29': '燃尽' }, { '2024-02-29': '自定义' }, { '2024-02-29': 1 }]) {
+        expect(await save({ items: [], moods: bad })).toMatchObject({ ok: false });
+      }
+      expect(await save({ items: [] })).toMatchObject({ ok: true, data: { moods, scores } });
+      expect(await save({ items: [], moods: {} })).toEqual({ ok: true, data: { items: [], scores, moods: {} } });
     } finally {
       await db.close();
     }

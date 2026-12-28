@@ -1,3 +1,5 @@
+import { useWorkReport } from '../components/useWorkReport';
+import { workReportLabel } from '../lib/work-report';
 import { ReadingLibrary } from '../components/ReadingLibrary';
 import { CategoryBreakdownBar, ReviewHeatmap } from '../components/InsightsWidgets';
 import { useState, useEffect, useRef } from 'react';
@@ -186,7 +188,9 @@ function Review({
     query: focusQuery, section: focusSection, token: focusToken
   });
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [reportMode, setReportMode] = useState<ReportMode>(readReportMode);
+  const [selectedMode, setReportMode] = useState<ReportMode>(readReportMode);
+  const reportMode = cloud ? 'personal_review' : selectedMode;
+  const work = reportMode === 'work_report';
   function updateReportMode(next: ReportMode) {
     setReportMode(next);
     try {
@@ -220,6 +224,7 @@ function Review({
   const milestoneId = focus.section?.startsWith('milestone:') ? focus.section.slice(10) : undefined;
   const kind = monthly ? 'monthly' : 'daily';
   const [fileVersion, refreshFiles] = useState(0);
+  const report = useWorkReport(kind, period, fileVersion);
   const links = useRead(() => hybrid ? api.feishuWorkspace.listDocs(kind) :
     Promise.resolve({ ok: true as const, data: [] }), [version, kind, hybrid]);
   const dailyFiles = useRead<{ periodKey: string }[]>(
@@ -268,6 +273,7 @@ function Review({
       <div className="review-header">
         <div className="review-header-left">
           <h1>{monthly ? '月度成长' : '每日总结'}</h1>
+          {!tab && <span className="pipeline-badge">{work ? '工作汇报版' : '个人复盘版'}</span>}
           {!tab && (
             <div className="date-stepper-wrap" ref={stepperRef}>
               <div className="date-stepper">
@@ -345,8 +351,9 @@ function Review({
               </button>
               <button
                 type="button"
-                aria-pressed={reportMode === 'work_report'}
-                title="工作汇报：精炼量化、结果导向，可直接复制发飞书/领导"
+                disabled={cloud}
+                aria-pressed={work}
+                title={cloud ? '工作汇报版需要本地或混合模式，飞书主文档仅保存个人复盘' : '精炼量化，独立保存到本地工作汇报文件'}
                 onClick={() => updateReportMode('work_report')}
               >
                 工作汇报
@@ -365,7 +372,7 @@ function Review({
               kind={kind}
               period={period}
               reportMode={reportMode}
-              label={monthly ? '生成月度大总结' : hasCurrentDoc ? '重新生成' : '生成今日复盘'}
+              label={work ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : monthly ? '生成月度大总结' : '生成今日复盘'}
             />
           </div>
         )}
@@ -395,23 +402,24 @@ function Review({
           )}
           {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={focus.query} /> :
           <div className="stack">
-          {hybrid && <div className="row"><small>本地编辑 · 生成时同步飞书 AI 区</small><CloudLink url={links?.find(x => x.periodKey === period)?.documentUrl} /></div>}
+          {hybrid && <div className="row"><small>{work ? '工作汇报仅保存在本地，不同步飞书' : '本地编辑 · 生成时同步飞书 AI 区'}</small>{!work && <CloudLink url={links?.find(x => x.periodKey === period)?.documentUrl} />}</div>}
           <MarkdownDualEditor
             key={period}
             kind={kind}
             period={period}
-            meta={record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
+            workReport={work ? report : undefined}
+            meta={!work && record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
             focusQuery={milestoneId ? undefined : focus.query}
             focusToken={focus.token}
             onAskAi={storageReady ? handleOpenChat : undefined}
-            emptyAction={
+            emptyAction={(label) => (
               <Generate
                 kind={kind}
                 period={period}
                 reportMode={reportMode}
-                label={monthly ? '立即生成月度总结' : '立即生成今日复盘'}
+                label={label}
               />
-            }
+            )}
           />
           </div>}
           {monthly && <Milestones key={period + ':' + focus.token} month={period} focusId={milestoneId} />}
