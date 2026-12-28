@@ -102,8 +102,10 @@ export interface DailyPulseApi {
     stop: (tabId: string) => Promise<IpcResult<import('../types').BrowserState>>;
     capturePage: (
       tabId: string,
-      maxChars?: number
+      maxChars?: number,
+      options?: import('../types').BrowserCaptureOptions
     ) => Promise<IpcResult<import('../types').BrowserCapture>>;
+    importDocument: () => Promise<IpcResult<import('../types').ImportedDocumentCapture | null>>;
     setBounds: (bounds: import('../types').BrowserBounds) => Promise<IpcResult<void>>;
     onStateChanged: (
       listener: (state: import('../types').BrowserState) => void

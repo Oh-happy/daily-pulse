@@ -56,8 +56,9 @@ const api: DailyPulseApi = {
     goForward: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GO_FORWARD, tabId),
     reload: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_RELOAD, tabId),
     stop: (tabId) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_STOP, tabId),
-    capturePage: (tabId, maxChars) =>
-      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CAPTURE_PAGE, tabId, maxChars),
+    capturePage: (tabId, maxChars, options) =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CAPTURE_PAGE, tabId, maxChars, options),
+    importDocument: () => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_IMPORT_DOCUMENT),
     setBounds: (bounds) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_SET_BOUNDS, bounds),
     onStateChanged: (listener) => {
       const wrapped = (_event: IpcRendererEvent, state: import('@shared/types').BrowserState) => listener(state);

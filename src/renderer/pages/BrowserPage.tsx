@@ -6,6 +6,7 @@ import {
   BookOpenText,
   ExternalLink,
   FileText,
+  FileUp,
   Globe,
   LoaderCircle,
   Plus,
@@ -168,24 +169,108 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
 
   async function capturePage() {
     if (!active?.url) return;
-    showNotice('正在读取当前网页正文…', 'info', 0);
+    showNotice('正在自动滚屏读取完整正文（长文档需几秒钟）…', 'info', 0);
     try {
-      const page = await ipc(api.browser.capturePage(active.id));
+      const page = await ipc(api.browser.capturePage(active.id, 40000, { fullPage: true }));
       const charCount = page.excerpt.length;
       if (!charCount) {
         showNotice('当前网页未提取到可见正文，请确认页面已加载完成', 'error', 6000);
         return;
       }
+
+      let noteContent = `[${page.title}](${page.url})\n\n${page.excerpt}${page.truncated ? '\n\n（正文摘录已截断）' : ''}`;
+      let summaryUsed = false;
+
+      if (charCount > 3000) {
+        showNotice(`已读取全文（共 ${charCount} 字），正在用 AI 提炼核心要点写入今日总结…`, 'info', 0);
+        try {
+          const distilled = await ipc(
+            api.reading.summarizeArticle({
+              url: page.url,
+              title: page.title,
+              excerpt: page.excerpt,
+              tags: ['网页摘录']
+            })
+          );
+          const bullets = distilled.summaryPoints.map((point) => `- ${point}`).join('\n');
+          const preview = page.excerpt.slice(0, 1000).trim();
+          noteContent = [
+            `[${page.title}](${page.url})`,
+            '',
+            `### AI 全文要点提炼（原文共 ${charCount} 字${page.truncated ? '+' : ''}）`,
+            bullets,
+            '',
+            `> 原文节选：${preview}${charCount > 1000 ? '…' : ''}`
+          ].join('\n');
+          summaryUsed = true;
+        } catch {
+          noteContent = `[${page.title}](${page.url})\n\n${page.excerpt.slice(0, 6000)}\n\n（原文共 ${charCount} 字，AI 提炼暂不可用，已保存前 6000 字）`;
+        }
+      }
+
       await ipc(api.notes.create({
-        content: `[${page.title}](${page.url})\n\n${page.excerpt}${page.truncated ? '\n\n（正文摘录已截断）' : ''}`,
+        content: noteContent,
         category: 'memo',
         tags: ['网页摘录'],
         noteDate: day
       }));
-      showNotice(`已提取网页正文（${charCount} 字）到今日随手记，生成日报时将自动纳入 AI 总结`, 'success', 6000);
-      notify('已提取网页正文到今日随手记，生成日报时将自动纳入 AI 总结');
+      const msg = summaryUsed
+        ? `已读取全文（${charCount} 字）并由 AI 提炼要点写入今日随手记，生成日报时将自动纳入总结`
+        : `已提取网页正文（${charCount} 字）到今日随手记，生成日报时将自动纳入 AI 总结`;
+      showNotice(msg, 'success', 7000);
+      notify(msg);
     } catch (error) {
       showNotice(`提取正文失败：${failure(error)}`, 'error', 6000);
+    }
+  }
+
+  async function importDocument() {
+    try {
+      const doc = await ipc(api.browser.importDocument());
+      if (!doc) return;
+      let noteContent = `【本地文档】${doc.title}（${doc.format.toUpperCase()} · ${doc.charCount} 字）\n\n${doc.excerpt}${doc.truncated ? '\n\n（文档较长，已截断）' : ''}`;
+      let summaryUsed = false;
+
+      if (doc.excerpt.length > 3000) {
+        showNotice(`已读取「${doc.fileName}」（共 ${doc.charCount} 字），正在用 AI 提炼核心要点…`, 'info', 0);
+        try {
+          const distilled = await ipc(
+            api.reading.summarizeArticle({
+              url: `https://local.dailypulse.internal/doc/${encodeURIComponent(doc.fileName)}`,
+              title: doc.title,
+              excerpt: doc.excerpt,
+              tags: ['文档摘录', doc.format.toUpperCase()]
+            })
+          );
+          const bullets = distilled.summaryPoints.map((point) => `- ${point}`).join('\n');
+          const preview = doc.excerpt.slice(0, 1000).trim();
+          noteContent = [
+            `【本地文档】${doc.title}（${doc.format.toUpperCase()} · 原文共 ${doc.charCount} 字）`,
+            '',
+            '### AI 全文要点提炼',
+            bullets,
+            '',
+            `> 原文节选：${preview}${doc.excerpt.length > 1000 ? '…' : ''}`
+          ].join('\n');
+          summaryUsed = true;
+        } catch {
+          noteContent = `【本地文档】${doc.title}（${doc.format.toUpperCase()} · 原文共 ${doc.charCount} 字）\n\n${doc.excerpt.slice(0, 6000)}\n\n（AI 提炼暂不可用，已保存前 6000 字）`;
+        }
+      }
+
+      await ipc(api.notes.create({
+        content: noteContent,
+        category: 'memo',
+        tags: ['文档摘录', doc.format.toUpperCase()],
+        noteDate: day
+      }));
+      const msg = summaryUsed
+        ? `已导入「${doc.fileName}」（${doc.charCount} 字）并由 AI 提炼要点写入今日随手记`
+        : `已导入「${doc.fileName}」（${doc.charCount} 字）到今日随手记，生成日报时将自动纳入总结`;
+      showNotice(msg, 'success', 7000);
+      notify(msg);
+    } catch (error) {
+      showNotice(`导入文档失败：${failure(error)}`, 'error', 6000);
     }
   }
 
@@ -253,11 +338,11 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
         />
         <button type="submit" className="primary">打开</button>
         <Action disabled={!active?.url || active.loading || newTabDraft || !vault.exists} title={vault.exists ? undefined : '请先连接本地知识库'} run={async () => {
-          showNotice('正在读取正文并生成 AI 摘要…', 'info', 0);
+          showNotice('正在自动滚屏读取正文并生成 AI 摘要…', 'info', 0);
           try {
-            const page = await ipc(api.browser.capturePage(active!.id, 12000));
+            const page = await ipc(api.browser.capturePage(active!.id, 40000, { fullPage: true }));
             await collectArticle(page, day, vault.vaultPath);
-            showNotice('已收藏到精读库并生成 AI 摘要', 'success', 6000);
+            showNotice(`已收藏全文（${page.excerpt.length} 字）到精读库并生成 AI 摘要`, 'success', 6000);
           } catch (error) {
             showNotice(`收藏失败：${failure(error)}`, 'error', 6000);
           }
@@ -265,7 +350,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
         <Action disabled={!active?.url || active.loading || newTabDraft} run={async () => {
           showNotice('正在读取网页正文以开启 AI 伴读…', 'info', 0);
           try {
-            const page = await ipc(api.browser.capturePage(active!.id, 12000));
+            const page = await ipc(api.browser.capturePage(active!.id, 12000, { fullPage: true }));
             setNotice(null);
             openChat({scene:'browser', key:page.url, title:page.title || page.url, page});
           } catch (error) {
@@ -273,6 +358,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
           }
         }}>问 AI（伴读）</Action>
         <Action disabled={!active?.url || active.loading || newTabDraft} run={capturePage}><BookOpenText />读正文入总结</Action>
+        <Action title="导入本地导出的 Markdown / PDF / Word / TXT / HTML 文档并提炼入总结" run={importDocument}><FileUp />导入文档</Action>
         <Action disabled={!active?.url || active.loading || newTabDraft} run={saveLink}><Save />仅存链接</Action>
         <Action
           disabled={!active?.url || active.loading || newTabDraft}

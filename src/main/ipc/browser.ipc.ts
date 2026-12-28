@@ -1,10 +1,13 @@
+import { dialog } from 'electron';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import type {
   BrowserBounds,
   BrowserCapture,
+  BrowserCaptureOptions,
   BrowserState,
   BrowserTab
 } from '@shared/types';
+import { readLocalDocument, SUPPORTED_IMPORT_EXTENSIONS } from '../browser/document-reader';
 import { trackRegisteredChannel, wrapIpc } from './index';
 
 export type BrowserOpenOptions = { newTab?: boolean };
@@ -22,7 +25,7 @@ export interface BrowserManagerDelegate {
   goForward: (tabId: string) => BrowserState;
   reload: (tabId: string) => BrowserState;
   stop: (tabId: string) => BrowserState;
-  capturePage: (tabId: string, maxChars?: number) => Promise<BrowserCapture>;
+  capturePage: (tabId: string, maxChars?: number, options?: BrowserCaptureOptions) => Promise<BrowserCapture>;
   setBounds: (bounds: BrowserBounds | null) => void;
   getState: () => BrowserState;
   destroyAll: () => void;
@@ -105,9 +108,34 @@ export function registerBrowserIpcHandlers(getManager: () => BrowserManagerDeleg
   );
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.BROWSER_CAPTURE_PAGE),
-    (_event, tabId: string, maxChars?: number) =>
-      manager().capturePage(validateBrowserTabId(tabId), maxChars)
+    (_event, tabId: string, maxChars?: number, options?: BrowserCaptureOptions) => {
+      if (
+        options !== undefined &&
+        (!options ||
+          typeof options !== 'object' ||
+          Array.isArray(options) ||
+          Object.keys(options).some((key) => key !== 'fullPage') ||
+          (options.fullPage !== undefined && typeof options.fullPage !== 'boolean'))
+      ) {
+        invalid('Invalid capture options.');
+      }
+      return manager().capturePage(validateBrowserTabId(tabId), maxChars, options);
+    }
   );
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.BROWSER_IMPORT_DOCUMENT), async () => {
+    const picked = await dialog.showOpenDialog({
+      title: '选择要导入的文档（支持 Markdown / PDF / Word / TXT / HTML）',
+      properties: ['openFile'],
+      filters: [
+        { name: '文档文件', extensions: [...SUPPORTED_IMPORT_EXTENSIONS] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    });
+    if (picked.canceled || !picked.filePaths[0]) {
+      return null;
+    }
+    return readLocalDocument(picked.filePaths[0]);
+  });
   wrapIpc(trackRegisteredChannel(IPC_CHANNELS.BROWSER_SET_BOUNDS), (_event, bounds: unknown) => {
     manager().setBounds(validateBrowserBounds(bounds));
   });

@@ -9,15 +9,18 @@ import {
   BROWSER_MAX_TABS,
   type BrowserBounds,
   type BrowserCapture,
+  type BrowserCaptureOptions,
   type BrowserState,
   type BrowserTab
 } from '@shared/types';
 import {
   BROWSER_PARTITION,
+  FULL_PAGE_CAPTURE_SCRIPT,
   PAGE_CAPTURE_SCRIPT,
   sanitizeBrowserCapture,
   validateBrowserUrl,
-  validateCaptureLength
+  validateCaptureLength,
+  validateFullCaptureLength
 } from './url-safety';
 
 interface TabEntry {
@@ -159,8 +162,15 @@ export class InAppBrowserManager {
     return this.getState();
   }
 
-  async capturePage(tabId: string, maxChars?: number): Promise<BrowserCapture> {
-    const limit = validateCaptureLength(maxChars);
+  async capturePage(
+    tabId: string,
+    maxChars?: number,
+    options?: BrowserCaptureOptions
+  ): Promise<BrowserCapture> {
+    const fullPage = options?.fullPage === true;
+    const limit = fullPage
+      ? validateFullCaptureLength(maxChars)
+      : validateCaptureLength(maxChars);
     const entry = this.requireTab(tabId);
     if (this.activeTabId !== tabId || entry.view.webContents.isDestroyed()) {
       throw new AppError(ERROR_CODES.INVALID_INPUT, '只能读取当前激活且仍存在的阅读空间标签。');
@@ -172,9 +182,11 @@ export class InAppBrowserManager {
     const url = validateBrowserUrl(contents.getURL());
     if (url !== entry.tab.url)
       throw new AppError(ERROR_CODES.INVALID_INPUT, '网页地址已变化，请重新摘录。');
-    const raw = (await entry.view.webContents.executeJavaScript(PAGE_CAPTURE_SCRIPT + '(' + limit + ')', true)) as {
+    const script = fullPage ? FULL_PAGE_CAPTURE_SCRIPT : PAGE_CAPTURE_SCRIPT;
+    const raw = (await entry.view.webContents.executeJavaScript(script + '(' + limit + ')', true)) as {
       title?: unknown;
       text?: unknown;
+      truncated?: unknown;
     };
     // Recheck after yielding to the renderer: the tab may have changed or navigated.
     if (this.activeTabId !== tabId || this.tabs.get(tabId) !== entry || entry.view.webContents.isDestroyed()) {
@@ -184,7 +196,7 @@ export class InAppBrowserManager {
     if (generation !== entry.navGeneration || url !== committedUrl || url !== entry.tab.url || entry.tab.loading ||
         contents.isLoadingMainFrame() || entry.tab.error)
       throw new AppError(ERROR_CODES.INVALID_INPUT, '网页已跳转，请重新摘录。');
-    return sanitizeBrowserCapture({ ...raw, url: committedUrl }, limit);
+    return sanitizeBrowserCapture({ ...raw, url: committedUrl }, limit, { fullPage });
   }
 
   setBounds(bounds: BrowserBounds | null): void {

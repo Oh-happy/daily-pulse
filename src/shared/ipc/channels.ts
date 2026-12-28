@@ -15,6 +15,7 @@ export const IPC_CHANNELS = {
   BROWSER_RELOAD: 'browser:reload',
   BROWSER_STOP: 'browser:stop',
   BROWSER_CAPTURE_PAGE: 'browser:capturePage',
+  BROWSER_IMPORT_DOCUMENT: 'browser:importDocument',
   BROWSER_SET_BOUNDS: 'browser:setBounds',
   BROWSER_STATE_CHANGED: 'browser:stateChanged',
   // Feishu Workspace Backend (v1.2 Task 8C)

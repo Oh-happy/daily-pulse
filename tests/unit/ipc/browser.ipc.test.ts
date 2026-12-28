@@ -104,7 +104,7 @@ describe('browser IPC and native view security', () => {
   it('registers all channels, validates arguments, and blocks non-HTTP navigation', async () => {
     const manager = new InAppBrowserManager(() => null);
     registerIpcHandlers(dependencies(manager));
-    expect([...mocks.handlers.keys()].filter((key) => key.startsWith('browser:'))).toHaveLength(11);
+    expect([...mocks.handlers.keys()].filter((key) => key.startsWith('browser:'))).toHaveLength(12);
     for (const [channel, args] of [
       ['browser:openUrl', ['javascript:alert(1)']],
       ['browser:openUrl', ['file:///etc/passwd']],
