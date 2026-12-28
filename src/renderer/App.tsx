@@ -52,6 +52,7 @@ import BrowserPage from './pages/BrowserPage';
 import { QuickNoteModal } from './components/Notes';
 import { MemoDrawer } from './components/MemoDrawer';
 import { GlobalSearchModal } from './components/GlobalSearch';
+import { ensurePipelineProgressSubscription } from './lib/pipeline-progress-store';
 import { validDate } from './lib/roadmap';
 
 class Boundary extends Component<{ children: ReactNode }> {
@@ -405,6 +406,9 @@ function Desktop() {
       window.removeEventListener('focus', refresh);
     };
   }, []);
+  useEffect(() => {
+    ensurePipelineProgressSubscription(refresh, api.pipeline.onProgress);
+  }, [refresh]);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'j') {

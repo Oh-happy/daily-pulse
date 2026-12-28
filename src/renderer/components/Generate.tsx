@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,16 +13,21 @@ import {
 import {
   formatSafeError,
   type PipelineAiProgress,
-  type PipelineProgressEvent,
   type ReportMode,
   type ReportKind
 } from '@shared/types';
+import { elapsed } from '../lib/pipeline-progress';
 import {
-  advanceProgress,
-  elapsed,
-  startProgress,
-  type PipelineProgress
-} from '../lib/pipeline-progress';
+  dismiss,
+  ensurePipelineProgressSubscription,
+  finish,
+  getSnapshot,
+  progressKey,
+  show,
+  start,
+  subscribe,
+  toggleCollapsed
+} from '../lib/pipeline-progress-store';
 import { IpcClientError } from '../lib/ipc-client';
 import { Action, api, ipc, notify, useSpace } from './ui';
 
@@ -101,98 +106,57 @@ export function Generate(props: Props) {
 
 function Generation({ kind, period, label, reportMode }: Props) {
   const { storageReady, refresh } = useSpace();
-  const [state, setState] = useState<PipelineProgress>();
-  const [hidden, setHidden] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const current = useRef<PipelineProgress | undefined>(undefined);
-  const request = useRef(0);
-  const mounted = useRef(false);
+  const key = progressKey(kind, period);
+  const entry = useSyncExternalStore(
+    subscribe,
+    () => getSnapshot(key),
+    () => getSnapshot(key)
+  );
+  const state = entry.progress;
+  const hidden = entry.hidden;
+  const collapsed = entry.collapsed;
   const running = state?.status === 'running';
   const [now, setNow] = useState(Date.now);
+
   useEffect(() => {
     if (!running) return;
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [running]);
-
-  function begin(progress: PipelineProgress) {
-    request.current++;
-    current.current = progress;
-    setState(progress);
-    setNow(progress.startedAt);
-    setCollapsed(false);
-    setHidden(false);
-  }
-
-  function receive(event: PipelineProgressEvent) {
-    const previous = current.current;
-    const next = advanceProgress(previous, event);
-    if (!next || next === previous) return;
-    if (previous?.status !== 'running') {
-      begin(next);
-      return;
-    }
-    current.current = next;
-    setState(next);
-    if (next.status === 'completed') refresh();
-  }
+  }, [running, state?.startedAt]);
 
   useEffect(() => {
-    mounted.current = true;
-    const unsubscribe = api.pipeline.onProgress((event) => {
-      if (event.kind !== kind || event.periodKey !== period) return;
-      if (event.stage === 'completed' && current.current?.status !== 'running') {
-        refresh();
-        return;
-      }
-      receive(event);
-    });
-    return () => {
-      mounted.current = false;
-      unsubscribe();
-    };
-  }, [kind, period]);
+    ensurePipelineProgressSubscription(refresh, api.pipeline?.onProgress);
+  }, [refresh]);
 
   async function run() {
-    begin(startProgress(Date.now()));
-    const id = request.current;
-    function finish(stage: 'completed' | 'failed', message: string) {
-      const event: PipelineProgressEvent = {
-        kind,
-        periodKey: period,
-        stage,
-        message,
-        progress: 100,
-        timestamp: new Date(Math.max(Date.now(), current.current?.updatedAt ?? 0)).toISOString()
-      };
-      receive(event);
-    }
+    const startedAt = Date.now();
+    const requestSeq = start(kind, period, startedAt);
+    setNow(startedAt);
     try {
       const result =
         kind === 'daily'
           ? await ipc(api.pipeline.generateDaily({ targetDate: period, reportMode }))
           : kind === 'weekly' ? await ipc(api.pipeline.generateWeekly({ targetWeek: period, reportMode }))
           : await ipc(api.pipeline.generateMonthly({ targetMonth: period, reportMode }));
-      if (!mounted.current || id !== request.current) return;
       const errors = (result.externalPushResults ?? []).filter((r) => !r.ok);
       const success = (reportMode === 'work_report' ? '工作汇报版已生成' : kind === 'daily' ? '日报已生成' : kind === 'weekly' ? '周总结已生成' : '月度复盘已生成') +
         (result.feishuSyncWarning ? '，飞书同步失败 · ' + result.feishuSyncWarning : '');
-      finish('completed', success);
+      finish(kind, period, requestSeq, 'completed', success);
       notify(
         errors.length
           ? success + '，推送失败 · ' + errors.map((e) => formatSafeError(e.message)).join('，')
           : success
       );
     } catch (error) {
-      if (!mounted.current || id !== request.current) return;
       if (
         error instanceof IpcClientError &&
         error.code === 'JOB_ALREADY_RUNNING' &&
-        current.current?.status === 'running'
+        getSnapshot(key).progress?.status === 'running'
       ) {
         return;
       }
-      finish('failed', formatSafeError(error));
+      finish(kind, period, requestSeq, 'failed', formatSafeError(error));
     }
   }
 
@@ -203,7 +167,7 @@ function Generation({ kind, period, label, reportMode }: Props) {
         <Sparkles />
         {label}
       </Action>
-      {hidden && running && <button type="button" onClick={() => setHidden(false)}>查看进度</button>}
+      {hidden && running && <button type="button" onClick={() => show(kind, period)}>查看进度</button>}
       {state && !hidden && (
         <div className="pipeline-panel" data-status={state.status}>
           <div className="row">
@@ -220,11 +184,11 @@ function Generation({ kind, period, label, reportMode }: Props) {
               type="button"
               aria-expanded={!collapsed}
               aria-label={collapsed ? '展开过程' : '折叠过程'}
-              onClick={() => setCollapsed(!collapsed)}
+              onClick={() => toggleCollapsed(kind, period)}
             >
               {collapsed ? <ChevronDown /> : <ChevronUp />}
             </button>
-            <button type="button" aria-label="关闭过程" onClick={() => setHidden(true)}>
+            <button type="button" aria-label="关闭过程" onClick={() => dismiss(kind, period)}>
               <X />
             </button>
           </div>
