@@ -775,8 +775,30 @@ header .header-vault-btn:hover {
 }
 .review-header-right {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   align-items: center;
   gap: 8px;
+}
+.review-header-right > button,
+.review-header-right > .report-mode-seg,
+.report-mode-seg > button,
+.row:has(> .pipeline-panel) > button,
+.editorial-empty > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* Let the panel span the entire header, including the title and date column. */
+.review-header-right:has(> .pipeline-panel) {
+  display: contents;
+}
+.review-header:has(.pipeline-panel) {
+  justify-content: flex-start;
+  column-gap: 8px;
+}
+.review-header:has(.pipeline-panel) > .review-header-left {
+  margin-right: auto;
 }
 .review-chat-btn {
   display: inline-flex;
@@ -1621,9 +1643,15 @@ progress::-webkit-progress-value {
   overflow-wrap: anywhere;
 }
 
-.pipeline-panel {
+:is(.review-header-right, .review-header, .row) > .pipeline-panel {
   flex: 1 0 100%;
+  order: 10;
+}
+.pipeline-panel {
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 14px 18px;
   border: 1px solid var(--line);
   border-radius: 14px;
