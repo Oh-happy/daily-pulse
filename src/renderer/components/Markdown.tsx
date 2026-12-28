@@ -509,7 +509,9 @@ export function MarkdownDualEditor({
   meta,
   focusQuery,
   focusToken,
-  renderTasks
+  renderTasks,
+  onAskAi,
+  emptyAction
 }: {
   kind: MarkdownDocKind;
   period?: string;
@@ -517,6 +519,8 @@ export function MarkdownDualEditor({
   focusQuery?: string;
   focusToken?: number;
   renderTasks?: (value: string, save: (text: string) => Promise<boolean>) => ReactNode;
+  onAskAi?: () => void;
+  emptyAction?: ReactNode;
 }) {
   const { vault, storageMode, version, refresh } = useSpace();
   const dual = kind === 'daily' || kind === 'monthly';
@@ -786,47 +790,51 @@ export function MarkdownDualEditor({
           <Action run={() => load(true)}>重新读取</Action>
         </div>
       )}
-      <div className="row">
-        {dual && (
-          <div className="row editor-toggles">
+      <div className="editorial-bar">
+        {dual ? (
+          <div className="editorial-seg" role="group" aria-label="视图模式">
             <button
               type="button"
-              aria-pressed={showAi}
-              disabled={!showPersonal}
-              onClick={() => setShowAi(!showAi)}
+              aria-pressed={showAi && showPersonal}
+              onClick={() => { setShowAi(true); setShowPersonal(true); }}
             >
-              AI 总结
+              双栏
             </button>
             <button
               type="button"
-              aria-pressed={showPersonal}
-              disabled={!showAi}
-              onClick={() => setShowPersonal(!showPersonal)}
+              aria-pressed={showAi && !showPersonal}
+              onClick={() => { setShowAi(true); setShowPersonal(false); }}
             >
-              个人手写区
+              仅读
             </button>
-            {!showPersonal && dirty && <small>手写区未保存</small>}
+            <button
+              type="button"
+              aria-pressed={!showAi && showPersonal}
+              onClick={() => { setShowAi(false); setShowPersonal(true); }}
+            >
+              仅写
+            </button>
+            {!showPersonal && dirty && <small className="editorial-dirty-dot">未保存</small>}
           </div>
+        ) : (
+          <small className="editorial-path">{path}</small>
         )}
-        <small className="grow">{path}</small>
-        <Action disabled={!canOpen} run={() => ipc(api.system.openPath(full))}>
-          系统打开
-        </Action>
-        <Action
-          disabled={!canOpen}
-          run={() =>
-            ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(full)))
-          }
-        >
-          Obsidian 打开
-        </Action>
-      </div>
-      {dual && (
-        <div className="notice row">
-          <LockKeyhole />
-          双区保护已启用 · 重新生成仅更新 AI 总结区，您的手写区 100% 不会被覆盖
+        <div className="editorial-bar-right">
+          {dual && <small className="editorial-path">{path}</small>}
+          <Action className="editorial-mini-btn" disabled={!canOpen} run={() => ipc(api.system.openPath(full))}>
+            系统打开
+          </Action>
+          <Action
+            className="editorial-mini-btn"
+            disabled={!canOpen}
+            run={() =>
+              ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(full)))
+            }
+          >
+            Obsidian
+          </Action>
         </div>
-      )}
+      </div>
       {conflict && (
         <div className="notice warn row" role="alert">
           文件已在外部修改
@@ -866,63 +874,101 @@ export function MarkdownDualEditor({
         </div>
       )}
       {!renderTasks && (
-        <div className={dual && showAi && showPersonal ? 'cols' : 'stack'}>
+        <div className={dual ? (showAi && showPersonal ? 'editorial-sheet' : 'editorial-sheet single') : 'stack'}>
           {dual && showAi && (
-            <section>
-              <div className="row">
-                <h2>AI 总结 · 只读</h2>
-                <button onClick={() => toggle(!raw)}>{raw ? '预览' : '原文'}</button>
-                <CopyText text={base.ai} label="复制" />
+            <div className="editorial-ai-pane">
+              <div className="editorial-pane-head">
+                <div className="editorial-pane-title">
+                  <h2>AI 复盘简报</h2>
+                  {meta && <small>{meta}</small>}
+                </div>
+                <div className="editorial-pane-tools">
+                  {onAskAi && (
+                    <button type="button" className="editorial-mini-btn" onClick={onAskAi}>
+                      追问 AI
+                    </button>
+                  )}
+                  {base.ai && (
+                    <button type="button" className="editorial-mini-btn" onClick={() => toggle(!raw)}>
+                      {raw ? '预览' : '源码'}
+                    </button>
+                  )}
+                  {base.ai && <CopyText text={base.ai} label="复制" />}
+                </div>
               </div>
-              <small>{meta}</small>
-              {raw ? (
-                <pre>{base.ai}</pre>
+              {base.ai ? (
+                raw ? (
+                  <pre>{base.ai}</pre>
+                ) : (
+                  <div className="editorial-prose">
+                    <Markdown text={base.ai} focusQuery={focusQuery} />
+                  </div>
+                )
               ) : (
-                <Markdown
-                  text={base.ai || '暂无总结，点击生成开始复盘。'}
-                  focusQuery={focusQuery}
-                />
+                <div className="editorial-empty">
+                  <h3>{kind === 'monthly' ? '本月还没有生成月度大总结' : '今天还没有生成复盘简报'}</h3>
+                  <p>生成仅更新左侧 AI 简报区，右侧个人手写反思 100% 独立保留。</p>
+                  {emptyAction}
+                </div>
               )}
               {dual && kind === 'daily' && suggestedActions.length > 0 && (
                 <SuggestedActionsCard actions={suggestedActions} period={period} />
               )}
-            </section>
+            </div>
           )}
           {(!dual || showPersonal) && (
-            <section>
-              <div className="row">
-                <h2>
-                  {dual ? '个人手写区' : 'Markdown 原文'}
-                  {dirty ? ' · 未保存' : ''}
-                </h2>
-                <button onClick={() => show(!preview)}>{preview ? '编辑' : '预览'}</button>
-                <Action
-                  className="primary"
-                  disabled={!dirty || busy || conflict}
-                  run={() => save(text)}
-                >
-                  保存 {mod}+S
-                </Action>
+            <div className={dual ? 'editorial-write-pane' : undefined}>
+              <div className="editorial-pane-head">
+                <div className="editorial-pane-title">
+                  <h2>
+                    {dual ? '个人手写反思' : 'Markdown 原文'}
+                    {dirty ? ' · 未保存' : ''}
+                  </h2>
+                </div>
+                <div className="editorial-pane-tools">
+                  <button type="button" className="editorial-mini-btn" onClick={() => show(!preview)}>
+                    {preview ? '编辑' : '预览'}
+                  </button>
+                  <Action
+                    className={dirty ? 'primary' : 'editorial-mini-btn'}
+                    disabled={!dirty || busy || conflict}
+                    run={() => save(text)}
+                  >
+                    {dirty ? `保存 ${mod}+S` : '已保存'}
+                  </Action>
+                </div>
               </div>
               {preview ? (
-                <Markdown text={text} focusQuery={focusQuery} />
+                <div className="editorial-prose">
+                  <Markdown text={text} focusQuery={focusQuery} />
+                </div>
               ) : (
-                <>
-                  <textarea
-                    className="editor"
-                    disabled={busy}
-                    value={text}
-                    onChange={(e) => updateDraftText(() => e.target.value)}
-                  />
+                <textarea
+                  className={dual ? 'editorial-textarea' : 'editor'}
+                  disabled={busy}
+                  value={text}
+                  onChange={(e) => updateDraftText(() => e.target.value)}
+                />
+              )}
+              <div className="editorial-write-footer">
+                {!preview && (
                   <button
+                    type="button"
+                    className="editorial-mini-btn"
                     disabled={busy}
                     onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
                   >
                     ＋ 插入待办
                   </button>
-                </>
-              )}
-            </section>
+                )}
+                {dual && (
+                  <span className="editorial-lock-note">
+                    <LockKeyhole />
+                    手写区独立保护 · 重新生成永不覆盖
+                  </span>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

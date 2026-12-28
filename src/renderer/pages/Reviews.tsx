@@ -1,6 +1,6 @@
 import { ReadingLibrary } from '../components/ReadingLibrary';
 import { useState, useEffect, useRef } from 'react';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react';
 import type { GrowthMilestoneStatus } from '@shared/types';
 import {
   Action,
@@ -138,14 +138,31 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
     </section>
   );
 }
-const HISTORY_STORAGE_KEY = 'dailypulse.daily.showHistory';
-function readShowHistory(): boolean {
-  try {
-    return localStorage.getItem(HISTORY_STORAGE_KEY) !== 'false';
-  } catch {
-    return true;
+function shiftPeriod(period: string, monthly: boolean, delta: number): string {
+  if (monthly) {
+    const [y, m] = period.split('-').map(Number);
+    if (!y || !m) return period;
+    const d = new Date(y, m - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }
+  const [y, m, day] = period.split('-').map(Number);
+  if (!y || !m || !day) return period;
+  const d = new Date(y, m - 1, day + delta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+
+function formatPeriodLabel(period: string, monthly: boolean): string {
+  if (monthly) {
+    const [y, m] = period.split('-').map(Number);
+    return y && m ? `${y}年${m}月` : period;
+  }
+  const [y, m, d] = period.split('-').map(Number);
+  if (!y || !m || !d) return period;
+  const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+  const wd = weekdays[new Date(y, m - 1, d).getDay()] ?? '';
+  return `${y}年${m}月${d}日 · ${wd}`;
+}
+
 function Review({
   monthly = false,
   focusPeriod,
@@ -167,6 +184,8 @@ function Review({
   const [focus, setFocus] = useState<{ query?: string; section?: string; token?: number }>({
     query: focusQuery, section: focusSection, token: focusToken
   });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const stepperRef = useRef<HTMLDivElement>(null);
   const handled = useRef(focusToken);
   useEffect(() => {
     if (focusToken === undefined || handled.current === focusToken) return;
@@ -178,18 +197,17 @@ function Review({
     select(nextTab);
     setFocus({ query: focusQuery, section: focusSection, token: focusToken });
   }, [focusPeriod, focusToken, focusSection, focusQuery, period, tab]);
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (stepperRef.current && !stepperRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [historyOpen]);
   const milestoneId = focus.section?.startsWith('milestone:') ? focus.section.slice(10) : undefined;
-  const [showHistory, setShowHistory] = useState<boolean>(() =>
-    monthly ? true : readShowHistory()
-  );
-  function updateShowHistory(next: boolean) {
-    setShowHistory(next);
-    try {
-      localStorage.setItem(HISTORY_STORAGE_KEY, String(next));
-    } catch {
-      // Ignore storage errors
-    }
-  }
   const kind = monthly ? 'monthly' : 'daily';
   const [fileVersion, refreshFiles] = useState(0);
   const links = useRead(() => hybrid ? api.feishuWorkspace.listDocs(kind) :
@@ -210,6 +228,8 @@ function Review({
   );
   const records = useRead(() => api.pipeline.listSummaries({ kind, limit: 5000 }), [kind, version]);
   const record = records?.find((r) => r.periodKey === period);
+  const historyFiles = monthly ? (monthlyFiles ?? []) : (dailyFiles ?? []);
+  const hasCurrentDoc = historyFiles.some((f) => f.periodKey === period) || Boolean(record);
   useEffect(
     () =>
       api.markdown.onFileChanged((e) => {
@@ -221,56 +241,106 @@ function Review({
     []
   );
   function choose(value: string) {
-    if (value && value !== period && canLeave()) { setFocus({}); change(value); }
+    if (value && value !== period && canLeave()) {
+      setFocus({});
+      change(value);
+      setHistoryOpen(false);
+    }
   }
+  const handleOpenChat = () =>
+    openChat({
+      scene: kind,
+      key: period,
+      title: period + (monthly ? ' · 月度成长' : ' · 每日总结')
+    });
   return (
     <>
-      <div className="row">
-        <h1>{monthly ? '月度成长' : '每日总结'}</h1>
+      <div className="review-header">
+        <div className="review-header-left">
+          <h1>{monthly ? '月度成长' : '每日总结'}</h1>
+          {!tab && (
+            <div className="date-stepper-wrap" ref={stepperRef}>
+              <div className="date-stepper">
+                <button
+                  type="button"
+                  className="date-stepper-nav"
+                  aria-label={monthly ? '上个月' : '前一天'}
+                  onClick={() => choose(shiftPeriod(period, monthly, -1))}
+                >
+                  <ChevronLeft />
+                </button>
+                <button
+                  type="button"
+                  className="date-stepper-trigger"
+                  aria-expanded={historyOpen}
+                  onClick={() => setHistoryOpen((v) => !v)}
+                >
+                  {hasCurrentDoc && <span className="date-stepper-dot" />}
+                  <span>{formatPeriodLabel(period, monthly)}</span>
+                  <ChevronDown />
+                </button>
+                <button
+                  type="button"
+                  className="date-stepper-nav"
+                  aria-label={monthly ? '下个月' : '后一天'}
+                  onClick={() => choose(shiftPeriod(period, monthly, 1))}
+                >
+                  <ChevronRight />
+                </button>
+              </div>
+              {historyOpen && (
+                <div className="date-popover" role="dialog" aria-label="选择日期与历史记录">
+                  <div className="date-popover-picker">
+                    <Calendar />
+                    <input
+                      aria-label="切换周期"
+                      type={monthly ? 'month' : 'date'}
+                      value={period}
+                      onChange={(e) => choose(e.target.value)}
+                    />
+                  </div>
+                  <div className="date-popover-title">
+                    {monthly ? '已有月报' : '历史日报'} · {historyFiles.length}
+                  </div>
+                  <div className="date-popover-list">
+                    {!historyFiles.length && <small>暂无历史记录</small>}
+                    {historyFiles.slice(0, 60).map((f) => (
+                      <button
+                        type="button"
+                        key={f.periodKey}
+                        className="date-popover-item"
+                        aria-pressed={period === f.periodKey}
+                        onClick={() => choose(f.periodKey)}
+                      >
+                        <span className="date-stepper-dot" />
+                        <span>{f.periodKey}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
         {!tab && (
-          <>
-            {!monthly && (
-              <button
-                type="button"
-                aria-pressed={showHistory}
-                title={showHistory ? '收起历史日报' : '展开历史日报'}
-                onClick={() => updateShowHistory(!showHistory)}
-              >
-                {showHistory ? <PanelLeftClose /> : <PanelLeftOpen />}
-                {showHistory ? '收起历史' : '历史日报'}
-              </button>
-            )}
-            <input
-              aria-label="切换周期"
-              type={monthly ? 'month' : 'date'}
-              value={period}
-              onChange={(e) => choose(e.target.value)}
-            />
-            <button disabled={!storageReady} onClick={() => openChat({
-              scene:kind, key:period, title:period + (monthly ? ' · 月度成长' : ' · 每日总结')
-            })}>AI 复盘对话</button>
+          <div className="review-header-right">
+            <button
+              type="button"
+              className="review-chat-btn"
+              disabled={!storageReady}
+              onClick={handleOpenChat}
+            >
+              <MessageSquareText />
+              AI 复盘对话
+            </button>
             <Generate
               kind={kind}
               period={period}
-              label={monthly ? '生成月度大总结' : '重新生成 AI 总结'}
+              label={monthly ? '生成月度大总结' : hasCurrentDoc ? '重新生成' : '生成今日复盘'}
             />
-          </>
+          </div>
         )}
       </div>
-      {monthly && !tab && !!monthlyFiles?.length && (
-        <div className="row" style={{ gap: 6 }}>
-          <small>已有月报：</small>
-          {monthlyFiles.map((f) => (
-            <button
-              key={f.periodKey}
-              aria-pressed={period === f.periodKey}
-              onClick={() => choose(f.periodKey)}
-            >
-              {f.periodKey}
-            </button>
-          ))}
-        </div>
-      )}
       {monthly && (
         <Tabs
           items={['月度大总结', '成长里程碑档案', '未来计划路线图', '好文精读']}
@@ -284,40 +354,13 @@ function Review({
        !storageReady && tab === 0 ? (
         <small>连接知识库后可编辑。</small>
       ) : tab === 0 ? (
-        <div className={monthly || !showHistory ? 'stack' : 'review'}>
-          {monthly ? (
+        <div className="stack">
+          {monthly && (
             <MonthStats
               key={period}
               month={period}
               count={dailyFiles?.filter((f) => f.periodKey.startsWith(period + '-')).length ?? 0}
             />
-          ) : (
-            showHistory && (
-              <section className="history">
-                <div className="history-head">
-                  <h2>历史日报</h2>
-                  <button
-                    type="button"
-                    aria-label="收起历史日报"
-                    title="收起历史日报"
-                    onClick={() => updateShowHistory(false)}
-                  >
-                    <PanelLeftClose />
-                  </button>
-                </div>
-                {!dailyFiles?.length && <small>暂无历史日报</small>}
-                {dailyFiles?.map((f) => (
-                  <button
-                    type="button"
-                    key={f.periodKey}
-                    aria-pressed={period === f.periodKey}
-                    onClick={() => choose(f.periodKey)}
-                  >
-                    • {f.periodKey}
-                  </button>
-                ))}
-              </section>
-            )
           )}
           {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={focus.query} /> :
           <div className="stack">
@@ -329,6 +372,14 @@ function Review({
             meta={record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
             focusQuery={milestoneId ? undefined : focus.query}
             focusToken={focus.token}
+            onAskAi={storageReady ? handleOpenChat : undefined}
+            emptyAction={
+              <Generate
+                kind={kind}
+                period={period}
+                label={monthly ? '立即生成月度总结' : '立即生成今日复盘'}
+              />
+            }
           />
           </div>}
           {monthly && <Milestones key={period + ':' + focus.token} month={period} focusId={milestoneId} />}
