@@ -1,7 +1,9 @@
 import { ReadingLibrary } from '../components/ReadingLibrary';
+import { CategoryBreakdownBar, ReviewHeatmap } from '../components/InsightsWidgets';
 import { useState, useEffect, useRef } from 'react';
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react';
-import type { GrowthMilestoneStatus } from '@shared/types';
+import { DEFAULT_HABITS_CONFIG } from '@shared/habits';
+import type { GrowthMilestoneStatus, ReportMode } from '@shared/types';
 import {
   Action,
   api,
@@ -10,13 +12,12 @@ import {
   notify,
   stamp,
   Tabs,
-  Usage,
   useRead,
   useSpace
 } from '../components/ui';
 import { CloudLink, FeishuDocEditor } from '../components/FeishuDocEditor';
 import { FeishuPlansBoard, FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
-import { Generate } from '../components/Generate';
+import { Generate, readReportMode } from '../components/Generate';
 import { MarkdownDualEditor } from '../components/Markdown';
 const categories = {
   skill: '技能',
@@ -185,6 +186,15 @@ function Review({
     query: focusQuery, section: focusSection, token: focusToken
   });
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [reportMode, setReportMode] = useState<ReportMode>(readReportMode);
+  function updateReportMode(next: ReportMode) {
+    setReportMode(next);
+    try {
+      localStorage.setItem('dailypulse.reportMode', next);
+    } catch {
+      // Ignore storage errors
+    }
+  }
   const stepperRef = useRef<HTMLDivElement>(null);
   const handled = useRef(focusToken);
   useEffect(() => {
@@ -324,6 +334,24 @@ function Review({
         </div>
         {!tab && (
           <div className="review-header-right">
+            <div className="editorial-seg report-mode-seg" role="group" aria-label="生成模式">
+              <button
+                type="button"
+                aria-pressed={reportMode === 'personal_review'}
+                title="个人复盘：含信息完整度自检、时间分布与上次决策回顾"
+                onClick={() => updateReportMode('personal_review')}
+              >
+                个人复盘
+              </button>
+              <button
+                type="button"
+                aria-pressed={reportMode === 'work_report'}
+                title="工作汇报：精炼量化、结果导向，可直接复制发飞书/领导"
+                onClick={() => updateReportMode('work_report')}
+              >
+                工作汇报
+              </button>
+            </div>
             <button
               type="button"
               className="review-chat-btn"
@@ -336,6 +364,7 @@ function Review({
             <Generate
               kind={kind}
               period={period}
+              reportMode={reportMode}
               label={monthly ? '生成月度大总结' : hasCurrentDoc ? '重新生成' : '生成今日复盘'}
             />
           </div>
@@ -359,7 +388,9 @@ function Review({
             <MonthStats
               key={period}
               month={period}
-              count={dailyFiles?.filter((f) => f.periodKey.startsWith(period + '-')).length ?? 0}
+              reviewDays={(dailyFiles ?? [])
+                .map((f) => f.periodKey)
+                .filter((d) => d.startsWith(period + '-'))}
             />
           )}
           {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={focus.query} /> :
@@ -377,6 +408,7 @@ function Review({
               <Generate
                 kind={kind}
                 period={period}
+                reportMode={reportMode}
                 label={monthly ? '立即生成月度总结' : '立即生成今日复盘'}
               />
             }
@@ -395,10 +427,19 @@ function Review({
     </>
   );
 }
-function MonthStats({ month, count }: { month: string; count: number }) {
-  const { version } = useSpace();
+function MonthStats({ month, reviewDays }: { month: string; reviewDays: string[] }) {
+  const { version, settings, openDaily } = useSpace();
   const stats = useRead(() => api.appTracker.getMonthlyStats(month), [month, version]);
-  return <Usage data={stats} title={'日报覆盖 ' + count + ' 天 · 专注应用 Top 10'} />;
+  const scores = settings?.['habits.config']?.scores ?? DEFAULT_HABITS_CONFIG.scores;
+  return (
+    <div className="insights-two-col">
+      <ReviewHeatmap onSelectDay={openDaily} month={month} reviewDays={reviewDays} scores={scores} />
+      <CategoryBreakdownBar
+        stats={stats}
+        title={`本月专注分布 · 日报覆盖 ${reviewDays.length} 天`}
+      />
+    </div>
+  );
 }
 export function Daily({
   focusPeriod,

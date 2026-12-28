@@ -12,13 +12,29 @@ import {
 import { Action, api, ipc, notify, stamp, useRead, useSpace, useTick } from '../components/ui';
 import { Notes, useNotes } from '../components/Notes';
 import { DailyHabitsCard } from '../components/DailyHabitsCard';
+import { CategoryBreakdownBar, DailyScoreStrip, ReviewHeatmap } from '../components/InsightsWidgets';
+import { DEFAULT_HABITS_CONFIG } from '@shared/habits';
 import { CloudLink } from '../components/FeishuDocEditor';
-import { Generate } from '../components/Generate';
+import { Generate, readReportMode } from '../components/Generate';
 import { Markdown } from '../components/Markdown';
 import { WeChatImportPanel } from '../components/WeChatImportPanel';
 export default function Dashboard() {
-  const { day, version, vault, storageMode, go, refresh } = useSpace();
+  const { day, version, vault, storageMode, go, refresh, settings, openDaily } = useSpace();
   const [wechatOpen, setWechatOpen] = useState(false);
+  const habitsConfig = settings['habits.config'] ?? DEFAULT_HABITS_CONFIG;
+  const monthPrefix = day.slice(0, 7);
+  const monthDailyFiles = useRead<{ periodKey: string }[]>(
+    () =>
+      storageMode === 'feishu' && vault.feishuReady
+        ? api.feishuWorkspace.listDocs('daily')
+        : storageMode !== 'feishu' && vault.exists
+          ? api.markdown.listFiles('daily')
+          : Promise.resolve({ ok: true as const, data: [] }),
+    [version, vault.exists, storageMode, vault.feishuReady]
+  );
+  const monthReviewDays = (monthDailyFiles ?? [])
+    .map((f) => f.periodKey)
+    .filter((d) => d.startsWith(monthPrefix + '-'));
   const tick = useTick(30000);
   const notes = useNotes(),
     sources = useRead(api.collectors.getCatalog, [version]);
@@ -102,7 +118,7 @@ export default function Dashboard() {
           <RefreshCw />
           采集今日数据
         </Action>
-        <Generate kind="daily" period={day} label="生成今日日报" />
+        <Generate reportMode={readReportMode()} kind="daily" period={day} label="生成今日日报" />
       </div>
       <div className="metrics">
         {cards.map(([Icon, title, value, desc]) => (
@@ -116,8 +132,18 @@ export default function Dashboard() {
           </section>
         ))}
       </div>
+      <DailyScoreStrip day={day} config={habitsConfig} onSaved={refresh} />
       <Notes notes={notes} />
       <DailyHabitsCard />
+      <div className="insights-two-col">
+        <ReviewHeatmap
+          month={monthPrefix}
+          reviewDays={monthReviewDays}
+          scores={habitsConfig.scores}
+          onSelectDay={openDaily}
+        />
+        <CategoryBreakdownBar stats={usage} title="今日专注时间分布" />
+      </div>
       {wechatOpen && (
         <div className="shade" onClick={() => setWechatOpen(false)}>
           <section

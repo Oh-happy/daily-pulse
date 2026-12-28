@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeHabitStreak,
+  normalizeDailyScores,
+  formatDailyScoreContext,
+  formatMonthlyScoresContext,
   formatHabitsContext,
   normalizeCompletedDates,
   toggleHabitDate,
@@ -41,5 +44,38 @@ describe('daily habits helpers', () => {
     expect(ctx).toContain('今日完成 1/1');
     expect(ctx).toContain('- [x] 阅读 30 分钟（连续 2 天）');
     expect(formatHabitsContext([], '2026-12-28')).toBe('');
+  });
+});
+
+describe('daily scores', () => {
+  const scores = { '2024-02-29': 10, '2024-02-01': 1, '2024-03-01': 6, '2024-02-30': 8 };
+  it('keeps real dates and integral scores in order, including both endpoints', () => {
+    const normalized = normalizeDailyScores({ ...scores, bad: 5, '2023-02-29': 2, '2024-02-02': '5' });
+    expect(Object.entries(normalized)).toEqual([
+      ['2024-02-01', 1], ['2024-02-29', 10], ['2024-03-01', 6]
+    ]);
+    expect(formatDailyScoreContext(scores, '2024-02-29')).toContain('10/10（极佳');
+    expect(formatDailyScoreContext(scores, '2024-02-01')).toContain('1/10（偏累');
+    expect(formatMonthlyScoresContext(scores, '2024-02')).toContain('已记录 2 天，平均状态分：5.5/10（01日:1、29日:10）');
+  });
+
+  it('omits missing and invalid values from both contexts', () => {
+    expect(normalizeDailyScores(undefined)).toEqual({});
+    expect(formatDailyScoreContext(undefined, '2024-02-01')).toBe('');
+    expect(formatMonthlyScoresContext(undefined, '2024-02')).toBe('');
+    expect(formatMonthlyScoresContext(scores, '2024-01')).toBe('');
+    for (const value of [0, 11, -1, 1.5, NaN, Infinity]) {
+      const invalid = { '2024-02-01': value };
+      expect(normalizeDailyScores(invalid)).toEqual({});
+      expect(formatDailyScoreContext(invalid, '2024-02-01')).toBe('');
+      expect(formatMonthlyScoresContext(invalid, '2024-02')).toBe('');
+    }
+  });
+
+  it('retains the most recent 1000 valid dates', () => {
+    const entries = Array.from({ length: 1001 }, (_, i) => [new Date(i * 86400000).toISOString().slice(0, 10), 5]);
+    const result = normalizeDailyScores(Object.fromEntries(entries.reverse()));
+    expect(Object.keys(result)).toHaveLength(1000);
+    expect(Object.keys(result)[0]).toBe('1970-01-02');
   });
 });

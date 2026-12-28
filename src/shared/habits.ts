@@ -8,10 +8,13 @@ export interface DailyHabitItem {
 
 export interface HabitsConfig {
   items: DailyHabitItem[];
+  /** 每日状态分（YYYY-MM-DD -> 1..10） */
+  scores?: Record<string, number>;
 }
 
 export const DEFAULT_HABITS_CONFIG: HabitsConfig = {
-  items: []
+  items: [],
+  scores: {}
 };
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -56,6 +59,48 @@ export function toggleHabitDate(habit: DailyHabitItem, date: string): DailyHabit
     ? habit.completedDates.filter((d) => d !== date)
     : normalizeCompletedDates([...habit.completedDates, date]);
   return { ...habit, completedDates: nextDates };
+}
+
+export function isDailyScore(date: string, value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 10) return false;
+  if (!DATE_RE.test(date)) return false;
+  const time = Date.parse(date + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === date;
+}
+
+export function normalizeDailyScores(
+  scores: Record<string, unknown> | undefined
+): Record<string, number> {
+  if (!scores || typeof scores !== 'object' || Array.isArray(scores)) return {};
+  const entries = Object.entries(scores)
+    .filter(([k, v]) => isDailyScore(k, v))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-1000);
+  return Object.fromEntries(entries) as Record<string, number>;
+}
+
+export function formatDailyScoreContext(
+  scores: Record<string, number> | undefined,
+  date: string
+): string {
+  const value = scores?.[date];
+  if (!isDailyScore(date, value)) return '';
+  const desc =
+    value >= 9 ? '极佳 / 心流巅峰' : value >= 7 ? '高效平稳' : value >= 5 ? '一般 / 略有波动' : '偏累 / 低谷';
+  return `### 今日主观状态分\n- 状态评分：${value}/10（${desc}）`;
+}
+
+export function formatMonthlyScoresContext(
+  scores: Record<string, number> | undefined,
+  month: string
+): string {
+  if (!scores) return '';
+  const monthScores = Object.entries(scores)
+    .filter(([d, score]) => isDailyScore(d, score) && d.startsWith(`${month}-`))
+    .sort(([a], [b]) => a.localeCompare(b));
+  if (!monthScores.length) return '';
+  const avg = (monthScores.reduce((sum, [, s]) => sum + s, 0) / monthScores.length).toFixed(1);
+  return `### 本月主观状态分趋势\n- 已记录 ${monthScores.length} 天，平均状态分：${avg}/10（${monthScores.map(([d, s]) => `${d.slice(8)}日:${s}`).join('、')}）`;
 }
 
 export function formatHabitsContext(habits: DailyHabitItem[], today: string): string {

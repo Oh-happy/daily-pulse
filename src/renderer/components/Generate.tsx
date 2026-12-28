@@ -14,6 +14,7 @@ import {
   formatSafeError,
   type PipelineAiProgress,
   type PipelineProgressEvent,
+  type ReportMode,
   type SummaryKind
 } from '@shared/types';
 import {
@@ -29,6 +30,7 @@ interface Props {
   kind: SummaryKind;
   period: string;
   label: string;
+  reportMode?: ReportMode;
 }
 const titles = {
   collecting: '采集数据',
@@ -59,11 +61,21 @@ function engine(ai: Omit<PipelineAiProgress, 'phase'>) {
     .join(' · ');
 }
 
+export function readReportMode(): ReportMode {
+  try {
+    return localStorage.getItem('dailypulse.reportMode') === 'work_report'
+      ? 'work_report'
+      : 'personal_review';
+  } catch {
+    return 'personal_review';
+  }
+}
+
 export function Generate(props: Props) {
   return <Generation key={props.kind + props.period} {...props} />;
 }
 
-function Generation({ kind, period, label }: Props) {
+function Generation({ kind, period, label, reportMode }: Props) {
   const { storageReady, refresh } = useSpace();
   const [state, setState] = useState<PipelineProgress>();
   const [hidden, setHidden] = useState(false);
@@ -134,8 +146,8 @@ function Generation({ kind, period, label }: Props) {
     try {
       const result =
         kind === 'daily'
-          ? await ipc(api.pipeline.generateDaily({ targetDate: period }))
-          : await ipc(api.pipeline.generateMonthly({ targetMonth: period }));
+          ? await ipc(api.pipeline.generateDaily({ targetDate: period, reportMode }))
+          : await ipc(api.pipeline.generateMonthly({ targetMonth: period, reportMode }));
       if (!mounted.current || id !== request.current) return;
       const errors = (result.externalPushResults ?? []).filter((r) => !r.ok);
       const success = (kind === 'daily' ? '日报已生成' : '月度复盘已生成') +

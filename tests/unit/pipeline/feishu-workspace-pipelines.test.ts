@@ -64,8 +64,8 @@ async function setup(mode: 'feishu' | 'hybrid', failure?: string) {
   const prompts: string[] = [];
   const aiRouter = {
     getPrompts: () => defaults['prompts.config'],
-    generate: async ({ userPrompt }: { userPrompt: string }) => {
-      prompts.push(userPrompt);
+    generate: async ({ systemPrompt, userPrompt }: { systemPrompt: string; userPrompt: string }) => {
+      prompts.push([systemPrompt, userPrompt].join('\n'));
       return {
         provider: 'magpie',
         model: 'mock',
@@ -205,3 +205,33 @@ it('rejects a racing first milestone creation without accepting the milestone', 
   expect((await f.vaultManager.readRawFile('Growth/milestones.md'))?.content).toBe('concurrent');
   expect(f.growthRepo.getById(id)?.status).toBe('pending');
 });
+
+it.each([undefined, 'personal_review', 'work_report'] as const)(
+  'sends mode-specific daily and monthly prompts for %s', async (reportMode) => {
+    const f = await setup('feishu');
+    await f.settingsRepo.setSection('habits.config', { items: [], scores: { [targetDate]: 9 } });
+    await f.daily.run({ targetDate, skipCollect: true, reportMode });
+    await f.monthly.run({ targetMonth, reportMode });
+    expect(f.prompts).toHaveLength(2);
+    for (const prompt of f.prompts) {
+      if (reportMode === 'work_report') {
+        for (const term of ['工作汇报', '精炼', '量化', '不编造指标']) expect(prompt).toContain(term);
+        expect(prompt).not.toMatch(/个人复盘|成长教练|时间与?精力|信息完整度|状态分|状态评分|手写反思|决策与计划回顾|卡点|reflection/);
+      } else {
+        for (const term of ['个人复盘', '信息完整度', '时间与精力分布', '决策与计划回顾', '事实依据', '卡点', '状态分']) {
+          expect(prompt).toContain(term);
+        }
+        expect(prompt).not.toContain('工作汇报');
+      }
+    }
+    if (reportMode !== 'work_report') {
+      expect(f.prompts[0]).toContain('状态评分：9/10');
+      expect(f.prompts[1]).toContain('平均状态分：9.0/10');
+    } else {
+      expect(f.prompts[0]).toContain('明日重点');
+      expect(f.prompts[1]).toContain('下月规划');
+      expect(f.prompts[1]).toContain('summary-daily');
+      expect(f.prompts[1]).toContain(MILESTONES_BLOCK_START);
+    }
+  }
+);

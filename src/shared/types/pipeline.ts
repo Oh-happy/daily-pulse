@@ -7,6 +7,8 @@ import type { GrowthMilestoneStatus } from './growth';
 
 export type SummaryKind = 'daily' | 'monthly';
 
+export type ReportMode = 'personal_review' | 'work_report';
+
 export type PipelineStage =
   | 'collecting'
   | 'building_context'
@@ -31,6 +33,7 @@ export interface PipelineProgressEvent {
 
 export interface DailyPipelineOptions {
   targetDate: LocalDateString;
+  reportMode?: ReportMode;
   skipCollect?: boolean;
   collectorIds?: CollectorId[];
   pushExternal?: boolean;
@@ -40,6 +43,7 @@ export interface DailyPipelineOptions {
 
 export interface DailyPipelineRequest {
   targetDate: LocalDateString;
+  reportMode?: ReportMode;
   skipCollect?: boolean;
   collectorIds?: CollectorId[];
   pushExternal?: boolean;
@@ -62,12 +66,14 @@ export interface DailyPipelineResult extends AiRouting {
 
 export interface MonthlyPipelineOptions {
   targetMonth: LocalMonthString;
+  reportMode?: ReportMode;
   signal?: AbortSignal;
   onProgress?: (event: PipelineProgressEvent) => void;
 }
 
 export interface MonthlyPipelineRequest {
   targetMonth: LocalMonthString;
+  reportMode?: ReportMode;
 }
 
 export interface MonthlyPipelineResult extends AiRouting {

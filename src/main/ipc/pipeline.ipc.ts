@@ -31,6 +31,7 @@ const VALID_COLLECTOR_IDS = new Set<CollectorId>([
 ]);
 const VALID_SUMMARY_KINDS = new Set<SummaryKind>(['daily', 'monthly']);
 const VALID_MILESTONE_STATUSES = new Set<GrowthMilestoneStatus>(['pending', 'accepted', 'dismissed']);
+const VALID_REPORT_MODES = new Set(['personal_review', 'work_report']);
 
 function requireNonEmptyString(value: unknown, fieldName: string): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -72,8 +73,15 @@ export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
         collectorIds = request.collectorIds;
       }
 
+      if (
+        request.reportMode !== undefined &&
+        (typeof request.reportMode !== 'string' || !VALID_REPORT_MODES.has(request.reportMode))
+      ) {
+        throw new AppError(ERROR_CODES.INVALID_INPUT, 'reportMode 必须为 personal_review 或 work_report。');
+      }
       return deps.dailyPipeline.run({
         targetDate,
+        reportMode: request.reportMode,
         skipCollect: request.skipCollect,
         collectorIds,
         pushExternal: request.pushExternal
@@ -95,7 +103,13 @@ export function registerPipelineIpcHandlers(deps: IpcDependencies): void {
         throw new AppError(ERROR_CODES.INVALID_PERIOD_KEY, `无效的月报月份：${targetMonth}`);
       }
 
-      return deps.monthlyPipeline.run({ targetMonth });
+      if (
+        request.reportMode !== undefined &&
+        (typeof request.reportMode !== 'string' || !VALID_REPORT_MODES.has(request.reportMode))
+      ) {
+        throw new AppError(ERROR_CODES.INVALID_INPUT, 'reportMode 必须为 personal_review 或 work_report。');
+      }
+      return deps.monthlyPipeline.run({ targetMonth, reportMode: request.reportMode });
     }
   );
 

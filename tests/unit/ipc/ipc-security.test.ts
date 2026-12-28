@@ -74,6 +74,7 @@ vi.mock('electron', () => ({
 }));
 
 import {
+  type IpcDependencies,
   registerIpcHandlers,
   sanitizeJsonValue,
   sanitizeSensitiveText,
@@ -1056,4 +1057,43 @@ it('isolates keys on provider or origin changes before listing or testing models
   }
   expect(fetch).not.toHaveBeenCalled();
   expect(changeApiDestination(old,{...old,baseUrl:new URL('/v2',old.baseUrl).href}).secretRef).toBe(old.secretRef);
+});
+
+describe('report input validation', () => {
+  it.each([
+    [IPC_CHANNELS.PIPELINE_GENERATE_DAILY, { targetDate: '2026-12-28' }, 'dailyPipeline'],
+    [IPC_CHANNELS.PIPELINE_GENERATE_MONTHLY, { targetMonth: '2026-12' }, 'monthlyPipeline']
+  ] as const)('validates modes before running %s', async (channel, period, pipeline) => {
+    const run = vi.fn(async () => ({}));
+    registerIpcHandlers({ [pipeline]: { run } } as unknown as IpcDependencies);
+    for (const request of [period, { ...period, reportMode: 'personal_review' }, { ...period, reportMode: 'work_report' }]) {
+      expect(await invokeHandler(channel, request)).toMatchObject({ ok: true });
+      expect(run).toHaveBeenLastCalledWith(expect.objectContaining(request));
+    }
+    for (const reportMode of [null, '', 'work', 1, ['work_report']]) {
+      expect(await invokeHandler(channel, { ...period, reportMode })).toMatchObject({
+        ok: false, error: { code: ERROR_CODES.INVALID_INPUT }
+      });
+    }
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('validates habits and scores together, preserving scores on item-only updates', async () => {
+    const db = await DailyPulseDatabase.open({ filePath: ':memory:' });
+    try {
+      const settingsRepo = new SettingsRepository(db);
+      registerIpcHandlers({ settingsRepo } as IpcDependencies);
+      const save = (value: unknown) => invokeHandler(IPC_CHANNELS.SETTINGS_UPDATE_SECTION, 'habits.config', value);
+      const scores = { '2024-02-29': 10, '2024-01-01': 1 };
+      expect(await save({ items: [], scores })).toMatchObject({ ok: true, data: { scores } });
+      for (const bad of [null, [], { bad: 5 }, { '2023-02-29': 1 }, ...[0, 11, 5.5, '4'].map(n => ({ '2024-02-29': n }))]) {
+        expect(await save({ items: [], scores: bad })).toMatchObject({ ok: false });
+      }
+      expect(await save({ items: [{}], scores: {} })).toMatchObject({ ok: false });
+      expect(await save({ items: [] })).toEqual({ ok: true, data: { items: [], scores } });
+      expect(await save({ items: [], scores: {} })).toEqual({ ok: true, data: { items: [], scores: {} } });
+    } finally {
+      await db.close();
+    }
+  });
 });

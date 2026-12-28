@@ -8,7 +8,7 @@ import path from 'node:path';
 import { isSecureLink, type FeishuWorkspaceConfig } from '@shared/types';
 import { updateMobileConfig } from './mobile-bridge.ipc';
 import { DEFAULT_APP_SETTINGS, DEFAULT_FEISHU_WORKSPACE_CONFIG } from '@shared/constants/defaults';
-import { normalizeCompletedDates, type HabitsConfig } from '@shared/habits';
+import { isDailyScore, normalizeDailyScores, normalizeCompletedDates, type HabitsConfig } from '@shared/habits';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
 import {
   AppError,
@@ -648,7 +648,8 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
       let valueToSave: AppSettingsMap[K] = value;
       if (key === 'habits.config') {
         requireInput(extra.length === 0);
-        const rawItems = (value as Record<string, unknown>).items;
+        const rawObj = value as Record<string, unknown>;
+        const rawItems = rawObj.items;
         requireInput(Array.isArray(rawItems) && rawItems.length <= 50);
         const seen = new Set<string>();
         const cleaned: HabitsConfig['items'] = [];
@@ -676,7 +677,18 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
             completedDates: normalizeCompletedDates(row.completedDates as string[])
           });
         }
-        return (await deps.settingsRepo.setSection('habits.config', { items: cleaned })) as AppSettingsMap[K];
+        // Older habit editors send only items. An explicit {} clears the scores.
+        const scores = rawObj.scores === undefined
+          ? deps.settingsRepo.getSection('habits.config', DEFAULT_APP_SETTINGS['habits.config']).scores ?? {}
+          : rawObj.scores;
+        requireInput(scores && typeof scores === 'object' && !Array.isArray(scores));
+        for (const [date, score] of Object.entries(scores)) {
+          requireInput(isDailyScore(date, score), '状态分须使用有效日期和 1–10 的整数');
+        }
+        return (await deps.settingsRepo.setSection('habits.config', {
+          items: cleaned,
+          scores: normalizeDailyScores(scores as Record<string, unknown>)
+        })) as AppSettingsMap[K];
       }
       if (key === 'vault.config') {
         valueToSave = validateVaultConfig(
@@ -724,38 +736,6 @@ export function registerSettingsIpcHandlers(deps: IpcDependencies): void {
 
       const saved = await deps.settingsRepo.setSection(key, valueToSave);
 
-      if (key === 'habits.config') {
-        requireInput(extra.length === 0);
-        const rawItems = (value as Record<string, unknown>).items;
-        requireInput(Array.isArray(rawItems) && rawItems.length <= 50);
-        const seen = new Set<string>();
-        const cleaned: HabitsConfig['items'] = [];
-        for (const item of rawItems) {
-          requireInput(item && typeof item === 'object' && !Array.isArray(item));
-          const row = item as Record<string, unknown>;
-          requireInput(
-            typeof row.id === 'string' &&
-              row.id.trim().length > 0 &&
-              row.id.length <= 80 &&
-              !seen.has(row.id) &&
-              typeof row.title === 'string' &&
-              row.title.trim().length > 0 &&
-              row.title.length <= 120 &&
-              typeof row.createdAt === 'string' &&
-              row.createdAt.length <= 64 &&
-              Array.isArray(row.completedDates) &&
-              row.completedDates.every((d) => typeof d === 'string')
-          );
-          seen.add(row.id);
-          cleaned.push({
-            id: row.id.trim(),
-            title: row.title.replace(/\s+/g, ' ').trim().slice(0, 120),
-            createdAt: row.createdAt,
-            completedDates: normalizeCompletedDates(row.completedDates as string[])
-          });
-        }
-        return (await deps.settingsRepo.setSection('habits.config', { items: cleaned })) as AppSettingsMap[K];
-      }
       if (key === 'vault.config') {
         const vaultConfig = saved as VaultConfig;
         const trimmedPath = vaultConfig.vaultPath?.trim() || null;

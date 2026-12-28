@@ -4,7 +4,7 @@ import {
   type FeishuWorkspaceService
 } from '../feishu/workspace.service';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
-import { DEFAULT_HABITS_CONFIG, formatHabitsContext } from '@shared/habits';
+import { DEFAULT_HABITS_CONFIG, formatDailyScoreContext, formatHabitsContext } from '@shared/habits';
 import {
   AppError,
   ERROR_CODES,
@@ -156,19 +156,27 @@ export class DailyPipeline {
         cloud ? null : this.deps.vaultManager.readRawFile('Plans/goals.md').catch(() => null)
       ]);
       const quickNotes = this.deps.notesRepo.listByDate(targetDate);
-      const habits = this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG).items;
-      const habitsText = formatHabitsContext(habits, targetDate);
-      const goalsWithHabits = [goalsFile?.content?.trim(), habitsText].filter(Boolean).join('\n\n') || null;
+      const workReport = options.reportMode === 'work_report';
+      const habits = workReport ? undefined : this.deps.settingsRepo.getSection('habits.config', DEFAULT_HABITS_CONFIG);
+      const scoreText = formatDailyScoreContext(habits?.scores, targetDate);
       const context = buildDailyContext({
         targetDate,
         snapshots: snapshots.filter((s) => s.collectorId !== 'quick_notes'),
         quickNotes,
         roadmap: roadmapFile?.content ?? null,
-        goals: goalsWithHabits
+        goals: workReport ? null : goalsFile?.content
       });
 
-      const prompts = this.deps.aiRouter.getPrompts();
-      const userPrompt = renderTemplate(prompts.dailyTemplate, {
+      const template = workReport
+        ? `请根据 {{date}} 的工作记录撰写日报，仅提取与工作相关的事实。
+### 采集记录
+{{collected_context}}
+### 工作线索
+{{user_notes}}
+### 计划参考
+{{existing_roadmap}}`
+        : this.deps.aiRouter.getPrompts().dailyTemplate;
+      const userPrompt = renderTemplate(template, {
         date: targetDate,
         weekday: context.weekday,
         collected_context: context.collectedContext,
@@ -176,11 +184,17 @@ export class DailyPipeline {
         user_notes: context.userNotes
       });
 
+      const modeDirective =
+        workReport
+          ? '当前为【工作汇报模式（对外/给领导看）】：语气精炼客观、结果导向，按项目/模块用“动作 + 量化结果”呈现「核心产出」「关键进展与风险」「明日重点」，去除私人情绪与冗余流水账，方便直接复制发送。'
+          : '当前为【个人复盘模式（深度自省）】：1) 开头先输出一个引用块「> 信息完整度：高/中/低 — 简述今日采集覆盖面与数据盲区，绝不凭空编造」；2) 输出「时间与精力分布」Markdown 表格；3) 输出「决策与计划回顾」表格（列：决策/计划 | 状态(✅ 已落地 / ⚠️ 部分推进 / ❌ 未启动) | 事实依据）；4) 在「问题与卡点」中标注（带着走 / 已消化），有记录时结合今日状态分剖析原因，缺失时不要推测。';
+
       emit('generating', '正在调用 AI 引擎生成每日总结...', 60);
       const generated = await this.deps.aiRouter.generate({
         systemPrompt:
-          '你是 DailyPulse 的个人每日复盘助手。只输出结构化中文 Markdown 正文，不重复日期 H1 标题，不输出任何 DAILYPULSE 注释标记。',
-        userPrompt,
+          `你是 DailyPulse 的日报助手。严格依据事实，不编造指标。只输出结构化中文 Markdown 正文，不重复日期 H1 标题，不输出任何 DAILYPULSE 注释标记。${modeDirective}`,
+        userPrompt: [userPrompt, habits && formatHabitsContext(habits.items, targetDate), scoreText]
+          .filter(Boolean).join('\n\n'),
         signal: options.signal,
         onProgress: (ai) => {
           const messages = {
