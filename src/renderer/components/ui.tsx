@@ -102,6 +102,7 @@ export interface WorkspaceValue {
   openDaily?: (date: string, query?: string) => void;
   openMonthly?: (month?: string, query?: string, section?: string) => void;
   openGoals?: (goalId?: string) => void;
+  openMemo?: () => void;
   openChat: (target: import('./ReviewChatDrawer').ChatTarget) => void;
   openBrowser: (url: string) => void;
   choose: () => Promise<void>;

@@ -555,6 +555,7 @@ function Desktop() {
         openDaily,
         openMonthly,
         openGoals,
+        openMemo: showMemo,
         openBrowser,
         openChat: target => { setSearchOpen(false); setMemoOpen(false); openChat(target); },
         choose,

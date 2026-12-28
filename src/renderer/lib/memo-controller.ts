@@ -95,6 +95,9 @@ export function createMemoController(notesApi: MemoNotesApi, day: string, change
         return reload();
       });
     },
+    edit(id: string, patch: UpdateQuickNoteInput) {
+      return update(id, () => patch);
+    },
     pin(id: string) {
       return update(id, note => ({ pinned: !note.pinned }));
     },

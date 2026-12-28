@@ -16,7 +16,8 @@ import {
   X
 } from 'lucide-react';
 import { Action, api, ipc, notify, stamp, useRead, useSpace, useTick, Usage, canLeave } from '../components/ui';
-import { Notes, useNotes } from '../components/Notes';
+import { useNotes } from '../components/Notes';
+import { DashboardMemoCard } from '../components/DashboardMemoCard';
 import { DailyHabitsCard } from '../components/DailyHabitsCard';
 import { CategoryBreakdownBar, DailyScoreStrip, ReviewHeatmap, CountdownCard, TimeAwarenessCard } from '../components/InsightsWidgets';
 import { DEFAULT_HABITS_CONFIG } from '@shared/habits';
@@ -25,7 +26,7 @@ import { Generate, readReportMode } from '../components/Generate';
 import { Markdown } from '../components/Markdown';
 import { WeChatImportPanel } from '../components/WeChatImportPanel';
 export default function Dashboard() {
-  const { day, version, vault, storageMode, go, refresh, settings, openDaily, openGoals } = useSpace();
+  const { day, version, vault, storageMode, go, refresh, settings, openDaily, openGoals, openMemo } = useSpace();
   const reportMode = storageMode === 'feishu' ? 'personal_review' : readReportMode();
   const work = reportMode === 'work_report';
   const report = useWorkReport('daily', day);
@@ -168,7 +169,8 @@ export default function Dashboard() {
       <div style={{ display: scope === 'day' ? 'contents' : 'none' }}>
       <div className="metrics">
         {cards.map(([Icon, title, value, desc], index) => (
-          <button type="button" className="detail-card" key={title} aria-haspopup="dialog" onClick={() => setMetric(index)}>
+          <button type="button" className="detail-card" key={title} aria-haspopup={index === 3 ? undefined : 'dialog'}
+            onClick={() => index === 3 ? openMemo?.() : setMetric(index)}>
             <span className="row">
               <Icon />
               {title}
@@ -178,10 +180,9 @@ export default function Dashboard() {
           </button>
         ))}
       </div>
-      {metric !== null && (
+      {metric !== null && metric !== 3 && (
         <DetailDialog title={'今日' + cards[metric][1]} close={() => setMetric(null)}>
-          {metric === 3 ? <Notes notes={notes} /> :
-            metric === 2 ? <Usage data={usage} title="按应用统计" /> :
+          {metric === 2 ? <Usage data={usage} title="按应用统计" /> :
             detailItems.length ? detailItems.map(item => (
               <article className="entry" key={item.id}>
                 <small>{[stamp(item.timestamp), item.projectOrContext, item.metrics?.model].filter(Boolean).join(' · ')}</small>
@@ -191,24 +192,22 @@ export default function Dashboard() {
             )) : <small>今天暂无{cards[metric][1]}记录。</small>}
         </DetailDialog>
       )}
-      <div className="insights-two-col">
-        <TimeAwarenessCard />
-        <CountdownCard goals={goals} />
-      </div>
-      <DailyScoreStrip day={day} config={habitsConfig} onSaved={refresh} />
-      <Notes notes={notes} />
-      <DailyHabitsCard />
-      <div className="insights-two-col">
-        <ReviewHeatmap
+      <div className="dashboard-bento">
+        <div className="dashboard-bento-card"><TimeAwarenessCard /></div>
+        <div className="dashboard-bento-card dashboard-bento-wellbeing">
+          <DailyScoreStrip day={day} config={habitsConfig} onSaved={refresh} />
+          <CountdownCard goals={goals} />
+        </div>
+        <div className="dashboard-bento-card"><DashboardMemoCard /></div>
+        <div className="dashboard-bento-card"><DailyHabitsCard /></div>
+        <div className="dashboard-bento-card"><ReviewHeatmap
           month={monthPrefix}
           reviewDays={monthReviewDays}
           scores={habitsConfig.scores}
           onSelectDay={openDaily}
-        />
-        <CategoryBreakdownBar stats={usage} title="今日专注时间分布" />
-      </div>
-      <div className="cols">
-        <section>
+        /></div>
+        <div className="dashboard-bento-card"><CategoryBreakdownBar stats={usage} title="今日专注时间分布" />
+          {!usage?.apps.some(app => app.totalDurationSec > 0) && <div className="insight-card"><div className="insight-card-head"><span className="insight-title">今日专注时间分布</span></div><small>暂无专注应用数据，开始工作后将在这里展示时间占比。</small></div>}</div>        <section className="dashboard-bento-card dashboard-bento-preview">
           <div className="row">
             <h2>{work ? '工作汇报版预览' : '日报预览'}</h2>
             <CloudLink url={doc?.documentUrl} />
@@ -224,7 +223,7 @@ export default function Dashboard() {
             )}
           </div>
         </section>
-        <section>
+        <section className="dashboard-bento-card dashboard-bento-preview">
           <h2>日程与待办 · {agenda.length}</h2>
           {!agenda.length && <small>采集日历与任务后，在这里查看安排。</small>}
           <div className="preview">
