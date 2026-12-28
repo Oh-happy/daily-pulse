@@ -479,6 +479,39 @@ header .header-vault-btn:hover {
   flex: 1 1 180px;
   min-width: 120px;
 }
+.browser-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid var(--line);
+}
+.browser-notice-info {
+  background: var(--surface-2, #f4f6f8);
+  color: var(--ink);
+}
+.browser-notice-success {
+  background: #e8f7f0;
+  color: #0e6245;
+  border-bottom-color: #bfe8d4;
+}
+.browser-notice-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-bottom-color: #fecaca;
+}
+.browser-notice button {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
 .browser-viewport {
   /* Native WebContentsView paints above DOM controls. */
   margin-left: 12px;

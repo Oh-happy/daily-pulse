@@ -32,13 +32,32 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
   const [state, setState] = useState<BrowserState>(emptyState);
   const [address, setAddress] = useState('');
   const [newTabDraft, setNewTabDraft] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ text: string; kind: 'info' | 'success' | 'error' } | null>(null);
   const [ready, setReady] = useState(false);
+  const noticeTimerRef = useRef<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const homeRef = useRef<HTMLElement>(null);
   const stateRef = useRef(state);
   const active = state.tabs.find((tab) => tab.id === state.activeTabId);
   stateRef.current = state;
+
+  const showNotice = useCallback((text: string, kind: 'info' | 'success' | 'error' = 'info', autoHideMs = 5000) => {
+    if (noticeTimerRef.current) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setNotice({ text, kind });
+    if (autoHideMs > 0) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        setNotice(null);
+        noticeTimerRef.current = null;
+      }, autoHideMs);
+    }
+  }, []);
+
+  useEffect(() => () => {
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -115,41 +134,59 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
       document.removeEventListener('visibilitychange', syncBounds);
       void api.browser.setBounds({ x: 0, y: 0, width: 1, height: 1, visible: false });
     };
-  }, [syncBounds, active?.id, ready]);
+  }, [syncBounds, active?.id, ready, notice]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
     if (!address.trim()) return;
     try {
       const url = normalizeUserUrl(address.trim());
-      void ipc(api.browser.openUrl(url, newTabDraft ? { newTab: true } : undefined)).then(() => setNewTabDraft(false)).catch(report);
+      void ipc(api.browser.openUrl(url, newTabDraft ? { newTab: true } : undefined))
+        .then(() => setNewTabDraft(false))
+        .catch((error) => showNotice(failure(error), 'error', 6000));
     } catch (error) {
-      report(error);
+      showNotice(failure(error), 'error', 6000);
     }
   }
 
   async function saveLink() {
     if (!active?.url) return;
-    const url = sanitizePersistedUrl(active.url);
-    await ipc(api.notes.create({
-      content: `[${scrubSensitiveText(active.title) || url}](${url})`,
-      category: 'memo',
-      tags: ['网页链接'],
-      noteDate: day
-    }));
-    notify('已保存网页链接到今日随手记');
+    try {
+      const url = sanitizePersistedUrl(active.url);
+      await ipc(api.notes.create({
+        content: `[${scrubSensitiveText(active.title) || url}](${url})`,
+        category: 'memo',
+        tags: ['网页链接'],
+        noteDate: day
+      }));
+      showNotice('已保存网页链接到今日随手记（可在「今日概览」底部查看）', 'success');
+      notify('已保存网页链接到今日随手记');
+    } catch (error) {
+      showNotice(`保存链接失败：${failure(error)}`, 'error', 6000);
+    }
   }
 
   async function capturePage() {
     if (!active?.url) return;
-    const page = await ipc(api.browser.capturePage(active.id));
-    await ipc(api.notes.create({
-      content: `[${page.title}](${page.url})\n\n${page.excerpt}${page.truncated ? '\n\n（正文摘录已截断）' : ''}`,
-      category: 'memo',
-      tags: ['网页摘录'],
-      noteDate: day
-    }));
-    notify('已提取网页正文到今日随手记，生成日报时将自动纳入 AI 总结');
+    showNotice('正在读取当前网页正文…', 'info', 0);
+    try {
+      const page = await ipc(api.browser.capturePage(active.id));
+      const charCount = page.excerpt.length;
+      if (!charCount) {
+        showNotice('当前网页未提取到可见正文，请确认页面已加载完成', 'error', 6000);
+        return;
+      }
+      await ipc(api.notes.create({
+        content: `[${page.title}](${page.url})\n\n${page.excerpt}${page.truncated ? '\n\n（正文摘录已截断）' : ''}`,
+        category: 'memo',
+        tags: ['网页摘录'],
+        noteDate: day
+      }));
+      showNotice(`已提取网页正文（${charCount} 字）到今日随手记，生成日报时将自动纳入 AI 总结`, 'success', 6000);
+      notify('已提取网页正文到今日随手记，生成日报时将自动纳入 AI 总结');
+    } catch (error) {
+      showNotice(`提取正文失败：${failure(error)}`, 'error', 6000);
+    }
   }
 
   return (
@@ -216,19 +253,24 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
         />
         <button type="submit" className="primary">打开</button>
         <Action disabled={!active?.url || active.loading || newTabDraft || !vault.exists} title={vault.exists ? undefined : '请先连接本地知识库'} run={async () => {
-          const page = await ipc(api.browser.capturePage(active!.id, 12000));
-          setNotice('正在生成摘要…');
+          showNotice('正在读取正文并生成 AI 摘要…', 'info', 0);
           try {
+            const page = await ipc(api.browser.capturePage(active!.id, 12000));
             await collectArticle(page, day, vault.vaultPath);
-            setNotice('已收藏并生成 AI 摘要');
+            showNotice('已收藏到精读库并生成 AI 摘要', 'success', 6000);
           } catch (error) {
-            setNotice(failure(error));
-            throw error;
+            showNotice(`收藏失败：${failure(error)}`, 'error', 6000);
           }
         }}>收藏并 AI 总结</Action>
         <Action disabled={!active?.url || active.loading || newTabDraft} run={async () => {
-          const page = await ipc(api.browser.capturePage(active!.id, 12000));
-          openChat({scene:'browser', key:page.url, title:page.title || page.url, page});
+          showNotice('正在读取网页正文以开启 AI 伴读…', 'info', 0);
+          try {
+            const page = await ipc(api.browser.capturePage(active!.id, 12000));
+            setNotice(null);
+            openChat({scene:'browser', key:page.url, title:page.title || page.url, page});
+          } catch (error) {
+            showNotice(`开启伴读失败：${failure(error)}`, 'error', 6000);
+          }
         }}>问 AI（伴读）</Action>
         <Action disabled={!active?.url || active.loading || newTabDraft} run={capturePage}><BookOpenText />读正文入总结</Action>
         <Action disabled={!active?.url || active.loading || newTabDraft} run={saveLink}><Save />仅存链接</Action>
@@ -238,7 +280,12 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
           run={() => active && ipc(api.system.openExternal(active.url))}
         ><ExternalLink />系统浏览器打开</Action>
       </form>
-      {notice && <button role="status" onClick={() => setNotice('')}>{notice} ×</button>}
+      {notice && (
+        <div className={`browser-notice browser-notice-${notice.kind}`} role="status">
+          <span>{notice.text}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="关闭提示">×</button>
+        </div>
+      )}
       <div className="browser-viewport" ref={viewport} aria-label="网页视图">
         {active && (
           <section className="browser-home" ref={homeRef}>

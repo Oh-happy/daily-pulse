@@ -65,6 +65,8 @@ export const PAGE_CAPTURE_SCRIPT = String.raw`((maxChars) => {
   return { title: (document.title || '').slice(0, 4096), text: text.slice(0, maxChars), truncated: text.length > maxChars };
 })`;
 
+const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
 export function sanitizeBrowserCapture(
   raw: { url?: unknown; title?: unknown; text?: unknown; truncated?: unknown },
   maxChars: number = BROWSER_DEFAULT_CAPTURE_CHARS
@@ -72,10 +74,10 @@ export function sanitizeBrowserCapture(
   const url = sanitizePersistedUrl(typeof raw.url === 'string' ? raw.url : '');
   const limit = validateCaptureLength(maxChars);
   const title = scrubSensitiveText(
-    (typeof raw.title === 'string' ? raw.title : url).replace(/\s+/g, ' ').trim()
+    (typeof raw.title === 'string' ? raw.title : url).replace(ZERO_WIDTH_RE, '').replace(/\s+/g, ' ').trim()
   ).slice(0, 300);
   const text = scrubSensitiveText(
-    (typeof raw.text === 'string' ? raw.text : '').replace(/\s+/g, ' ').trim()
+    (typeof raw.text === 'string' ? raw.text : '').replace(ZERO_WIDTH_RE, '').replace(/\s+/g, ' ').trim()
   );
   return {
     url,
