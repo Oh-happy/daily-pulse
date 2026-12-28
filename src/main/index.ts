@@ -97,8 +97,18 @@ function getMinimizeToTray(settingsRepo: SettingsRepository | null): boolean {
     .minimizeToTray;
 }
 
+function ensureBrowserManager(): InAppBrowserManager | undefined {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return undefined;
+  }
+  browserManager ??= new InAppBrowserManager(() =>
+    mainWindow?.isDestroyed() ? null : mainWindow
+  );
+  return browserManager;
+}
+
 function attachMainWindowHandlers(win: BrowserWindow, settingsRepo: SettingsRepository): void {
-  browserManager ??= new InAppBrowserManager(() => (mainWindow?.isDestroyed() ? null : mainWindow));
+  ensureBrowserManager();
   const hideBrowser = () => browserManager?.setWindowVisible(false);
   const showBrowser = () => browserManager?.setWindowVisible(true);
   win.on('hide', hideBrowser);
@@ -108,16 +118,16 @@ function attachMainWindowHandlers(win: BrowserWindow, settingsRepo: SettingsRepo
   win.on('restore', showBrowser);
   win.on('focus', showBrowser);
   win.on('resize', hideBrowser);
-  win.on('moved', hideBrowser);
   win.on('close', (event) => {
+    if (!isQuitting && getMinimizeToTray(settingsRepo)) {
+      event.preventDefault();
+      browserManager?.setWindowVisible(false);
+      win.hide();
+      return;
+    }
     browserManager?.destroyAll();
     browserManager = null;
     if (isQuitting) {
-      return;
-    }
-    if (getMinimizeToTray(settingsRepo)) {
-      event.preventDefault();
-      win.hide();
       return;
     }
     if (process.platform !== 'darwin') {
@@ -750,7 +760,7 @@ if (!startupAborted && !smokeFinished) {
         }
 
         registerIpcHandlers({
-          getBrowserManager: () => browserManager ?? undefined,
+          getBrowserManager: () => ensureBrowserManager(),
           mobileBridge,
           feishuWorkspaceService: feishuWorkspace,
           collectorRegistry,
