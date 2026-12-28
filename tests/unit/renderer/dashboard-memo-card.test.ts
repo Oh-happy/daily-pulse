@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -98,6 +100,17 @@ describe('dashboard memo categories and filtering', () => {
     expect(html).toContain('保存修改');
     expect(html).toContain('删除');
     expect(html).toContain('aria-label="关闭编辑随手记"');
+    expect(html).toContain('⌘/Ctrl+Enter 保存');
+  });
+
+  it('guards backdrop dismissal with onMouseDown target checks and binds isMemoSaveKey shortcuts', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/renderer/components/DashboardMemoCard.tsx'), 'utf8');
+    expect(source).toContain('onMouseDown={event => {');
+    expect(source).toContain('event.target === event.currentTarget');
+    expect(source).not.toContain('className="shade dashboard-memo-shade" onClick=');
+    expect(source).toContain('isMemoSaveKey(');
+    expect(source).toContain('onKeyDown={onFieldKeyDown}');
+    expect(source).toContain('ensureMemoController(');
   });
 
   it('shows a truthful missing-note state when another window removed the edited item', () => {

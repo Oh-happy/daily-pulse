@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NotesChangedEvent, QuickNote } from '@shared/types';
+import type { ListQuickNotesFilter, NotesChangedEvent, QuickNote } from '@shared/types';
 
 const controllerPath = '../../../src/renderer/lib/memo-controller';
 const { createMemoController } = await import(controllerPath);
+const memosPath = '../../../src/renderer/lib/dashboard-memos';
+const { ensureMemoController } = await import(memosPath);
 
 function note(): QuickNote {
   return {
@@ -18,7 +20,7 @@ describe('dashboard memo controller integration', () => {
   let update: ReturnType<typeof vi.fn>;
   let remove: ReturnType<typeof vi.fn>;
   let api: {
-    list: () => Promise<QuickNote[]>;
+    list: (filter?: ListQuickNotesFilter) => Promise<QuickNote[]>;
     create: () => Promise<QuickNote>;
     update: (id: string, patch: Partial<QuickNote>) => Promise<QuickNote>;
     delete: (id: string) => Promise<boolean>;
@@ -79,5 +81,58 @@ describe('dashboard memo controller integration', () => {
     await Promise.resolve();
     expect(list).not.toHaveBeenCalled();
     controller.dispose();
+  });
+
+  it('recreates a live controller after StrictMode simulated cleanup so reads, edits, deletes and subscriptions work', async () => {
+    const changed = vi.fn();
+    const initial = ensureMemoController(null, '2026-12-28', (day: string) => createMemoController(api, day, changed));
+    expect(initial.recreated).toBe(true);
+    await vi.waitFor(() => expect(initial.entry.controller.loaded).toBe(true));
+
+    // Simulate React 18 StrictMode unmount cleanup.
+    initial.entry.disposed = true;
+    initial.entry.controller.dispose();
+    expect(listener).toBeUndefined();
+
+    // Simulate StrictMode remount on the same day.
+    const remount = ensureMemoController(initial.entry, '2026-12-28', (day: string) => createMemoController(api, day, changed));
+    expect(remount.recreated).toBe(true);
+    expect(remount.entry.controller).not.toBe(initial.entry.controller);
+    await vi.waitFor(() => expect(remount.entry.controller.loaded).toBe(true));
+    expect(listener).toBeTypeOf('function');
+
+    expect(await remount.entry.controller.edit('one', { content:'remount 保存成功' })).toBe(true);
+    expect(remount.entry.controller.notes[0].content).toBe('remount 保存成功');
+
+    current = { ...current, content:'remount 远程同步' };
+    listener?.({ action:'updated', noteId:'one', noteDate:'2026-12-28', timestamp:'2026-12-28T13:00:00.000Z' });
+    await vi.waitFor(() => expect(remount.entry.controller.notes[0].content).toBe('remount 远程同步'));
+
+    expect(await remount.entry.controller.remove('one')).toBe(true);
+    expect(await initial.entry.controller.reload()).toBe(false);
+    remount.entry.controller.dispose();
+  });
+
+  it('reuses an active controller on the same day and rolls over cleanly across midnight', async () => {
+    const changed = vi.fn();
+    const first = ensureMemoController(null, '2026-12-28', (day: string) => createMemoController(api, day, changed));
+    await vi.waitFor(() => expect(first.entry.controller.loaded).toBe(true));
+    const reused = ensureMemoController(first.entry, '2026-12-28', (day: string) => createMemoController(api, day, changed));
+    expect(reused.recreated).toBe(false);
+    expect(reused.entry.controller).toBe(first.entry.controller);
+
+    list.mockClear();
+    const nextDay = ensureMemoController(reused.entry, '2026-12-29', (day: string) => createMemoController(api, day, changed));
+    expect(nextDay.recreated).toBe(true);
+    expect(nextDay.entry.controller).not.toBe(first.entry.controller);
+    await vi.waitFor(() => expect(nextDay.entry.controller.loaded).toBe(true));
+    expect(list).toHaveBeenCalledWith({ date: '2026-12-29' });
+    expect(await first.entry.controller.reload()).toBe(false);
+
+    list.mockClear();
+    listener?.({ action:'updated', noteId:'old', noteDate:'2026-12-28', timestamp:'2026-12-28T23:59:59.000Z' });
+    await Promise.resolve();
+    expect(list).not.toHaveBeenCalled();
+    nextDay.entry.controller.dispose();
   });
 });

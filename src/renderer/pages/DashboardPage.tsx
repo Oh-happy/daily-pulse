@@ -1,6 +1,7 @@
 import { DetailDialog } from '../components/DetailDialog';
 import { ScopePicker, TaskOverview, useReviewDays } from '../components/TaskOverview';
 import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
+import { buildDashboardAgenda } from '../lib/dashboard-agenda';
 import type { Scope } from '../lib/overview';
 import { useWorkReport } from '../components/useWorkReport';
 import { workReportLabel } from '../lib/work-report';
@@ -26,7 +27,7 @@ import { Generate, readReportMode } from '../components/Generate';
 import { Markdown } from '../components/Markdown';
 import { WeChatImportPanel } from '../components/WeChatImportPanel';
 export default function Dashboard() {
-  const { day, version, vault, storageMode, go, refresh, settings, openDaily, openGoals, openMemo } = useSpace();
+  const { day, version, vault, storageMode, go, refresh, settings, openDaily, openGoals, openMemo, openTodo } = useSpace();
   const reportMode = storageMode === 'feishu' ? 'personal_review' : readReportMode();
   const work = reportMode === 'work_report';
   const report = useWorkReport('daily', day);
@@ -39,6 +40,9 @@ export default function Dashboard() {
   const monthReviewDays = reviews.filter(date => date.startsWith(monthPrefix + '-'));
   const goalsFile = useRead(() => vault.exists && storageMode !== 'feishu'
     ? api.markdown.readRawFile('Plans/goals.md')
+    : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, storageMode]);
+  const roadmapFile = useRead(() => vault.exists && storageMode !== 'feishu'
+    ? api.markdown.readRawFile('Plans/roadmap.md')
     : Promise.resolve({ ok: true as const, data: null }), [version, vault.exists, storageMode]);
   const goals = parseGoalsMarkdown(goalsFile?.content ?? '');
   const monthGoals = goals.filter(goal => goal.targetDate?.startsWith(monthPrefix + '-') ||
@@ -62,7 +66,8 @@ export default function Dashboard() {
   useEffect(
     () =>
       api.markdown.onFileChanged((e) => {
-        if (e.relativePath.replaceAll('\\', '/') === (work ? report.path : 'Daily/' + day + '.md')) refresh();
+        const rel = e.relativePath.replaceAll('\\', '/');
+        if (rel === (work ? report.path : 'Daily/' + day + '.md') || rel === 'Plans/roadmap.md') refresh();
       }),
     [day, refresh, work, report.path]
   );
@@ -95,9 +100,11 @@ export default function Dashboard() {
     [NotebookPen, '随手记', notes.length, notes.filter((n) => n.pinned).length + ' 条置顶']
   ] as const;
   const detailItems = (metric === 0 ? git : ai)?.items ?? [];
-  const agenda = data
-    .flatMap((r) => r.items)
-    .filter((i) => ['meeting', 'task'].includes(i.category));
+  const agenda = buildDashboardAgenda(
+    data.flatMap((r) => r.items),
+    roadmapFile?.content ?? '',
+    day
+  );
   return (
     <>
       <div className="review-header">
@@ -206,8 +213,18 @@ export default function Dashboard() {
           scores={habitsConfig.scores}
           onSelectDay={openDaily}
         /></div>
-        <div className="dashboard-bento-card"><CategoryBreakdownBar stats={usage} title="今日专注时间分布" />
-          {!usage?.apps.some(app => app.totalDurationSec > 0) && <div className="insight-card"><div className="insight-card-head"><span className="insight-title">今日专注时间分布</span></div><small>暂无专注应用数据，开始工作后将在这里展示时间占比。</small></div>}</div>        <section className="dashboard-bento-card dashboard-bento-preview">
+        <div className="dashboard-bento-card">
+          <CategoryBreakdownBar stats={usage} title="今日专注时间分布" />
+          {!usage?.apps.some(app => Number.isFinite(app.totalDurationSec) && app.totalDurationSec > 0) && (
+            <div className="insight-card">
+              <div className="insight-card-head">
+                <span className="insight-title">今日专注时间分布</span>
+              </div>
+              <small>暂无专注应用数据，开始工作后将在这里展示时间占比。</small>
+            </div>
+          )}
+        </div>
+        <section className="dashboard-bento-card dashboard-bento-preview">
           <div className="row">
             <h2>{work ? '工作汇报版预览' : '日报预览'}</h2>
             <CloudLink url={doc?.documentUrl} />
@@ -224,12 +241,34 @@ export default function Dashboard() {
           </div>
         </section>
         <section className="dashboard-bento-card dashboard-bento-preview">
-          <h2>日程与待办 · {agenda.length}</h2>
-          {!agenda.length && <small>采集日历与任务后，在这里查看安排。</small>}
+          <div className="row">
+            <h2>日程与待办 · {agenda.length}</h2>
+            <button type="button" onClick={() => openTodo?.(day)}>
+              待办事项 <ArrowUpRight />
+            </button>
+          </div>
+          {!agenda.length && <small>在「待办事项」新增今日任务，或采集日历与任务后，在这里查看安排。</small>}
           <div className="preview">
-            {agenda.map((i, n) => (
-              <p key={n}>
-                <em>{i.category === 'task' ? '待办' : '日程'}</em> {stamp(i.timestamp)} {i.title}
+            {agenda.map((item) => (
+              <p
+                key={item.key}
+                className="dashboard-agenda-item"
+                data-done={item.done || undefined}
+                data-overdue={item.overdue || undefined}
+              >
+                <em>{item.label}</em>
+                {(item.timestamp || item.meta) && <small>{item.timestamp ? stamp(item.timestamp) : item.meta}</small>}
+                {item.todoIndex !== undefined ? (
+                  <button
+                    type="button"
+                    className="dashboard-agenda-link"
+                    onClick={() => openTodo?.(item.todoDate ?? day, item.todoIndex)}
+                  >
+                    {item.done ? <s>{item.title}</s> : item.title}
+                  </button>
+                ) : (
+                  <span>{item.done ? <s>{item.title}</s> : item.title}</span>
+                )}
               </p>
             ))}
           </div>

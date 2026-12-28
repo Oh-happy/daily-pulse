@@ -1,20 +1,37 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
+const mockRoadmapContent = { value: '' };
 vi.mock('../../../src/renderer/components/ui', () => ({
   Action: ({ children }: { children: React.ReactNode }) => React.createElement('button', null, children),
   api: {
     collectors:{ getCatalog:vi.fn() },
-    markdown:{},
+    markdown:{
+      readRawFile: (path: string) => Promise.resolve({
+        ok: true as const,
+        data: path === 'Plans/roadmap.md' && mockRoadmapContent.value
+          ? { content: mockRoadmapContent.value }
+          : null
+      })
+    },
     wechat:{},
     appTracker:{}
   }, ipc:vi.fn(), notify:vi.fn(), stamp:(value:string) => value,
-  useRead:vi.fn(() => undefined), useTick:vi.fn(() => 0), Usage:() => React.createElement('span',null,'专注详情'),
+  useRead: (fn: () => Promise<{ ok: boolean; data: unknown }>) => {
+    const src = fn.toString();
+    if (src.includes('Plans/roadmap.md') && mockRoadmapContent.value) {
+      return { content: mockRoadmapContent.value };
+    }
+    return undefined;
+  },
+  useTick:vi.fn(() => 0), Usage:() => React.createElement('span',null,'专注详情'),
   canLeave:() => true,
   useSpace:() => ({
     day:'2026-12-28', version:0, vault:{ exists:true, feishuReady:true }, storageMode:'local',
-    go:vi.fn(), refresh:vi.fn(), settings:{}, openDaily:vi.fn(), openGoals:vi.fn(), openMemo:vi.fn()
+    go:vi.fn(), refresh:vi.fn(), settings:{}, openDaily:vi.fn(), openGoals:vi.fn(), openMemo:vi.fn(), openTodo:vi.fn()
   })
 }));
 vi.mock('../../../src/renderer/components/TaskOverview', () => ({
@@ -70,5 +87,38 @@ describe('dashboard daily Bento workbench', () => {
     expect(html.match(/class="preview"/g)).toHaveLength(2);
     expect(html).toContain('生成日报后，在这里查看摘要。');
     expect(html).toContain('采集日历与任务后，在这里查看安排。');
+    expect(html).toMatch(/<div class="row"><h2>日程与待办 · 0<\/h2><button type="button">待办事项 /);
+  });
+
+  it('merges live Plans/roadmap.md tasks into the agenda card even without collector snapshots', () => {
+    mockRoadmapContent.value = [
+      '## 今日待办',
+      '- [ ] 实时新增的今日任务 📅 2026-12-28',
+      '## 历史任务',
+      '- [ ] 需跟进的逾期任务 📅 2026-12-27'
+    ].join('\n');
+    try {
+      const html = renderToStaticMarkup(React.createElement(Dashboard));
+      expect(html).toContain('日程与待办 · 2');
+      expect(html).toContain('实时新增的今日任务');
+      expect(html).toContain('需跟进的逾期任务');
+      expect(html).toContain('data-overdue="true"');
+    } finally {
+      mockRoadmapContent.value = '';
+    }
+  });
+
+  it('keeps single-border Bento rules, equal-height stretch, dark-mode memo colors and hover specificity', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/renderer/styles/globals.css'), 'utf8');
+    expect(css).toContain('.dashboard-bento { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }');
+    expect(css).toContain('@media (max-width: 959px)');
+    expect(css).toContain('.dashboard-bento-card > :is(.insight-card, .habits-card, .dashboard-memo-card) { flex: 1; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }');
+    expect(css).toContain('.dashboard-bento-wellbeing > .insight-score-strip');
+    expect(css).toContain('.dashboard-bento-wellbeing > .insight-card');
+    expect(css).toMatch(/\.dashboard-memo-entry-meta em \{[^}]*var\(--memo-color/);
+    expect(css).toMatch(/:root\[data-theme='dark'\][\s\S]*--memo-memo:[\s\S]*--memo-pitfall:[\s\S]*--memo-idea:[\s\S]*--memo-plan:/);
+    expect(css).toContain('button.dashboard-memo-entry:hover:enabled');
+    expect(css).toContain(".dashboard-memo-filters button[data-category][aria-pressed='true']:hover:enabled");
+    expect(css.endsWith('\n')).toBe(true);
   });
 });

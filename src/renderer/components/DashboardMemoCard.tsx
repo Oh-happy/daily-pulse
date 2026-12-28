@@ -1,15 +1,27 @@
 import { LoaderCircle, PenLine, Pin, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { QuickNoteCategory } from '@shared/types';
-import { MEMO_CATEGORIES, nextFocusAfterTab, parseNoteTags } from '../lib/memo-drawer';
+import { MEMO_CATEGORIES, isMemoSaveKey, nextFocusAfterTab, parseNoteTags } from '../lib/memo-drawer';
 import {
   DASHBOARD_MEMO_FILTERS,
   dashboardMemoCounts,
   dashboardMemos,
+  ensureMemoController,
+  type MemoControllerEntry,
   type MemoFilter
 } from '../lib/dashboard-memos';
-import { createMemoController } from '../lib/memo-controller';
+import { createMemoController, type MemoController } from '../lib/memo-controller';
 import { api, failure, ipc, mod, notify, stamp, useSpace } from './ui';
+
+function makeMemoController(day: string, changed: () => void): MemoController {
+  return createMemoController({
+    list: filter => ipc(api.notes.list(filter)),
+    create: input => ipc(api.notes.create(input)),
+    update: (id, patch) => ipc(api.notes.update(id, patch)),
+    delete: id => ipc(api.notes.delete(id)),
+    onChanged: listener => api.notes.onChanged(listener)
+  }, day, changed);
+}
 
 export function EditMemoDialog({ id, controller, close }: {
   id: string;
@@ -107,9 +119,19 @@ export function EditMemoDialog({ id, controller, close }: {
     }
   }
 
-  return <div className="shade dashboard-memo-shade" onClick={requestClose}>
+  function onFieldKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (isMemoSaveKey(event.key, event.ctrlKey, event.metaKey, event.altKey)) {
+      event.preventDefault();
+      void save();
+    }
+  }
+
+  return <div className="shade dashboard-memo-shade" onMouseDown={event => {
+    if (event.target === event.currentTarget) requestClose();
+  }}>
     <section ref={dialogRef} className="dialog dashboard-memo-dialog" role="dialog" aria-modal="true"
-      aria-labelledby={titleId} onClick={event => event.stopPropagation()}>
+      aria-labelledby={titleId}>
       <div className="row">
         <h2 id={titleId}>编辑随手记</h2>
         <button type="button" aria-label="关闭编辑随手记" disabled={busy} onClick={requestClose}><X /></button>
@@ -117,14 +139,16 @@ export function EditMemoDialog({ id, controller, close }: {
       {missing ? <div className="notice warn" role="alert">这条随手记已在其他窗口删除，请关闭后查看最新列表。</div> : <>
         <label>正文<textarea ref={contentRef} rows={7} maxLength={20000} value={content}
           disabled={busy} onChange={event => setContent(event.target.value)}
-          placeholder="保留正文中的 Markdown 与待办条目" /></label>
+          onKeyDown={onFieldKeyDown}
+          placeholder="保留正文中的 Markdown 与待办条目 · ⌘/Ctrl+Enter 保存" /></label>
         <div className="row dashboard-memo-categories" role="group" aria-label="编辑随手记分类">
           {(Object.keys(MEMO_CATEGORIES) as QuickNoteCategory[]).map(key =>
             <button type="button" key={key} data-category={key} aria-pressed={category === key}
               disabled={busy} onClick={() => setCategory(key)}>{MEMO_CATEGORIES[key]}</button>)}
         </div>
         <label>标签<input aria-label="编辑随手记标签" value={tags} disabled={busy}
-          placeholder="# 标签 · 空格分隔" onChange={event => setTags(event.target.value)} /></label>
+          placeholder="# 标签 · 空格分隔" onChange={event => setTags(event.target.value)}
+          onKeyDown={onFieldKeyDown} /></label>
         <label className="dashboard-memo-pin"><input type="checkbox" checked={pinned} disabled={busy}
           onChange={event => setPinned(event.target.checked)} /><Pin />置顶这条随手记</label>
       </>}
@@ -143,18 +167,39 @@ export function EditMemoDialog({ id, controller, close }: {
 
 export function DashboardMemoCard() {
   const { day, version, openMemo } = useSpace();
-  const [controller] = useState(() => createMemoController({
-    list: filter => ipc(api.notes.list(filter)),
-    create: input => ipc(api.notes.create(input)),
-    update: (id, patch) => ipc(api.notes.update(id, patch)),
-    delete: id => ipc(api.notes.delete(id)),
-    onChanged: listener => api.notes.onChanged(listener)
-  }, day, () => setRevision(value => value + 1)));
   const [, setRevision] = useState(0);
+  const bump = useCallback(() => setRevision(value => value + 1), []);
+  const holderRef = useRef<MemoControllerEntry<MemoController> | null>(null);
+  if (!holderRef.current) {
+    holderRef.current = { day, controller: makeMemoController(day, bump), disposed: false };
+  }
+  const [controller, setController] = useState<MemoController>(() => holderRef.current!.controller);
   const [filter, setFilter] = useState<MemoFilter>('all');
   const [editing, setEditing] = useState<string>();
-  useEffect(() => () => controller.dispose(), [controller]);
-  useEffect(() => { if (version > 0) void controller.reload(); }, [version, controller]);
+  const lastVersionRef = useRef(version);
+
+  useEffect(() => {
+    const { entry, recreated } = ensureMemoController(
+      holderRef.current,
+      day,
+      targetDay => makeMemoController(targetDay, bump)
+    );
+    holderRef.current = entry;
+    if (recreated) {
+      setController(entry.controller);
+      setEditing(undefined);
+    }
+    return () => {
+      entry.disposed = true;
+      entry.controller.dispose();
+    };
+  }, [day, bump]);
+
+  useEffect(() => {
+    if (version === lastVersionRef.current) return;
+    lastVersionRef.current = version;
+    if (version > 0) void controller.reload();
+  }, [version, controller]);
 
   const counts = dashboardMemoCounts(controller.notes);
   const notes = dashboardMemos(controller.notes, filter);

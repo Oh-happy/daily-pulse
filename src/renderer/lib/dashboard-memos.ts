@@ -16,3 +16,28 @@ export function dashboardMemos(notes: QuickNote[], filter: MemoFilter): QuickNot
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
       b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
 }
+
+export interface MemoControllerEntry<T extends { dispose: () => void }> {
+  day: string;
+  controller: T;
+  disposed: boolean;
+}
+
+/**
+ * Reuse an active controller for the same day; recreate it after React 18 StrictMode
+ * simulated cleanup (disposed === true) or when `day` rolls over across midnight.
+ */
+export function ensureMemoController<T extends { dispose: () => void }>(
+  current: MemoControllerEntry<T> | null,
+  day: string,
+  create: (targetDay: string) => T
+): { entry: MemoControllerEntry<T>; recreated: boolean } {
+  if (current && !current.disposed && current.day === day) {
+    return { entry: current, recreated: false };
+  }
+  if (current && !current.disposed) current.controller.dispose();
+  return {
+    entry: { day, controller: create(day), disposed: false },
+    recreated: true
+  };
+}
