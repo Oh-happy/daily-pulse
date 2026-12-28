@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deep emerald-teal aurora base -->
+    <linearGradient id="bg" x1="0.08" y1="0.04" x2="0.92" y2="0.96">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="42%" stop-color="#059669"/>
+      <stop offset="100%" stop-color="#042f2e"/>
+    </linearGradient>
+    <!-- Soft atmospheric aurora glow top-right -->
+    <radialGradient id="aurora1" cx="0.78" cy="0.20" r="0.62">
+      <stop offset="0%" stop-color="#99f6e4" stop-opacity="0.58"/>
+      <stop offset="55%" stop-color="#34d399" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#042f2e" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Subtle warm-mint bottom-left counter-glow -->
+    <radialGradient id="aurora2" cx="0.18" cy="0.86" r="0.52">
+      <stop offset="0%" stop-color="#0d9488" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#042f2e" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Glass rim highlight -->
+    <linearGradient id="rim" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.52"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.05"/>
+    </linearGradient>
+    <!-- Dial ring gradient -->
+    <linearGradient id="dial" x1="0.8" y1="0.15" x2="0.2" y2="0.85">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#a7f3d0" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.16"/>
+    </linearGradient>
+    <!-- NE Growth arc highlight -->
+    <linearGradient id="neArc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#6ee7b7" stop-opacity="0.85"/>
+    </linearGradient>
+    <!-- Sunlit needle facet -->
+    <linearGradient id="needleLight" x1="0.8" y1="0.1" x2="0.2" y2="0.9">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#d1fae5"/>
+    </linearGradient>
+    <!-- Shaded needle facet -->
+    <linearGradient id="needleMid" x1="0.8" y1="0.1" x2="0.2" y2="0.9">
+      <stop offset="0%" stop-color="#a7f3d0"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <!-- Tail counterweight -->
+    <linearGradient id="needleTail" x1="0.2" y1="0.8" x2="0.8" y2="0.2">
+      <stop offset="0%" stop-color="#a7f3d0" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ecfdf5" stop-opacity="0.58"/>
+    </linearGradient>
+    <!-- Soft drop shadow for the compass needle -->
+    <filter id="needleShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#022c22" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+
+  <!-- macOS squircle canvas -->
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#aurora1)"/>
+  <rect x="64" y="64" width="896" height="896" rx="204" fill="url(#aurora2)"/>
+  <rect x="69" y="69" width="886" height="886" rx="199" fill="none" stroke="url(#rim)" stroke-width="10"/>
+
+  <!-- Subtle inner frosted dial disc -->
+  <circle cx="512" cy="512" r="308" fill="#ffffff" fill-opacity="0.06"/>
+  <!-- Main compass ring -->
+  <circle cx="512" cy="512" r="308" fill="none" stroke="url(#dial)" stroke-width="22"/>
+  <!-- Inner fine concentric calibration ring -->
+  <circle cx="512" cy="512" r="244" fill="none" stroke="#ffffff" stroke-opacity="0.13" stroke-width="6" stroke-dasharray="10 18"/>
+
+  <!-- Luminous NE growth quadrant arc -->
+  <path d="M 512 204 A 308 308 0 0 1 820 512" fill="none" stroke="url(#neArc)" stroke-width="24" stroke-linecap="round"/>
+
+  <!-- Cardinal precision ticks (N, E, S, W) -->
+  <rect x="502" y="152" width="20" height="44" rx="10" fill="#ffffff" fill-opacity="0.88"/>
+  <rect x="828" y="502" width="44" height="20" rx="10" fill="#ffffff" fill-opacity="0.88"/>
+  <rect x="502" y="828" width="20" height="44" rx="10" fill="#ffffff" fill-opacity="0.40"/>
+  <rect x="152" y="502" width="44" height="20" rx="10" fill="#ffffff" fill-opacity="0.40"/>
+
+  <!-- Sculpted two-facet compass needle pointing NE (45 deg) -->
+  <g filter="url(#needleShadow)">
+    <!-- NE bright facet (top-left half of arrow) -->
+    <polygon points="736,288 512,512 444,444" fill="url(#needleLight)"/>
+    <!-- NE mint facet (bottom-right half of arrow) -->
+    <polygon points="736,288 580,580 512,512" fill="url(#needleMid)"/>
+    <!-- SW translucent counterweight tail -->
+    <polygon points="316,708 444,444 512,512 580,580" fill="url(#needleTail)"/>
+  </g>
+
+  <!-- Center heartbeat pivot jewel -->
+  <circle cx="512" cy="512" r="56" fill="#042f2e"/>
+  <circle cx="512" cy="512" r="38" fill="#10b981"/>
+  <circle cx="512" cy="512" r="18" fill="#ffffff"/>
+
+  <!-- Guiding NE star spark -->
+  <path d="M 784 202 C 787 224 798 235 820 238 C 798 241 787 252 784 274 C 781 252 770 241 748 238 C 770 235 781 224 784 202 Z" fill="#ffffff" fill-opacity="0.96"/>
+</svg>

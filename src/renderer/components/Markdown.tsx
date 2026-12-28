@@ -798,21 +798,21 @@ export function MarkdownDualEditor({
               aria-pressed={showAi && showPersonal}
               onClick={() => { setShowAi(true); setShowPersonal(true); }}
             >
-              双栏
+              双栏对照
             </button>
             <button
               type="button"
               aria-pressed={showAi && !showPersonal}
               onClick={() => { setShowAi(true); setShowPersonal(false); }}
             >
-              仅读
+              只看简报
             </button>
             <button
               type="button"
               aria-pressed={!showAi && showPersonal}
               onClick={() => { setShowAi(false); setShowPersonal(true); }}
             >
-              仅写
+              专注手写
             </button>
             {!showPersonal && dirty && <small className="editorial-dirty-dot">未保存</small>}
           </div>
