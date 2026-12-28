@@ -71,6 +71,30 @@ export function readReportMode(): ReportMode {
   }
 }
 
+export function persistReportMode(mode: ReportMode) {
+  try {
+    localStorage.setItem('dailypulse.reportMode', mode);
+  } catch {
+    // Storage is optional; the current view still updates.
+  }
+}
+
+export function ReportModePicker({ mode, select, disabled = false }: {
+  mode: ReportMode;
+  select: (mode: ReportMode) => void;
+  disabled?: boolean;
+}) {
+  return <div className="editorial-seg report-mode-seg" role="group" aria-label="生成模式">
+    {(['personal_review', 'work_report'] as const).map(key =>
+      <button type="button" key={key} disabled={disabled}
+        aria-pressed={mode === key}
+        title={key === 'work_report'
+          ? disabled ? '工作汇报版需要本地或混合模式，飞书主文档仅保存个人复盘' : '精炼量化，独立保存到本地工作汇报文件'
+          : '个人复盘：含信息完整度自检、时间分布与上次决策回顾'}
+        onClick={() => select(key)}>{key === 'work_report' ? '工作汇报' : '个人复盘'}</button>)}
+  </div>;
+}
+
 export function Generate(props: Props) {
   return <Generation key={props.kind + props.period} {...props} />;
 }

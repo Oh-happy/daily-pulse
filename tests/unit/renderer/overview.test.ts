@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { editTask, tasks } from '../../../src/renderer/lib/roadmap';
 import { formatMoodContext, MOODS } from '@shared/habits';
 const modulePath = '../../../src/renderer/lib/overview';
-const { dayNumber, timePeriods, yearWeeks, inScope, taskStats, taskCards } = await import(modulePath);
+const { dayNumber, timePeriods, yearWeeks, reviewWeekDays, yearMonths, inScope, taskStats, taskCards } = await import(modulePath);
 
 it('uses local midnight, Monday, leap month and year boundaries', () => {
   expect(timePeriods(new Date(2024,0,1,0)).map((p: {fraction:number}) => p.fraction)).toEqual([0,0,0,0]);
@@ -23,6 +23,35 @@ it('clips coverage to the year, including leap years starting Sunday, without ex
   expect(cells[52]).toEqual({ week:53, current:true, count:1 });
   expect(cells.filter((c: {count:number}) => c.count)).toHaveLength(2);
   expect(yearWeeks('2027-01-01', [])[0].current).toBe(true);
+});
+
+it('builds a Monday-Sunday seven-day strip and a real twelve-month report matrix', () => {
+  const week = reviewWeekDays('2026-12-28', ['2026-12-28', '2027-01-03', '2027-01-03', '2027-01-04']);
+  expect(week).toHaveLength(7);
+  expect(week[0]).toEqual({ date:'2026-12-28', weekday:'一', reviewed:true, current:true });
+  expect(week[6]).toEqual({ date:'2027-01-03', weekday:'日', reviewed:true, current:false });
+  expect(week.map((day: {date:string}) => day.date)).toEqual([
+    '2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'
+  ]);
+  const months = yearMonths('2026-12-28', ['2026-01-01','2026-01-01','2026-02-01','2027-01-01'],
+    ['2026-01','2026-12','2026-13','invalid']);
+  expect(months).toHaveLength(12);
+  expect(months[0]).toEqual({ key:'2026-01', month:1, current:false, hasReport:true, reviewDays:1 });
+  expect(months[1]).toMatchObject({ key:'2026-02', hasReport:false, reviewDays:1 });
+  expect(months[11]).toMatchObject({ key:'2026-12', current:true, hasReport:true, reviewDays:0 });
+  expect(yearMonths('2026-12-28', [], []).every((month: {hasReport:boolean;reviewDays:number}) => !month.hasReport && !month.reviewDays)).toBe(true);
+});
+
+it('keeps each scope statistics and cards restricted to that period', () => {
+  const items = tasks('- [ ] today @2026-12-28\n- [x] week @2026-12-30\n- [ ] next @2027-01-02\n- [ ] late @2026-12-27');
+  expect(taskStats(items, '2026-12-28', 'day').due.map((item: {displayName:string}) => item.displayName)).toEqual(['today']);
+  expect(taskStats(items, '2026-12-28', 'week').due.map((item: {displayName:string}) => item.displayName)).toEqual(['today','week','next']);
+  expect(taskStats(items, '2026-12-28', 'month').due.map((item: {displayName:string}) => item.displayName)).toEqual(['today','week','late']);
+  for (const scope of ['day','week','month'] as const) {
+    const cards = taskCards(items, '2026-12-28', scope, true);
+    expect(cards.find((card: {id:string}) => card.id === scope)?.items).toHaveLength(scope === 'day' ? 1 : scope === 'week' ? 3 : 3);
+    expect(cards.find((card: {id:string}) => card.id === 'overdue')?.items).toHaveLength(1);
+  }
 });
 
 it('groups pending tasks by urgency and priority and preserves markdown and plan IDs', () => {

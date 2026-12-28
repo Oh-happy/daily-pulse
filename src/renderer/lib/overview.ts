@@ -1,4 +1,5 @@
 import { validDate, type RoadmapTask } from './roadmap';
+import { weekDates } from '@shared/iso-week';
 
 const DAY = 86400000;
 export function dayNumber(day: string) {
@@ -42,6 +43,33 @@ export function yearWeeks(day: string, reviews: string[]) {
     if (date.startsWith(year + '-') && validDate(date)) cells[index(date)].count++;
   }
   return cells;
+}
+
+export function reviewWeekDays(day: string, reviews: string[]) {
+  const dates = weekDates(day);
+  const reviewed = new Set(reviews.filter(validDate));
+  return dates.map((date, index) => ({
+    date,
+    weekday: '一二三四五六日'[index],
+    reviewed: reviewed.has(date),
+    current: date === day
+  }));
+}
+
+export function yearMonths(day: string, reviews: string[], monthlyReports: string[]) {
+  const year = day.slice(0, 4);
+  const reviewDays = new Set(reviews.filter(validDate));
+  const reports = new Set(monthlyReports);
+  return Array.from({ length: 12 }, (_, index) => {
+    const key = year + '-' + String(index + 1).padStart(2, '0');
+    return {
+      key,
+      month: index + 1,
+      current: key === day.slice(0, 7),
+      hasReport: reports.has(key),
+      reviewDays: [...reviewDays].filter(date => date.startsWith(key + '-')).length
+    };
+  });
 }
 
 export function taskStats(items: RoadmapTask[], day: string, scope: Scope) {

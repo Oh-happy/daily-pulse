@@ -2487,6 +2487,20 @@ mark.search-match {
 .year-calendar { display: grid; grid-template-columns: repeat(auto-fit,minmax(32px,1fr)); gap: 5px; }
 .year-calendar span { border-radius: 5px; text-align: center; font-size: 11px; line-height: 29px; }
 .year-calendar [data-current=true] { outline: 2px solid #e04b42; outline-offset: 1px; }
+.week-review-strip { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 6px; }
+.week-review-strip span, .month-review-matrix span { min-width: 0; padding: 9px 4px; border: 1px solid var(--line); border-radius: 9px; background: var(--rail); text-align: center; }
+.week-review-strip b, .week-review-strip small, .month-review-matrix b, .month-review-matrix small { display: block; }
+.week-review-strip b, .month-review-matrix b { font-size: 12px; }
+.week-review-strip small, .month-review-matrix small { margin-top: 3px; font-size: 10px; }
+.week-review-strip [data-reviewed=true] { border-color: #6ee7b7; background: #a7f3d0; color: #064e3b; }
+.week-review-strip [data-current=true], .month-review-matrix [data-current=true] { outline: 2px solid #e04b42; outline-offset: 1px; }
+.month-review-matrix { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 8px; }
+.month-review-matrix [data-report=true] { border-color: #34d399; background: #6ee7b7; color: #064e3b; }
+@media (max-width: 640px) {
+  .week-review-strip { gap: 3px; }
+  .week-review-strip span { padding-inline: 2px; }
+  .month-review-matrix { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
+}
 .overview-summary { gap: 18px; }
 .pending-ring { display: grid; place-items: center; width: 88px; height: 88px; border-radius: 50%; }
 .pending-ring b { display: grid; place-content: center; width: 74px; height: 74px; background: var(--surface); text-align: center; border-radius: 50%; font-size: 19px; }

@@ -26,7 +26,7 @@ import {
 } from '../components/ui';
 import { CloudLink, FeishuDocEditor } from '../components/FeishuDocEditor';
 import { FeishuPlansBoard, FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
-import { Generate, readReportMode } from '../components/Generate';
+import { Generate, persistReportMode, readReportMode, ReportModePicker } from '../components/Generate';
 import { MarkdownDualEditor } from '../components/Markdown';
 const categories = {
   skill: '技能',
@@ -197,11 +197,7 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
   const work = reportMode === 'work_report';
   function updateReportMode(next: ReportMode) {
     setReportMode(next);
-    try {
-      localStorage.setItem('dailypulse.reportMode', next);
-    } catch {
-      // Ignore storage errors
-    }
+    persistReportMode(next);
   }
   const stepperRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -323,25 +319,7 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
             </div>
         </div>
           <div className="review-header-right">
-            <div className="editorial-seg report-mode-seg" role="group" aria-label="生成模式">
-              <button
-                type="button"
-                aria-pressed={reportMode === 'personal_review'}
-                title="个人复盘：含信息完整度自检、时间分布与上次决策回顾"
-                onClick={() => updateReportMode('personal_review')}
-              >
-                个人复盘
-              </button>
-              <button
-                type="button"
-                disabled={cloud}
-                aria-pressed={work}
-                title={cloud ? '工作汇报版需要本地或混合模式，飞书主文档仅保存个人复盘' : '精炼量化，独立保存到本地工作汇报文件'}
-                onClick={() => updateReportMode('work_report')}
-              >
-                工作汇报
-              </button>
-            </div>
+            <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} />
             <button
               type="button"
               className="review-chat-btn"
@@ -425,7 +403,8 @@ function useLocalText(path: string) {
 function WeekReview({ day }: { day: string }) {
   const { settings, openDaily, vault, storageMode, openChat } = useSpace();
   const week = isoWeek(day);
-  const reportMode = storageMode === 'feishu' ? 'personal_review' : readReportMode();
+  const [selectedMode, setReportMode] = useState<ReportMode>(readReportMode);
+  const reportMode = storageMode === 'feishu' ? 'personal_review' : selectedMode;
   const work = reportMode === 'work_report';
   const report = useWorkReport('weekly', week);
   const dates = weekDates(day);
@@ -452,6 +431,8 @@ function WeekReview({ day }: { day: string }) {
   {available ? <section>
     <div className="row">
       <h2>{week} 周总结</h2>
+      <ReportModePicker mode={reportMode} disabled={!available}
+        select={next => { setReportMode(next); persistReportMode(next); }} />
       <button type="button" onClick={() => openChat({ scene: 'weekly', key: week, title: week + ' · 周总结' })}>
         <MessageSquareText />追问 AI
       </button>
