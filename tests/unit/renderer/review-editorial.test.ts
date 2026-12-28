@@ -42,6 +42,8 @@ const markdownPath = '../../../src/renderer/components/Markdown';
 const { MarkdownDualEditor } = await import(markdownPath);
 const modalPath = '../../../src/renderer/components/ReflectionModal';
 const { ReflectionModal } = await import(modalPath);
+const manualMilestonePath = '../../../src/renderer/components/ManualMilestoneForm';
+const { ManualMilestoneForm } = await import(manualMilestonePath);
 
 describe('review single-column, dual-reports and suggested actions rendering', () => {
   it('renders a full-width single column without view-mode toggle bar or permanent write pane when no actions exist', () => {
@@ -200,5 +202,86 @@ describe('review single-column, dual-reports and suggested actions rendering', (
     expect(html).not.toContain('## 🎯');
     expect(html).not.toContain('## 🌱');
     expect(html).toContain('已自动保留文档中原有的自定义段落，保存时不会丢失');
+  });
+
+  it('removes raw Markdown editor and toggle on milestones and roadmap even on search, conflict, or dirty states', () => {
+    const roadmapDraft = {
+      base: { body: '## 本周待办\n- [ ] 完成验收\n', ai: '', sha: 'sha-r' },
+      text: '## 本周待办\n- [ ] 完成验收\n',
+      conflict: false
+    };
+    const milestonesDraft = {
+      base: { body: '### 关键突破\n完成架构升级', ai: '', sha: 'sha-m' },
+      text: '### 关键突破\n完成架构升级',
+      conflict: false
+    };
+
+    for (const props of [
+      { kind: 'milestones' as const, initialDraft: milestonesDraft },
+      { kind: 'milestones' as const, initialDraft: milestonesDraft, focusQuery: '关键突破' },
+      { kind: 'milestones' as const, initialDraft: { ...milestonesDraft, conflict: true } },
+      { kind: 'milestones' as const, initialDraft: { ...milestonesDraft, text: '### 关键突破\n未保存改动' } },
+      { kind: 'roadmap' as const, initialDraft: roadmapDraft },
+      { kind: 'roadmap' as const, initialDraft: roadmapDraft, focusQuery: '完成验收' },
+      { kind: 'roadmap' as const, initialDraft: { ...roadmapDraft, conflict: true } },
+      { kind: 'roadmap' as const, initialDraft: { ...roadmapDraft, text: '## 本周待办\n- [ ] 新计划\n' } }
+    ]) {
+      const html = renderToStaticMarkup(
+        React.createElement(MarkdownDualEditor, props as React.ComponentProps<typeof MarkdownDualEditor>)
+      );
+      expect(html).toContain('系统打开');
+      expect(html).toContain('Obsidian');
+      expect(html).not.toContain('<textarea');
+      expect(html).not.toContain('Markdown 原文');
+      expect(html).not.toContain('查看/编辑 Markdown 原文');
+      expect(html).not.toContain('收起 Markdown 原文');
+    }
+
+    const roadmapHtml = renderToStaticMarkup(
+      React.createElement(MarkdownDualEditor, { kind: 'roadmap', initialDraft: roadmapDraft })
+    );
+    expect(roadmapHtml).toContain('进行中');
+    expect(roadmapHtml).toContain('已完成');
+    expect(roadmapHtml).toContain('添加计划');
+    expect(roadmapHtml).toContain('完成验收');
+
+    const roadmapDirtyHtml = renderToStaticMarkup(
+      React.createElement(MarkdownDualEditor, {
+        kind: 'roadmap',
+        initialDraft: { ...roadmapDraft, text: '## 本周待办\n- [ ] 新计划\n' }
+      })
+    );
+    expect(roadmapDirtyHtml).toContain('计划修改尚未保存');
+    expect(roadmapDirtyHtml).toContain('重试保存');
+    expect(roadmapDirtyHtml).toContain('放弃修改并重新读取');
+
+    const conflictHtml = renderToStaticMarkup(
+      React.createElement(MarkdownDualEditor, {
+        kind: 'milestones',
+        initialDraft: { ...milestonesDraft, conflict: true }
+      })
+    );
+    expect(conflictHtml).toContain('文件已在外部修改');
+    expect(conflictHtml).toContain('重新加载外部版本');
+  });
+
+  it('renders ManualMilestoneForm with plain Chinese fields and zero Markdown syntax', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ManualMilestoneForm, {
+        defaultDate: '2026-12-28',
+        onCancel: vi.fn(),
+        onSaved: vi.fn()
+      })
+    );
+    expect(html).toContain('标题');
+    expect(html).toContain('日期');
+    expect(html).toContain('简短描述/收获');
+    expect(html).toContain('value="2026-12-28"');
+    expect(html).toContain('保存里程碑');
+    expect(html).toContain('取消');
+    expect(html).not.toContain('###');
+    expect(html).not.toContain('**');
+    expect(html).not.toContain('<!--');
+    expect(html).not.toContain('Markdown');
   });
 });

@@ -17,7 +17,7 @@ import { buildSnippet, highlightedSegments, locateHighlights, tokenizeQuery } fr
 import { IpcClientError } from '../lib/ipc-client';
 import { parseMarkdownBlocks, type InlineToken } from '../lib/markdown-safe';
 import { addTask, editTask, ensurePlanIds, groups, tasks, validDate } from '../lib/roadmap';
-import { Action, api, failure, ipc, mod, notify, report, useSpace as useUiSpace } from './ui';
+import { Action, api, failure, ipc, notify, report, useSpace as useUiSpace } from './ui';
 
 function useSpace(): ReturnType<typeof useUiSpace> {
   try {
@@ -550,7 +550,6 @@ export function MarkdownDualEditor({
   const [draft, setDraft] = useState<EditorDraft | undefined>(initialDraft),
     [loadError, setLoadError] = useState(''),
     [busy, lock] = useState(false),
-    [preview, show] = useState(false),
     [rawPersonal, toggleRawPersonal] = useState(false),
     [rawWork, toggleRawWork] = useState(false),
     [reportViewMode, setReportViewMode] = useState<ReportLayoutView>(initialReportView);
@@ -574,15 +573,6 @@ export function MarkdownDualEditor({
       mounted.current = false;
     };
   }, []);
-
-  function updateDraftText(updater: (prevText: string) => string) {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, text: updater(prev.text) };
-      draftRef.current = next;
-      return next;
-    });
-  }
 
   async function read(): Promise<EditorSnapshot & { raw?: string }> {
     if (dual) {
@@ -688,21 +678,6 @@ export function MarkdownDualEditor({
     }
   }
 
-  useEffect(() => {
-    if (dual) return;
-    function shortcut(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        const currentDraft = draftRef.current;
-        if (currentDraft && isDraftDirty(currentDraft)) {
-          void save(currentDraft.text);
-        }
-      }
-    }
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, [dual, path, kind, period]);
-
   const personalView = dual ? reportView(kind, draft?.base.ai ?? '', undefined) : undefined;
   const personalContent = (personalView?.content ?? '').trim();
   const workView = dual && workReport ? reportView(kind, '', workReport) : undefined;
@@ -732,10 +707,9 @@ export function MarkdownDualEditor({
       return;
     }
     if (!draft) return;
-    show(true);
     toggleRawPersonal(false);
     toggleRawWork(false);
-  }, [focusQuery, focusToken, draft?.base.sha]);
+  }, [focusQuery, focusToken, draft?.base.sha, dual]);
 
   useEffect(() => {
     const q = focusQuery?.trim();
@@ -769,7 +743,7 @@ export function MarkdownDualEditor({
     setQueryHit({ index: 1, total, label });
     const target = root.querySelector('mark.search-match');
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [focusQuery, focusToken, draft?.text, personalContent, workContent, preview, rawPersonal, rawWork, dual, effectiveView]);
+  }, [focusQuery, focusToken, draft?.text, personalContent, workContent, rawPersonal, rawWork, dual, effectiveView]);
 
   const suggestedActions = useMemo(() => {
     if (!dual) return [];
@@ -996,12 +970,7 @@ export function MarkdownDualEditor({
           <Action disabled={busy} run={() => load(true)}>
             重新加载外部版本
           </Action>
-          {!renderTasks && !dual && (
-            <Action disabled={busy} run={() => save(text, true)}>
-              覆盖保存我的修改
-            </Action>
-          )}
-          <CopyText text={text} label="复制我的修改" />
+          {renderTasks && <CopyText text={text} label="复制我的修改" />}
         </div>
       )}
       {renderTasks && (
@@ -1020,8 +989,12 @@ export function MarkdownDualEditor({
       )}
       {!renderTasks && kind === 'roadmap' && (
         <div className="stack">
-          {dirty && !conflict && (
-            <small className="notice">请先保存下方 Markdown 原文修改后再使用看板快捷操作。</small>
+          {dirty && !busy && !conflict && (
+            <div className="notice warn row">
+              计划修改尚未保存
+              <Action run={() => save(text)}>重试保存</Action>
+              <Action run={() => load(true)}>放弃修改并重新读取</Action>
+            </div>
           )}
           <fieldset disabled={busy || dirty || conflict}>
             <Board key={base.sha ?? 'empty'} value={text} save={(s) => save(s)} />
@@ -1097,56 +1070,6 @@ export function MarkdownDualEditor({
             </section>
           )}
         </>
-      )}
-      {!renderTasks && !dual && (
-        <div className="stack">
-          <div>
-            <div className="editorial-pane-head">
-              <div className="editorial-pane-title">
-                <h2>
-                  Markdown 原文
-                  {dirty ? ' · 未保存' : ''}
-                </h2>
-              </div>
-              <div className="editorial-pane-tools">
-                <button type="button" className="editorial-mini-btn" onClick={() => show(!preview)}>
-                  {preview ? '编辑' : '预览'}
-                </button>
-                <Action
-                  className={dirty ? 'primary' : 'editorial-mini-btn'}
-                  disabled={!dirty || busy || conflict}
-                  run={() => save(text)}
-                >
-                  {dirty ? `保存 ${mod}+S` : '已保存'}
-                </Action>
-              </div>
-            </div>
-            {preview ? (
-              <div className="editorial-prose">
-                <Markdown text={text} focusQuery={focusQuery} />
-              </div>
-            ) : (
-              <textarea
-                className="editor"
-                disabled={busy}
-                value={text}
-                onChange={(e) => updateDraftText(() => e.target.value)}
-              />
-            )}
-            <div className="editorial-write-footer">
-              {!preview && (
-                <button
-                  type="button"
-                  className="editorial-mini-btn"
-                  disabled={busy}
-                  onClick={() => updateDraftText((prevText) => prevText + '\n- [ ] ')}
-                >
-                  ＋ 插入待办
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
       )}
     </div>
   );

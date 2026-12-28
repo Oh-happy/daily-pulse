@@ -1,3 +1,4 @@
+import { MILESTONES_PATH, mergeTimelineMilestones } from '@shared/milestones-markdown';
 import { parseReadingMarkdown, READING_PATH } from '@shared/reading';
 import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
 import { tasks } from '../lib/roadmap';
@@ -27,6 +28,7 @@ import {
 import { CloudLink, FeishuDocEditor } from '../components/FeishuDocEditor';
 import { FeishuPlansBoard, FeishuArchive, TableToolbar } from '../components/FeishuPlansBoard';
 import { Generate, persistReportMode, readReportMode, ReportModePicker } from '../components/Generate';
+import { ManualMilestoneForm } from '../components/ManualMilestoneForm';
 import { MarkdownDualEditor } from '../components/Markdown';
 import { ReflectionTriggerButton } from '../components/ReflectionModal';
 import { ReflectionArchive } from '../components/ReflectionArchive';
@@ -44,12 +46,30 @@ const milestoneStatusLabels: Record<GrowthMilestoneStatus, string> = {
 };
 type MilestoneFilter = 'all' | GrowthMilestoneStatus;
 function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
-  const { version, refresh, storageMode } = useSpace();
+  const { day: today, vault, version, refresh, storageMode } = useSpace();
   const [filter, setFilter] = useState<MilestoneFilter>(focusId ? 'all' : 'pending');
+  const [adding, setAdding] = useState(false);
+  const [fileTick, setFileTick] = useState(0);
+  const localArchive = !month && vault.exists && storageMode !== 'feishu';
   const list = useRead(
     () => api.pipeline.listMilestones(month ? { periodKey: month } : { status: 'accepted' }),
     [month, version]
   );
+  const mdFile = useRead(
+    () =>
+      localArchive
+        ? api.markdown.readRawFile(MILESTONES_PATH)
+        : Promise.resolve({ ok: true as const, data: null }),
+    [localArchive, vault.vaultPath, version, fileTick]
+  );
+  useEffect(() => {
+    if (!localArchive) return;
+    return api.markdown.onFileChanged((e) => {
+      if (e.relativePath.replaceAll('\\', '/') === MILESTONES_PATH) {
+        setFileTick((n) => n + 1);
+      }
+    });
+  }, [localArchive]);
   const targetRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     targetRef.current?.scrollIntoView({ block: 'center' });
@@ -62,13 +82,14 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
     all: all.length
   };
   const visible = month ? (filter === 'all' ? all : all.filter((m) => m.status === filter)) : all;
+  const timelineItems = !month ? mergeTimelineMilestones(all, mdFile?.content ?? '') : [];
   return (
     <section>
-      <div className="row">
+      <div className="row milestone-head">
         <h2>
-          {month ? month + ' 候选成长里程碑' : '成长时间线'} · {visible.length}
+          {month ? `${month} 候选成长里程碑 · ${visible.length}` : `成长时间线 · ${timelineItems.length}`}
         </h2>
-        {month && (
+        {month ? (
           <div className="row" style={{ gap: 6 }}>
             {(
               [
@@ -83,70 +104,122 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
               </button>
             ))}
           </div>
+        ) : (
+          localArchive && (
+            <button
+              type="button"
+              className={adding ? undefined : 'primary'}
+              onClick={() => setAdding((v) => !v)}
+            >
+              {adding ? '收起表单' : '＋ 记录成长里程碑'}
+            </button>
+          )
         )}
       </div>
-      {!visible.length && (
-        <small>
-          {month
-            ? filter === 'pending'
-              ? '当前月份暂无待审核的候选里程碑，可在复盘总结中生成月报提炼。'
-              : '该筛选状态下暂无里程碑记录。'
-            : '暂无已采纳的成长里程碑。'}
-        </small>
+      {!month && localArchive && adding && (
+        <ManualMilestoneForm
+          defaultDate={today}
+          onCancel={() => setAdding(false)}
+          onSaved={() => {
+            setAdding(false);
+            setFileTick((n) => n + 1);
+            refresh();
+          }}
+        />
       )}
-      {visible.map((item) => (
-        <div className="entry timeline" data-milestone-focus={item.id === focusId} key={item.id} ref={item.id === focusId ? targetRef : undefined}>
-          <div className="row">
-            <small>{item.periodKey}</small>
-            <em>{categories[item.category]}</em>
-            <em>{milestoneStatusLabels[item.status]}</em>
-            <b>{item.title}</b>
-          </div>
-          <p>{item.description}</p>
-          {item.evidence && <small>{item.evidence}</small>}
-          {month && item.status === 'pending' && (
-            <div className="row">
-              <Action
-                className="primary"
-                run={async () => {
-                  const adopted = await ipc(api.pipeline.adoptMilestone(item.id));
-                  refresh();
-                  notify(adopted.feishuSyncWarning || '已采纳并写入成长档案');
-                }}
-              >
-                采纳写入成长档案
-              </Action>
-              <Action
-                run={async () => {
-                  await ipc(api.pipeline.dismissMilestone(item.id));
-                  refresh();
-                  notify('已忽略');
-                }}
-              >
-                忽略
-              </Action>
-            </div>
-          )}
-          {month && item.status === 'dismissed' && (
-            <div className="row">
-              <Action
-                run={async () => {
-                  const adopted = await ipc(api.pipeline.adoptMilestone(item.id));
-                  refresh();
-                  notify(adopted.feishuSyncWarning || '已重新采纳并写入成长档案');
-                }}
-              >
-                重新采纳
-              </Action>
-            </div>
-          )}
-          {month && item.status === 'accepted' && (
+      {month ? (
+        <>
+          {!visible.length && (
             <small>
-              已归档至 {storageMode === 'feishu' ? '飞书多维表格' : 'Growth/milestones.md'}{item.adoptedAt ? ` · ${stamp(item.adoptedAt)}` : ''}
+              {filter === 'pending'
+                ? '当前月份暂无待审核的候选里程碑，可在复盘总结中生成月报提炼。'
+                : '该筛选状态下暂无里程碑记录。'}
             </small>
           )}
-        </div>
-      ))}
+          {visible.map((item) => (
+            <div className="entry timeline" data-milestone-focus={item.id === focusId} key={item.id} ref={item.id === focusId ? targetRef : undefined}>
+              <div className="row">
+                <small>{item.periodKey}</small>
+                <em>{categories[item.category]}</em>
+                <em>{milestoneStatusLabels[item.status]}</em>
+                <b>{item.title}</b>
+              </div>
+              <p>{item.description}</p>
+              {item.evidence && <small>{item.evidence}</small>}
+              {item.status === 'pending' && (
+                <div className="row">
+                  <Action
+                    className="primary"
+                    run={async () => {
+                      const adopted = await ipc(api.pipeline.adoptMilestone(item.id));
+                      refresh();
+                      notify(adopted.feishuSyncWarning || '已采纳并写入成长档案');
+                    }}
+                  >
+                    采纳写入成长档案
+                  </Action>
+                  <Action
+                    run={async () => {
+                      await ipc(api.pipeline.dismissMilestone(item.id));
+                      refresh();
+                      notify('已忽略');
+                    }}
+                  >
+                    忽略
+                  </Action>
+                </div>
+              )}
+              {item.status === 'dismissed' && (
+                <div className="row">
+                  <Action
+                    run={async () => {
+                      const adopted = await ipc(api.pipeline.adoptMilestone(item.id));
+                      refresh();
+                      notify(adopted.feishuSyncWarning || '已重新采纳并写入成长档案');
+                    }}
+                  >
+                    重新采纳
+                  </Action>
+                </div>
+              )}
+              {item.status === 'accepted' && (
+                <small>
+                  已归档至 {storageMode === 'feishu' ? '飞书多维表格' : 'Growth/milestones.md'}{item.adoptedAt ? ` · ${stamp(item.adoptedAt)}` : ''}
+                </small>
+              )}
+            </div>
+          ))}
+        </>
+      ) : (
+        <>
+          {!timelineItems.length && (
+            <small>暂无成长里程碑，可点击右上角「＋ 记录成长里程碑」开始记录。</small>
+          )}
+          {timelineItems.map((item) => {
+            const dateText =
+              item.adoptedDate && item.periodKey && !item.adoptedDate.startsWith(item.periodKey)
+                ? `${item.periodKey} · ${item.adoptedDate}`
+                : item.adoptedDate || item.periodKey;
+            return (
+              <div
+                className="entry timeline"
+                data-milestone-focus={item.id === focusId}
+                key={item.id}
+                ref={item.id === focusId ? targetRef : undefined}
+              >
+                <div className="row">
+                  {dateText && <small>{dateText}</small>}
+                  <em>{item.categoryLabel}</em>
+                  {item.statusLabel && <em>{item.statusLabel}</em>}
+                  <b>{item.title}</b>
+                </div>
+                {item.description && <p className="milestone-desc">{item.description}</p>}
+                {item.evidence && <small>{item.evidence}</small>}
+              </div>
+            );
+          })}
+        </>
+      )}
     </section>
   );
 }
@@ -541,11 +614,12 @@ function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
   const usage = useRead(() => week ? api.appTracker.getWeeklyStats(week)
     : Promise.resolve({ ok: true as const, data: undefined }), [week, version]);
   const milestones = useRead(() => api.pipeline.listMilestones({ status: 'accepted' }), [version]);
+  const milestonesMd = useLocalText(MILESTONES_PATH);
   const reading = useLocalText(READING_PATH);
   const articles = parseReadingMarkdown(reading ?? '').filter(item => inPeriod(item.date,day,scope));
-  const adopted = (milestones ?? []).filter(item => {
-    if (!item.adoptedAt) return false;
-    return inPeriod(new Date(item.adoptedAt).toLocaleDateString('sv-SE'),day,scope);
+  const adopted = mergeTimelineMilestones(milestones ?? [], milestonesMd ?? '').filter(item => {
+    const targetDate = item.adoptedDate || (item.periodKey ? `${item.periodKey}-01` : '');
+    return targetDate ? inPeriod(targetDate, day, scope) : false;
   });
   const dates = weekDates(day);
   const label = scope === 'week' ? dates[0] + ' 至 ' + dates[6] : day.slice(0,scope === 'year' ? 4 : scope === 'month' ? 7 : 10);
@@ -600,11 +674,19 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
         <small>连接本地知识库后可查看好文精读。</small>) :
       tab === 4 ? <ReflectionArchive day={day} scope={scope} /> :
       <>
+        {tab === 1 && !cloud && vault.exists && (
+          <MarkdownDualEditor
+            key={tab}
+            focusQuery={focus.focusQuery}
+            focusToken={focus.focusToken}
+            kind="milestones"
+          />
+        )}
         {tab === 1 && <Milestones />}
         {(storageMode === 'hybrid' || cloud) && <TableToolbar archive={tab === 1} />}
         {cloud ? (tab === 1 ? <FeishuArchive /> : <FeishuPlansBoard />) :
-          vault.exists && <MarkdownDualEditor key={tab} focusQuery={focus.focusQuery}
-            focusToken={focus.focusToken} kind={tab === 1 ? 'milestones' : 'roadmap'} />}
+          tab === 2 && vault.exists && <MarkdownDualEditor key={tab} focusQuery={focus.focusQuery}
+            focusToken={focus.focusToken} kind="roadmap" />}
       </>}
   </>;
 }
