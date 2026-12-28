@@ -41,7 +41,7 @@ import {
 } from './components/ui';
 import TodoPage from './pages/TodoPage';
 import Dashboard from './pages/DashboardPage';
-import { Daily, Monthly } from './pages/Reviews';
+import { Daily as ReviewPage, Monthly as GrowthPage } from './pages/Reviews';
 import Automations from './pages/AutomationsPage';
 import Collectors from './pages/CollectorsPage';
 import Preferences from './pages/SettingsPage';
@@ -102,17 +102,17 @@ function formatCountdown(ms: number): string {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
 }
-const pages = [Dashboard, Daily, Monthly, Automations, Collectors, Preferences, TodoPage, GoalsPage, BrowserPage];
+const pages = [Dashboard, ReviewPage, GrowthPage, Automations, Collectors, Preferences, TodoPage, GoalsPage, BrowserPage];
 const SETTINGS_PAGE_INDEX = pages.indexOf(Preferences);
 const BROWSER_PAGE_INDEX = pages.indexOf(BrowserPage);
-const DAILY_PAGE_INDEX = pages.indexOf(Daily);
-const MONTHLY_PAGE_INDEX = pages.indexOf(Monthly);
+const REVIEW_PAGE_INDEX = pages.indexOf(ReviewPage);
+const GROWTH_PAGE_INDEX = pages.indexOf(GrowthPage);
 const TODO_PAGE_INDEX = pages.indexOf(TodoPage);
 const GOALS_PAGE_INDEX = pages.indexOf(GoalsPage);
 const names = [
   '今日概览',
-  '每日总结',
-  '月度成长',
+  '复盘总结',
+  '成长档案',
   '定时任务',
   '采集与追踪',
   '系统设置',
@@ -132,7 +132,7 @@ const icons = [
   Globe
 ];
 const AUTOMATION_INDICES = [pages.indexOf(Automations), pages.indexOf(Collectors)];
-const PRIMARY_NAV_TOP = [pages.indexOf(Dashboard), DAILY_PAGE_INDEX, MONTHLY_PAGE_INDEX];
+const PRIMARY_NAV_TOP = [pages.indexOf(Dashboard), REVIEW_PAGE_INDEX, GROWTH_PAGE_INDEX];
 const PRIMARY_NAV_BOTTOM = [TODO_PAGE_INDEX, GOALS_PAGE_INDEX, BROWSER_PAGE_INDEX];
 const ALL_NAV_INDICES = [...PRIMARY_NAV_TOP, ...PRIMARY_NAV_BOTTOM, ...AUTOMATION_INDICES];
 const automationExpandedKey = 'dailyPulse.sidebar.automationExpanded';
@@ -336,12 +336,12 @@ function Desktop() {
     try { localStorage.setItem('dailyPulse.sidebar.mode', rail); } catch { /* Session only. */ }
   }, [rail]);
   const [todoTarget, setTodoTarget] = useState<{ date?: string; index?: number; token: number }>();
-  const [dailyTarget, setDailyTarget] = useState<{
+  const [reviewTarget, setReviewTarget] = useState<{
     period?: string;
     query?: string;
     token: number;
   }>();
-  const [monthlyTarget, setMonthlyTarget] = useState<{
+  const [growthTarget, setGrowthTarget] = useState<{
     section?: string;
     period?: string;
     query?: string;
@@ -367,8 +367,8 @@ function Desktop() {
   }
   const [searchOpen, setSearchOpen] = useState(false);
   const todoTokenRef = useRef(0);
-  const dailyTokenRef = useRef(0);
-  const monthlyTokenRef = useRef(0);
+  const reviewTokenRef = useRef(0);
+  const growthTokenRef = useRef(0);
   const goalsTokenRef = useRef(0);
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const time = useTick(30000),
@@ -453,8 +453,8 @@ function Desktop() {
   function go(i: number) {
     if (i !== page && canLeave()) {
       setTodoTarget(undefined);
-      setDailyTarget(undefined);
-      setMonthlyTarget(undefined);
+      setReviewTarget(undefined);
+      setGrowthTarget(undefined);
       setGoalsTarget(undefined);
       setPage(i);
       document.querySelector('main')?.scrollTo(0, 0);
@@ -470,23 +470,25 @@ function Desktop() {
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
-  function openDaily(date?: string, query?: string) {
-    const targetDate = date && validDate(date) ? date : undefined;
-    if (page !== DAILY_PAGE_INDEX && !canLeave()) return;
-    dailyTokenRef.current += 1;
-    setDailyTarget({ period: targetDate, query, token: dailyTokenRef.current });
-    if (page !== DAILY_PAGE_INDEX) {
-      setPage(DAILY_PAGE_INDEX);
+  function openReport(period?: string, query?: string) {
+    if (page !== REVIEW_PAGE_INDEX && !canLeave()) return;
+    setReviewTarget({ period, query, token: ++reviewTokenRef.current });
+    if (page !== REVIEW_PAGE_INDEX) {
+      setPage(REVIEW_PAGE_INDEX);
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
+  function openDaily(date?: string, query?: string) {
+    openReport(date && validDate(date) ? date : day, query);
+  }
   function openMonthly(month?: string, query?: string, section?: string) {
-    const targetMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : undefined;
-    if (page !== MONTHLY_PAGE_INDEX && !canLeave()) return;
-    monthlyTokenRef.current += 1;
-    setMonthlyTarget({ period: targetMonth, query, section, token: monthlyTokenRef.current });
-    if (page !== MONTHLY_PAGE_INDEX) {
-      setPage(MONTHLY_PAGE_INDEX);
+    const targetMonth = month && validDate(month + '-01') ? month : day.slice(0, 7);
+    if (!section) return openReport(targetMonth, query);
+    if (page !== GROWTH_PAGE_INDEX && !canLeave()) return;
+    growthTokenRef.current += 1;
+    setGrowthTarget({ period: targetMonth, query, section, token: growthTokenRef.current });
+    if (page !== GROWTH_PAGE_INDEX) {
+      setPage(GROWTH_PAGE_INDEX);
       document.querySelector('main')?.scrollTo(0, 0);
     }
   }
@@ -520,8 +522,8 @@ function Desktop() {
         api.settings.updateSection('vault.config', { ...settings!['vault.config'], vaultPath })
       );
       setTodoTarget(undefined);
-      setDailyTarget(undefined);
-      setMonthlyTarget(undefined);
+      setReviewTarget(undefined);
+      setGrowthTarget(undefined);
       setGoalsTarget(undefined);
       refresh();
       notify('知识库已连接');
@@ -747,20 +749,20 @@ function Desktop() {
                   focusIndex={todoTarget?.index}
                   focusToken={todoTarget?.token}
                 />
-              ) : page === DAILY_PAGE_INDEX ? (
-                <Daily
+              ) : page === REVIEW_PAGE_INDEX ? (
+                <ReviewPage
                   key={vault.vaultPath}
-                  focusPeriod={dailyTarget?.period}
-                  focusQuery={dailyTarget?.query}
-                  focusToken={dailyTarget?.token}
+                  focusPeriod={reviewTarget?.period}
+                  focusQuery={reviewTarget?.query}
+                  focusToken={reviewTarget?.token}
                 />
-              ) : page === MONTHLY_PAGE_INDEX ? (
-                <Monthly
+              ) : page === GROWTH_PAGE_INDEX ? (
+                <GrowthPage
                   key={vault.vaultPath}
-                  focusPeriod={monthlyTarget?.period}
-                  focusSection={monthlyTarget?.section}
-                  focusQuery={monthlyTarget?.query}
-                  focusToken={monthlyTarget?.token}
+                  focusPeriod={growthTarget?.period}
+                  focusSection={growthTarget?.section}
+                  focusQuery={growthTarget?.query}
+                  focusToken={growthTarget?.token}
                 />
               ) : page === GOALS_PAGE_INDEX ? (
                 <GoalsPage

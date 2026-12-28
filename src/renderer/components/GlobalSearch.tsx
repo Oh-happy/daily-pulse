@@ -244,7 +244,7 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
           onClose();
           break;
         case 'reading':
-          space.openBrowser(target.url);
+          space.openMonthly?.(hit.date?.slice(0, 7), hit.bodyTerms.join(' '), hit.id);
           onClose();
           break;
         case 'goals':
@@ -295,7 +295,7 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
             ref={inputRef}
             className="grow"
             aria-label="搜索所有记录"
-            placeholder={`搜索每日总结、月度成长、随手记、待办、路线图、目标与里程碑…（${mod}K）`}
+            placeholder={`搜索日报、月报、精读、随手记、待办、路线图、目标与里程碑…（${mod}K）`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleInputKeyDown}
@@ -344,7 +344,7 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
             <div className="search-hint">
               <small>
                 输入关键词搜索全部沉淀记录：支持空格分隔多关键词（默认需全部命中，可切换为任一命中），
-                覆盖每日总结、月度成长、随手记、待办事项、路线图、目标与计划、成长里程碑。
+                覆盖日报、月报、精读、随手记、待办事项、路线图、目标与计划、成长里程碑。
               </small>
             </div>
           )}
@@ -355,7 +355,7 @@ export function GlobalSearchModal({ onClose }: { onClose: () => void }) {
           )}
           {trimmed && !vault.exists && category !== 'notes' && (
             <div className="notice">
-              尚未连接知识库：目前仅能搜索随手记与里程碑，连接目录后还会搜索每日总结、月度成长、待办与目标。
+              尚未连接知识库：目前仅能搜索随手记与里程碑，连接目录后还会搜索日报、月报、精读、待办与目标。
             </div>
           )}
           {trimmed && current?.warnings.map(message => <small key={message} role="alert">{message}</small>)}

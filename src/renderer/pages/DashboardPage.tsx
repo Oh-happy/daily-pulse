@@ -99,19 +99,12 @@ export default function Dashboard() {
     .filter((i) => ['meeting', 'task'].includes(i.category));
   return (
     <>
-      <div className="row">
-        <div className="grow">
-          <div className="row" style={{ gap: 8 }}>
-            <small>{new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}</small>
-            <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
-              storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? '知识库已连接' : '知识库未配置'}</em>
-          </div>
-          <div className="row">
-            <h1>今日概览</h1>
-            <ScopePicker scope={scope} select={next => { if (next !== 'day' || canLeave()) setScope(next); }} />
-          </div>
+      <div className="review-header">
+        <div className="review-header-left">
+          <h1>今日概览</h1>
+          <ScopePicker scope={scope} select={next => { if (next !== 'day' || canLeave()) setScope(next); }} />
         </div>
-        <div style={{ display: scope === 'day' ? 'contents' : 'none' }} className="row">
+        <div className="review-header-right">
         <button type="button" onClick={() => setWechatOpen(true)}>
           <MessageSquare />
           导入微信记录{wechatImports.length > 0 ? ` (${wechatImports.length})` : ''}
@@ -135,6 +128,29 @@ export default function Dashboard() {
         <Generate reportMode={reportMode} kind="daily" period={day} label={work ? workReportLabel(report) : '生成今日日报'} />
         </div>
       </div>
+          <div className="row" style={{ gap: 8 }}>
+            <small>{new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}</small>
+            <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
+              storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? '知识库已连接' : '知识库未配置'}</em>
+          </div>
+      {wechatOpen && (
+        <div className="shade" onClick={() => setWechatOpen(false)}>
+          <section
+            className="dialog"
+            style={{ width: 'min(760px, 94vw)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="row">
+              <h2>导入微信记录</h2>
+              <button type="button" onClick={() => setWechatOpen(false)}>
+                <X />
+                关闭
+              </button>
+            </div>
+            <WeChatImportPanel defaultDate={day} onImported={refresh} />
+          </section>
+        </div>
+      )}
       {scope !== 'day' && <TaskOverview period={scope} reviews={reviews} />}
       {scope === 'month' && <>
         <div className="insights-two-col">
@@ -191,31 +207,13 @@ export default function Dashboard() {
         />
         <CategoryBreakdownBar stats={usage} title="今日专注时间分布" />
       </div>
-      {wechatOpen && (
-        <div className="shade" onClick={() => setWechatOpen(false)}>
-          <section
-            className="dialog"
-            style={{ width: 'min(760px, 94vw)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="row">
-              <h2>导入微信记录</h2>
-              <button type="button" onClick={() => setWechatOpen(false)}>
-                <X />
-                关闭
-              </button>
-            </div>
-            <WeChatImportPanel defaultDate={day} onImported={refresh} />
-          </section>
-        </div>
-      )}
       <div className="cols">
         <section>
           <div className="row">
             <h2>{work ? '工作汇报版预览' : '日报预览'}</h2>
             <CloudLink url={doc?.documentUrl} />
-            <button onClick={() => go(1)}>
-              每日总结 <ArrowUpRight />
+            <button onClick={() => openDaily?.(day)}>
+              复盘总结 <ArrowUpRight />
             </button>
           </div>
           <div className="preview">

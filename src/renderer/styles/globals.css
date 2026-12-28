@@ -767,12 +767,38 @@ header .header-vault-btn:hover {
 .review-header-left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
+  max-width: 100%;
   flex-wrap: wrap;
 }
 .review-header-left h1 {
+  flex: none;
   margin: 0;
+  line-height: 36px;
 }
+.review-header .editorial-seg {
+  flex: none;
+  height: 36px;
+  border-radius: 18px;
+  padding: 3px;
+}
+.review-header .editorial-seg button {
+  height: 30px;
+  border-radius: 15px;
+  white-space: nowrap;
+}
+.review-header-left > .pipeline-badge { margin: 0; white-space: nowrap; }
+.review-header-right > :is(button,input) { height: 36px; width: auto; }
+.review-header-left .date-stepper { height: 36px; white-space: nowrap; }
+.review-months {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px,100%),1fr));
+  gap: 10px;
+}
+.review-months button { flex-direction: column; align-items: flex-start; padding: 14px; }
+button.review-link { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+.growth-stats { justify-content: space-between; }
+[data-reading-focus=true], [data-milestone-focus=true] { outline: 2px solid var(--accent); }
 .review-header-right {
   display: flex;
   flex-wrap: wrap;

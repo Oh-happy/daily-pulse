@@ -26,7 +26,7 @@ export const SEARCH_CATEGORIES: readonly SearchCategory[] = [
 
 export const SEARCH_CATEGORY_LABELS: Record<SearchCategory, string> = {
   daily: '每日总结',
-  monthly: '月度成长',
+  monthly: '月度总结',
   notes: '随手记',
   roadmap: '路线图',
   todo: '待办事项',

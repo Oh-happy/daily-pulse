@@ -1,3 +1,9 @@
+import { parseReadingMarkdown, READING_PATH } from '@shared/reading';
+import { parseGoalsMarkdown, computeGoalProgress } from '../lib/goals';
+import { tasks } from '../lib/roadmap';
+import { taskStats } from '../lib/overview';
+import { growthTab, inPeriod, reviewTarget, scoreSummary, weekDates, type ReviewScope } from '../lib/review-periods';
+import { YearCalendar, useReviewDays } from '../components/TaskOverview';
 import { useWorkReport } from '../components/useWorkReport';
 import { workReportLabel } from '../lib/work-report';
 import { ReadingLibrary } from '../components/ReadingLibrary';
@@ -57,7 +63,7 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
     <section>
       <div className="row">
         <h2>
-          {month ? '候选成长里程碑' : '成长时间线'} · {visible.length}
+          {month ? month + ' 候选成长里程碑' : '成长时间线'} · {visible.length}
         </h2>
         {month && (
           <div className="row" style={{ gap: 6 }}>
@@ -80,13 +86,13 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
         <small>
           {month
             ? filter === 'pending'
-              ? '当前月份暂无待审核的候选里程碑，可点击上方生成月度大总结提炼。'
+              ? '当前月份暂无待审核的候选里程碑，可在复盘总结中生成月报提炼。'
               : '该筛选状态下暂无里程碑记录。'
             : '暂无已采纳的成长里程碑。'}
         </small>
       )}
       {visible.map((item) => (
-        <div className="entry timeline" key={item.id} ref={item.id === focusId ? targetRef : undefined}>
+        <div className="entry timeline" data-milestone-focus={item.id === focusId} key={item.id} ref={item.id === focusId ? targetRef : undefined}>
           <div className="row">
             <small>{item.periodKey}</small>
             <em>{categories[item.category]}</em>
@@ -166,29 +172,26 @@ function formatPeriodLabel(period: string, monthly: boolean): string {
   return `${y}年${m}月${d}日 · ${wd}`;
 }
 
-function Review({
-  monthly = false,
-  focusPeriod,
-  focusSection,
-  focusQuery,
-  focusToken
-}: {
-  monthly?: boolean;
-  focusPeriod?: string;
-  focusSection?: string;
-  focusQuery?: string;
-  focusToken?: number;
+type Target = { focusPeriod?: string; focusSection?: string; focusQuery?: string; focusToken?: number };
+type Picker = { scope: ReviewScope; select: (scope: ReviewScope) => void };
+function PeriodPicker({ scope, select }: Picker) {
+  return <div className="editorial-seg" role="group" aria-label="时间范围">
+    {(['day', 'week', 'month', 'year'] as const).map((value, i) =>
+      <button key={value} aria-pressed={scope === value} onClick={() => select(value)}>{['日','周','月','年'][i]}</button>)}
+  </div>;
+}
+
+function Report({ period, scope, select, choose, query, token }: Picker & {
+  period: string; choose: (value: string) => void; query?: string; token?: number;
 }) {
-  const { day, version, vault, storageMode, storageReady, openChat } = useSpace();
+  const monthly = scope === 'month';
+  const { version, vault, storageMode, storageReady, openChat } = useSpace();
   const cloud = storageMode === 'feishu';
   const hybrid = storageMode === 'hybrid';
-  const [period, change] = useState(focusPeriod ?? (monthly ? day.slice(0, 7) : day)),
-    [tab, select] = useState(focusSection === 'roadmap' ? 2 : focusSection === 'archive' ? 1 : 0);
-  const [focus, setFocus] = useState<{ query?: string; section?: string; token?: number }>({
-    query: focusQuery, section: focusSection, token: focusToken
-  });
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [selectedMode, setReportMode] = useState<ReportMode>(readReportMode);
+  useEffect(() => setHistoryOpen(false), [token]);
+  const [selectedMode, setReportMode] = useState<ReportMode>(() => query !== undefined ? 'personal_review' : readReportMode());
+  useEffect(() => { if (query !== undefined) setReportMode('personal_review'); }, [query, token]);
   const reportMode = cloud ? 'personal_review' : selectedMode;
   const work = reportMode === 'work_report';
   function updateReportMode(next: ReportMode) {
@@ -200,17 +203,6 @@ function Review({
     }
   }
   const stepperRef = useRef<HTMLDivElement>(null);
-  const handled = useRef(focusToken);
-  useEffect(() => {
-    if (focusToken === undefined || handled.current === focusToken) return;
-    handled.current = focusToken;
-    const nextTab = focusSection === 'roadmap' ? 2 : focusSection === 'archive' ? 1 : 0;
-    const nextPeriod = focusPeriod ?? period;
-    if ((nextTab !== tab || nextPeriod !== period) && !canLeave()) return;
-    change(nextPeriod);
-    select(nextTab);
-    setFocus({ query: focusQuery, section: focusSection, token: focusToken });
-  }, [focusPeriod, focusToken, focusSection, focusQuery, period, tab]);
   useEffect(() => {
     if (!historyOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -221,7 +213,6 @@ function Review({
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [historyOpen]);
-  const milestoneId = focus.section?.startsWith('milestone:') ? focus.section.slice(10) : undefined;
   const kind = monthly ? 'monthly' : 'daily';
   const [fileVersion, refreshFiles] = useState(0);
   const report = useWorkReport(kind, period, fileVersion);
@@ -255,26 +246,19 @@ function Review({
       }),
     []
   );
-  function choose(value: string) {
-    if (value && value !== period && canLeave()) {
-      setFocus({});
-      change(value);
-      setHistoryOpen(false);
-    }
-  }
   const handleOpenChat = () =>
     openChat({
       scene: kind,
       key: period,
-      title: period + (monthly ? ' · 月度成长' : ' · 每日总结')
+      title: period + (monthly ? ' · 月报' : ' · 日报')
     });
   return (
     <>
       <div className="review-header">
         <div className="review-header-left">
-          <h1>{monthly ? '月度成长' : '每日总结'}</h1>
-          {!tab && <span className="pipeline-badge">{work ? '工作汇报版' : '个人复盘版'}</span>}
-          {!tab && (
+          <h1>复盘总结</h1>
+          <PeriodPicker scope={scope} select={select} />
+          <span className="pipeline-badge">{work ? '工作汇报版' : '个人复盘版'}</span>
             <div className="date-stepper-wrap" ref={stepperRef}>
               <div className="date-stepper">
                 <button
@@ -336,9 +320,7 @@ function Review({
                 </div>
               )}
             </div>
-          )}
         </div>
-        {!tab && (
           <div className="review-header-right">
             <div className="editorial-seg report-mode-seg" role="group" aria-label="生成模式">
               <button
@@ -375,21 +357,10 @@ function Review({
               label={work ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : monthly ? '生成月度大总结' : '生成今日复盘'}
             />
           </div>
-        )}
       </div>
-      {monthly && (
-        <Tabs
-          items={['月度大总结', '成长里程碑档案', '未来计划路线图', '好文精读']}
-          index={tab}
-          set={(n) => {
-            if (n !== tab && canLeave()) { setFocus({}); select(n); }
-          }}
-        />
-      )}
-      {tab === 3 ? (vault.exists ? <ReadingLibrary /> : <small>连接本地知识库后可查看好文精读。</small>) :
-       !storageReady && tab === 0 ? (
+      {!storageReady ? (
         <small>连接知识库后可编辑。</small>
-      ) : tab === 0 ? (
+      ) : (
         <div className="stack">
           {monthly && (
             <MonthStats
@@ -400,7 +371,7 @@ function Review({
                 .filter((d) => d.startsWith(period + '-'))}
             />
           )}
-          {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={focus.query} /> :
+          {cloud ? <FeishuDocEditor key={period} period={period} kind={kind} focusQuery={query} /> :
           <div className="stack">
           {hybrid && <div className="row"><small>{work ? '工作汇报仅保存在本地，不同步飞书' : '本地编辑 · 生成时同步飞书 AI 区'}</small>{!work && <CloudLink url={links?.find(x => x.periodKey === period)?.documentUrl} />}</div>}
           <MarkdownDualEditor
@@ -409,8 +380,8 @@ function Review({
             period={period}
             workReport={work ? report : undefined}
             meta={!work && record ? record.modelUsed + ' · ' + stamp(record.generatedAt) : ''}
-            focusQuery={milestoneId ? undefined : focus.query}
-            focusToken={focus.token}
+            focusQuery={query}
+            focusToken={token}
             onAskAi={storageReady ? handleOpenChat : undefined}
             emptyAction={(label) => (
               <Generate
@@ -422,15 +393,7 @@ function Review({
             )}
           />
           </div>}
-          {monthly && <Milestones key={period + ':' + focus.token} month={period} focusId={milestoneId} />}
         </div>
-      ) : (
-        <>
-          {tab === 1 && <Milestones />}
-          {(hybrid || cloud) && <TableToolbar archive={tab === 1} />}
-          {cloud ? (tab === 1 ? <FeishuArchive /> : <FeishuPlansBoard />) :
-          vault.exists && <MarkdownDualEditor key={tab} focusQuery={focus.query} focusToken={focus.token} kind={tab === 1 ? 'milestones' : 'roadmap'} />}
-        </>
       )}
     </>
   );
@@ -449,31 +412,188 @@ function MonthStats({ month, reviewDays }: { month: string; reviewDays: string[]
     </div>
   );
 }
-export function Daily({
-  focusPeriod,
-  focusSection,
-  focusQuery,
-  focusToken
-}: {
-  focusPeriod?: string;
-  focusSection?: string;
-  focusQuery?: string;
-  focusToken?: number;
-}) {
-  return <Review focusPeriod={focusPeriod} focusSection={focusSection} focusQuery={focusQuery} focusToken={focusToken} />;
+
+function useLocalText(path: string) {
+  const { vault, storageMode, version } = useSpace();
+  const available = vault.exists && (storageMode !== 'feishu' || path === READING_PATH);
+  const file = useRead(() => available ? api.markdown.readRawFile(path)
+    : Promise.resolve({ ok: true as const, data: null }), [path, available, version, vault.vaultPath]);
+  return available ? file?.content ?? '' : undefined;
 }
-export function Monthly({
-  focusPeriod,
-  focusSection,
-  focusQuery,
-  focusToken
-}: {
-  focusPeriod?: string;
-  focusSection?: string;
-  focusQuery?: string;
-  focusToken?: number;
-}) {
-  return (
-    <Review monthly focusPeriod={focusPeriod} focusSection={focusSection} focusQuery={focusQuery} focusToken={focusToken} />
-  );
+
+function WeekReview({ day }: { day: string }) {
+  const { settings, openDaily } = useSpace();
+  const dates = weekDates(day);
+  const reviews = new Set(useReviewDays());
+  const scores = settings['habits.config']?.scores;
+  const stats = scoreSummary(scores, day, 'week');
+  const roadmap = useLocalText('Plans/roadmap.md');
+  const { due, completed } = taskStats(tasks(roadmap ?? ''), day, 'week');
+  return <section>
+    <div className="row">
+      <h2>{dates[0]} 至 {dates[6]}</h2>
+      <b>已复盘 {dates.filter(date => reviews.has(date)).length}/7 天</b>
+      <span>状态均分 {stats.average} · 已评 {stats.count} 天</span>
+    </div>
+    <small>{roadmap === undefined ? '连接本地知识库后可统计待办' :
+      `本周截止 ${due.length} 项 · 已完成 ${completed} 项 · 待办 ${due.length-completed} 项`}</small>
+    {dates.map((date, i) => <button key={date} className="review-link" onClick={() => openDaily?.(date)}>
+      <span>周{'一二三四五六日'[i]}　{date}</span>
+      <small>{reviews.has(date) ? '查看日报' : '未生成'}　→</small>
+    </button>)}
+  </section>;
+}
+
+function YearReview({ day }: { day: string }) {
+  const { settings, openMonthly, day: today, openGoals } = useSpace();
+  const reviews = useReviewDays();
+  const year = day.slice(0,4);
+  const text = useLocalText('Plans/goals.md');
+  const goals = parseGoalsMarkdown(text ?? '').filter(g => g.horizon === 'long_term' &&
+    (g.targetDate ? g.targetDate.startsWith(year + '-') : year === today.slice(0,4)));
+  const done = goals.filter(g => g.status === 'completed').length;
+  return <>
+    <YearCalendar day={year === today.slice(0,4) ? today : day} currentYear={year === today.slice(0,4)} reviews={reviews} />
+    <section>
+      <h2>{year} 年月度复盘</h2>
+      <div className="review-months">
+        {Array.from({length: 12}, (_,i) => {
+          const month = year + '-' + String(i+1).padStart(2,'0');
+          const coverage = reviews.filter(date => date.startsWith(month + '-')).length;
+          const stats = scoreSummary(settings['habits.config']?.scores, month + '-01', 'month');
+          return <button key={month} onClick={() => openMonthly?.(month)}>
+            <b>{i+1} 月</b>
+            <span>复盘 {coverage} 天</span>
+            <small>状态均分 {stats.average}</small>
+          </button>;
+        })}
+      </div>
+    </section>
+    <section>
+      <h2>长期目标 · 完成 {done}/{goals.length} 项{goals.length ? ' · ' + Math.round(100*done/goals.length) + '%' : ''}</h2>
+      <small>按目标截止年份统计，未设日期的长期目标归入当前年。</small>
+      {goals.map(goal => <button key={goal.id} className="review-link" onClick={() => openGoals?.(goal.id)}>
+        <span>{goal.title}</span><b>{computeGoalProgress(goal)}%</b>
+      </button>)}
+    </section>
+  </>;
+}
+
+export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
+  const { day: today } = useSpace();
+  const initial = reviewTarget(focusPeriod,today);
+  const [scope, setScope] = useState<ReviewScope>(initial.scope);
+  const [day, setDay] = useState(initial.day);
+  const [focus, setFocus] = useState({ query: focusQuery, token: focusToken });
+  const handled = useRef(focusToken);
+  useEffect(() => {
+    if (focusToken === undefined || focusToken === handled.current) return;
+    handled.current = focusToken;
+    const next = reviewTarget(focusPeriod,today);
+    const samePeriod = next.scope === scope && (scope === 'month'
+      ? next.day.slice(0, 7) === day.slice(0, 7) : next.day === day);
+    if (!samePeriod && !canLeave()) return;
+    setScope(next.scope);
+    setDay(next.day);
+    setFocus({ query: focusQuery, token: focusToken });
+  }, [focusToken, focusPeriod, focusQuery, scope, day, today]);
+  function select(next: ReviewScope) {
+    if (scope === next || !canLeave()) return;
+    setFocus({ query: undefined, token: undefined });
+    setScope(next);
+  }
+  function choose(value: string) {
+    if (!value || !/^[1-9]\d{3}-/.test(value) || value === (scope === 'month' ? day.slice(0,7) : day) || !canLeave()) return;
+    setDay(reviewTarget(value,today).day);
+    setFocus({ query: undefined, token: undefined });
+  }
+  if (scope === 'day' || scope === 'month') {
+    const period = scope === 'month' ? day.slice(0,7) : day;
+    return <Report key={period} period={period} scope={scope} select={select} choose={choose} {...focus} />;
+  }
+  function shift(delta: number) {
+    const next = scope === 'week' ? shiftPeriod(day, false, 7 * delta) : (Number(day.slice(0, 4)) + delta) + '-01-01';
+    if (/^[1-9]\d{3}-/.test(next)) setDay(next);
+  }
+  return <>
+    <div className="review-header">
+      <div className="review-header-left"><h1>复盘总结</h1><PeriodPicker scope={scope} select={select} /></div>
+      <div className="review-header-right">
+        <button onClick={() => shift(-1)}>{scope === 'week' ? '上周' : '上年'}</button>
+        <button onClick={() => setDay(today)}>{scope === 'week' ? '本周' : '今年'}</button>
+        <button onClick={() => shift(1)}>{scope === 'week' ? '下周' : '下年'}</button>
+      </div>
+    </div>
+    {scope === 'week' ? <WeekReview day={day} /> : <YearReview day={day} />}
+  </>;
+}
+
+function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
+  const { settings, version } = useSpace();
+  const stats = scoreSummary(settings['habits.config']?.scores,day,scope);
+  const milestones = useRead(() => api.pipeline.listMilestones({ status: 'accepted' }), [version]);
+  const reading = useLocalText(READING_PATH);
+  const articles = parseReadingMarkdown(reading ?? '').filter(item => inPeriod(item.date,day,scope));
+  const adopted = (milestones ?? []).filter(item => {
+    if (!item.adoptedAt) return false;
+    return inPeriod(new Date(item.adoptedAt).toLocaleDateString('sv-SE'),day,scope);
+  });
+  const dates = weekDates(day);
+  const label = scope === 'week' ? dates[0] + ' 至 ' + dates[6] : day.slice(0,scope === 'year' ? 4 : scope === 'month' ? 7 : 10);
+  return <section className="row growth-stats">
+    <b>{label}</b>
+    <span>状态均分 {stats.average} · {stats.count} 天</span>
+    <span>采纳里程碑 {adopted.length} 项</span>
+    <span>收藏精读 {reading === undefined ? '—' : articles.length} 篇</span>
+  </section>;
+}
+
+export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: Target) {
+  const { day: today, vault, storageMode, openMonthly } = useSpace();
+  const [scope, select] = useState<ReviewScope>('month');
+  const [day, setDay] = useState(reviewTarget(focusPeriod,today).day);
+  const [tab, setTab] = useState(growthTab(focusSection));
+  const [focus, setFocus] = useState<Target>({ focusSection, focusQuery, focusToken });
+  const handled = useRef(focusToken);
+  useEffect(() => {
+    if (focusToken === undefined || handled.current === focusToken) return;
+    handled.current = focusToken;
+    const next = growthTab(focusSection);
+    if (next !== tab && !canLeave()) return;
+    setTab(next);
+    select('month');
+    setDay(reviewTarget(focusPeriod,today).day);
+    setFocus({ focusSection, focusQuery, focusToken });
+  }, [focusPeriod,focusSection,focusToken,focusQuery,today,tab]);
+  const month = day.slice(0,7);
+  const cloud = storageMode === 'feishu';
+  const milestoneId = focus.focusSection?.startsWith('milestone:') ? focus.focusSection.slice(10) : undefined;
+  const readingId = focus.focusSection?.startsWith('reading:') ? focus.focusSection.slice(8) : undefined;
+  return <>
+    <div className="review-header">
+      <div className="review-header-left">
+        <h1>成长档案</h1>
+        <PeriodPicker scope={scope} select={select} />
+      </div>
+      <div className="review-header-right">
+        <input type={scope === 'month' ? 'month' : 'date'} aria-label="统计日期"
+          value={scope === 'month' ? month : day}
+          onChange={event => { if (event.target.value) setDay(reviewTarget(event.target.value,today).day); }} />
+        <button onClick={() => openMonthly?.(month)}>查看月报</button>
+      </div>
+    </div>
+    <GrowthStats day={day} scope={scope} />
+    <Tabs items={['里程碑审核', '已采纳时间线', '未来计划路线图', '好文精读']} index={tab}
+      set={next => { if (next !== tab && canLeave()) { setTab(next); setFocus({}); } }} />
+    {tab === 0 ? <Milestones key={month + ':' + focus.focusToken} month={month} focusId={milestoneId} /> :
+      tab === 3 ? (vault.exists ? <ReadingLibrary key={focus.focusToken} focusId={readingId} /> :
+        <small>连接本地知识库后可查看好文精读。</small>) :
+      <>
+        {tab === 1 && <Milestones />}
+        {(storageMode === 'hybrid' || cloud) && <TableToolbar archive={tab === 1} />}
+        {cloud ? (tab === 1 ? <FeishuArchive /> : <FeishuPlansBoard />) :
+          vault.exists && <MarkdownDualEditor key={tab} focusQuery={focus.focusQuery}
+            focusToken={focus.focusToken} kind={tab === 1 ? 'milestones' : 'roadmap'} />}
+      </>}
+  </>;
 }

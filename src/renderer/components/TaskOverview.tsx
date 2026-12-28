@@ -22,12 +22,12 @@ export function useReviewDays() {
   return [...new Set((files ?? []).map(f => f.periodKey).filter(validDate))];
 }
 
-function YearCalendar({ day, reviews }: { day: string; reviews: string[] }) {
+export function YearCalendar({ day, reviews, currentYear = true }: { day: string; reviews: string[]; currentYear?: boolean }) {
   return <section className="insight-card">
-    <div className="insight-card-head"><b>{day.slice(0,4)} 年复盘周历</b><small>颜色越深，复盘天数越多 · 红框为本周</small></div>
+    <div className="insight-card-head"><b>{day.slice(0,4)} 年复盘周历</b><small>颜色越深，复盘天数越多{currentYear && ' · 红框为本周'}</small></div>
     <div className="year-calendar">
       {yearWeeks(day,reviews).map(({week,current,count}) =>
-        <span key={week} title={`W${week} · 已复盘 ${count} 天`} data-current={current}
+        <span key={week} title={`W${week} · 已复盘 ${count} 天`} data-current={currentYear && current}
           style={{ background: ['var(--rail)', '#d1fae5','#a7f3d0','#6ee7b7','#34d399','#10b981','#059669','#047857'][Math.min(count,7)], color: count > 4 ? '#fff' : count ? '#064e3b' : 'var(--muted)' }}>
           W{week}
         </span>)}

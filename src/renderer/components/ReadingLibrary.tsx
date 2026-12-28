@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { BrowserCapture, RawMarkdownFile } from '@shared/types';
 import {
   appendReadingItem,
@@ -60,13 +60,17 @@ async function append(item: Omit<ReadingItem, 'id'>, path: string | null) {
   );
 }
 
-function Card({ item, file }: { item: ReadingItem; file: RawMarkdownFile }) {
+function Card({ item, file, focused }: { focused: boolean; item: ReadingItem; file: RawMarkdownFile }) {
+  const target = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (focused) target.current?.scrollIntoView({ block: 'center' });
+  }, [focused]);
   const { openBrowser, refresh, vault } = useSpace();
   const [note, setNote, clearDraft] = useReadingDraft(
     JSON.stringify([vault.vaultPath, item.id]), item.note
   );
   return (
-    <section className="stack">
+    <section className="stack" ref={target} data-reading-focus={focused}>
       <div className="row">
         <button onClick={() => openBrowser(item.url)}>{item.title}</button>
         <small>
@@ -115,7 +119,7 @@ function Card({ item, file }: { item: ReadingItem; file: RawMarkdownFile }) {
   );
 }
 
-export function ReadingLibrary() {
+export function ReadingLibrary({ focusId }: { focusId?: string } = {}) {
   const { day, version, refresh, vault } = useSpace();
   const file = useRead(() => api.markdown.readRawFile(READING_PATH), [version]);
   const [link, setLink] = useReadingDraft(JSON.stringify([vault.vaultPath]), '');
@@ -174,7 +178,7 @@ export function ReadingLibrary() {
       {file &&
         items
           .filter((item) => !tag || item.tags.includes(tag))
-          .map((item, i) => <Card key={i + item.id + ':' + item.note} file={file} item={item} />)}
+          .map((item, i) => <Card focused={focusId === item.id} key={i + item.id + ':' + item.note} file={file} item={item} />)}
     </div>
   );
 }
