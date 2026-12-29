@@ -183,7 +183,7 @@ export default function Dashboard() {
         </section>
       </>}
       <div style={{ display: scope === 'day' ? 'contents' : 'none' }}>
-      {scope === 'day' && <WorkdeskAttention key={settings['vault.config'] ? workspaceKey(vault.vaultPath ?? null, settings['vault.config']) : vault.vaultPath} roadmap={roadmapFile?.content ?? ''} now={tick} />}
+      {scope === 'day' && <WorkdeskAttention key={settings['vault.config'] ? workspaceKey(vault.vaultPath ?? null, settings['vault.config']) : vault.vaultPath} roadmap={roadmapFile?.content ?? ''} roadmapSha={roadmapFile?.sha256} now={tick} />}
       <div className="metrics">
         {cards.map(([Icon, title, value, desc], index) => (
           <button type="button" className="detail-card" key={title} aria-haspopup={index === 3 ? undefined : 'dialog'}
