@@ -53,6 +53,7 @@ import { QuickNoteModal } from './components/Notes';
 import { MemoDrawer } from './components/MemoDrawer';
 import { GlobalSearchModal } from './components/GlobalSearch';
 import { ensurePipelineProgressSubscription } from './lib/pipeline-progress-store';
+import { initSlidingIndicators } from './lib/sliding-indicator';
 import { validDate } from './lib/roadmap';
 import type { WorkdeskTodoTarget } from './lib/workdesk-tasks';
 import type { WorkdeskReminderNotice } from '@shared/types/workdesk';
@@ -898,7 +899,11 @@ export default function App() {
   useEffect(() => {
     const sync = () => setHash(location.hash);
     window.addEventListener('hashchange', sync);
-    return () => window.removeEventListener('hashchange', sync);
+    const stopIndicators = initSlidingIndicators();
+    return () => {
+      window.removeEventListener('hashchange', sync);
+      stopIndicators();
+    };
   }, []);
   return (
     <Boundary>

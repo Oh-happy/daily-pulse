@@ -27,11 +27,15 @@ input[type=checkbox]{width:22px;accent-color:var(--accent);flex:none}
 .item p,pre{white-space:pre-wrap}
 progress{accent-color:var(--accent);width:100%}
 .row progress{width:36%}
-nav{position:fixed;bottom:0;left:0;right:0;padding:6px 4px calc(6px + var(--bottom));border-top:1px solid #e2e7e3;background:#fff}
-nav button{background:none;color:#617a73;font-size:12px;margin:0;padding:5px}
-nav svg{display:block;margin:0 auto 4px}
-nav [aria-current=true]{background:#e4f3ea;color:#126454}
-.fab{position:fixed;bottom:calc(86px + var(--bottom));right:max(18px,50vw - 284px);border-radius:50px;box-shadow:0 4px 16px #15393430;padding:14px 20px}
+nav{position:fixed;bottom:0;left:0;right:0;padding:6px 6px calc(6px + var(--bottom));border-top:1px solid #e2e7e3;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);isolation:isolate}
+nav::before{content:'';position:absolute;top:6px;left:6px;bottom:calc(6px + var(--bottom));width:calc((100% - 12px) / 4);border-radius:12px;background:#e4f3ea;transform:translateX(calc(var(--tab,0) * 100%));transition:transform 200ms cubic-bezier(.23,1,.32,1);pointer-events:none;z-index:0}
+nav button{position:relative;z-index:1;background:none;color:#617a73;font-size:12px;margin:0;padding:6px 5px;transition:color 160ms cubic-bezier(.23,1,.32,1),transform 140ms cubic-bezier(.23,1,.32,1)}
+nav svg{display:block;margin:0 auto 4px;transition:transform 180ms cubic-bezier(.23,1,.32,1)}
+nav [aria-current=true]{background:transparent;color:#126454}
+nav [aria-current=true] svg{transform:translateY(-1px)}
+.fab{position:fixed;bottom:calc(86px + var(--bottom));right:max(18px,50vw - 284px);border-radius:50px;box-shadow:0 4px 16px #15393430;padding:14px 20px;transition:transform 140ms cubic-bezier(.23,1,.32,1),box-shadow 160ms cubic-bezier(.23,1,.32,1)}
+@media (prefers-reduced-motion:no-preference){nav button:active,.fab:active{transform:scale(.96)}}
+@media (prefers-reduced-motion:reduce){nav::before,nav svg,nav button,.fab{transition:none}nav [aria-current=true] svg{transform:none}}
 .overlay{position:fixed;inset:0;background:#102c2880;display:grid;align-items:center;padding:15px;overflow:auto;z-index:2}
 .overlay section{width:min(100%,500px);margin:auto}
 aside{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:#173b37;color:white;padding:10px 16px;border-radius:14px;z-index:3;width:max-content;max-width:90%}

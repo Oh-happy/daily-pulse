@@ -1,5 +1,5 @@
 import {mobileNotePatch} from '../shared/mobile-note'
-import {useEffect,useState,createContext,useContext} from 'react'
+import {useEffect,useState,createContext,useContext,type CSSProperties} from 'react'
 import {House,BookOpen,ListChecks,Monitor,Plus,Activity} from 'lucide-react'
 import {api,connect,identify,session,type Session} from './api'
 import type {QuickNote,GrowthMilestone,PipelineProgressEvent,ScheduledJob,JobRunRecord} from '../shared/types'
@@ -124,5 +124,5 @@ function Connected({device}:{device:Session}){
  {progress&&<section onClick={()=>show(undefined)}>{progress.periodKey} · {progress.message}<progress max={100} value={progress.progress}/></section>}
  {msg&&<aside role="status" onClick={()=>tell('')}>{msg}</aside>}
  <Page date={today()} run={run} device={device}/>
- <nav>{tabs.map((t,i)=>{const Icon=icons[i];return <button key={t} aria-current={tab===i} onClick={()=>{select(i);window.scrollTo(0,0)}}><Icon size={21}/>{t}</button>})}</nav></main></Refresh.Provider>
+ <nav style={{'--tab':tab} as CSSProperties}>{tabs.map((t,i)=>{const Icon=icons[i];return <button key={t} aria-current={tab===i} onClick={()=>{select(i);window.scrollTo(0,0)}}><Icon size={21}/>{t}</button>})}</nav></main></Refresh.Provider>
 }

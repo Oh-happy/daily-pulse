@@ -61,6 +61,7 @@ export function MemoDrawer({ close, openRequest }: { close: () => void; openRequ
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
     function onKey(event: globalThis.KeyboardEvent) {
+      if (document.querySelector('.workdesk-candidate-modal')) return;
       if (closeTimer.current !== undefined) {
         event.preventDefault();
         event.stopPropagation();

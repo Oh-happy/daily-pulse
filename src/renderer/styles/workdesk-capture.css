@@ -136,15 +136,15 @@ button.workdesk-record {
 .workdesk-paste-shortcut { display: grid; gap: 5px; }
 
 .memo-workdesk-capture { padding: 4px; margin: -4px; }
-.composer.workdesk-capture {
+.workdesk-editor-card {
   transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
 }
-.composer.workdesk-capture:focus-within {
+.workdesk-editor-card:focus-within {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
 }
-.composer.workdesk-capture > textarea:focus { outline: none; }
+.workdesk-capture .workdesk-editor-card textarea:focus { outline: none; }
 .workdesk-capture .workdesk-chips button:not(.primary) {
   border-radius: 999px;
   background: var(--rail);
@@ -164,7 +164,6 @@ button.workdesk-record {
   transform: translateY(-5px);
   transition-delay: 0s, 0s, 0s, 200ms;
 }
-.workdesk-options[aria-hidden='true'] + .memo-category { margin-top: -9px; }
 .workdesk-options > .workdesk-input-grid { min-height: 0; overflow: hidden; }
 .workdesk-options label { margin: 4px; min-width: 0; }
 .workdesk-capture .memo-category button[data-category] {
@@ -218,3 +217,31 @@ button.workdesk-record {
     transition-delay: 0ms;
   }
 }
+
+.workdesk-editor-card, .workdesk-meta-card {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+}
+.workdesk-editor-card { display: flex; padding: 6px; align-items: flex-start; }
+.workdesk-editor-card textarea { flex: 1; min-width: 0; background: transparent; border: none; }
+.workdesk-editor-card .workdesk-chips { gap: 2px; }
+.workdesk-editor-card .workdesk-chips button { padding: 6px; }
+.workdesk-meta-card { padding: 10px 12px; }
+.workdesk-meta-card > input { width: 100%; margin-top: 8px; }
+.workdesk-meta-head, .workdesk-candidate-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.workdesk-meta-head > button, .workdesk-footer-bar .workdesk-shortcut + button { margin-left: auto; }
+.workdesk-meta-head button, .workdesk-candidate-bar button { font-size: 12px; padding: 4px 8px; }
+.workdesk-meta-head > button { background: transparent; color: var(--muted); }
+.workdesk-footer-bar.workdesk-actions { flex-wrap: nowrap; white-space: nowrap; gap: 4px; }
+.workdesk-footer-bar button { font-size: 12px; padding: 5px 7px; }
+.workdesk-footer-bar .workdesk-shortcut { overflow: hidden; text-overflow: ellipsis; }
+.workdesk-capture[data-compact='true'] .workdesk-footer-bar button { padding-inline: 4px; }
+.workdesk-candidate-bar { color: var(--accent); padding: 4px; }
+.workdesk-candidate-bar small { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

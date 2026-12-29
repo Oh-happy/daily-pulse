@@ -63,7 +63,10 @@ export function DailyHabitsCard() {
           <ChevronRight className="habits-chevron" aria-hidden="true" />
           <CheckSquare />
           <h2>每日打卡</h2>
-          <small>
+          <small
+            className="habits-progress"
+            data-all-done={habits.length > 0 && doneCount === habits.length}
+          >
             {habits.length > 0 ? `今日 ${doneCount} / ${habits.length}` : '自建每日固定小任务'}
           </small>
         </button>

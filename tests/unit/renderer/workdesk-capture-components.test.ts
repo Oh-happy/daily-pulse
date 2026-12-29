@@ -19,8 +19,17 @@ it('keeps the existing save path and explicit clipboard/inbox/derive actions sep
   const html = renderToStaticMarkup(React.createElement(WorkdeskCaptureForm, {
     draftKey: 'fixture', inputRef: React.createRef<HTMLTextAreaElement>(), onLegacySave: vi.fn()
   }));
-  for (const label of ['从剪贴板粘贴', '保存随手记', '存入收集箱', '直接建待办', '连续记录', '时间、来源与优先级', '清空草稿'])
+  for (const label of ['从剪贴板粘贴', '保存随手记', '存入收集箱', '直接建待办', '时间、来源与优先级', '清空草稿'])
     expect(html).toContain(label);
+  expect(html).not.toContain('连续记录');
+  expect(html).not.toContain('class="composer');
+  for (const part of ['workdesk-editor-card', 'workdesk-meta-card', 'workdesk-footer-bar']) expect(html).toContain(part);
+  const compact = renderToStaticMarkup(React.createElement(WorkdeskCaptureForm, {
+    draftKey: 'compact', compact: true, inputRef: React.createRef<HTMLTextAreaElement>(), onLegacySave: vi.fn(), onSaved: vi.fn()
+  }));
+  expect(compact).toContain('连续记录');
+  expect(compact).toContain('data-compact="true"');
+  expect(compact).toContain('⌘/Ctrl+Enter');
   expect(html).toContain('aria-label="随手记内容"');
 });
 it('displays absolute time candidates without preselecting them on an unconfirmed source', () => {

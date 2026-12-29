@@ -13,6 +13,7 @@
   display: grid;
   gap: .45rem;
   min-width: 0;
+  transition: opacity 180ms var(--ease-out), border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
 }
 .workdesk-task-row[data-focused="true"] {
   outline: 2px solid var(--accent);
@@ -27,6 +28,7 @@
 .workdesk-task-row-main span, .workdesk-trash-row > div:first-child, .workdesk-attention-list button > span {
   min-width: 0;
   overflow-wrap: anywhere;
+  transition: color 160ms var(--ease-out), opacity 160ms var(--ease-out);
 }
 .workdesk-task-row-main input[type=checkbox], .workdesk-task-check input[type=checkbox] {
   width: 1rem;
@@ -34,6 +36,12 @@
   max-width: 1rem;
   height: 1rem;
   margin: .15rem 0 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workdesk-task-row-main input[type=checkbox]:checked,
+  .workdesk-task-check input[type=checkbox]:checked {
+    animation: dp-check-pop 220ms var(--ease-out);
+  }
 }
 .workdesk-task-muted { color: var(--muted); }
 .workdesk-task-chip { display: inline-flex; flex-wrap: wrap; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
