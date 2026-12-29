@@ -13,6 +13,7 @@ import {
   TriangleAlert
 } from 'lucide-react';
 import { meetingOnDate, meetingRange } from '../lib/workdesk-events';
+import type { CollectedItem } from '@shared/types';
 import type { WorkdeskEvent, WorkdeskTaskState } from '@shared/types/workdesk';
 import { editTask, tasks } from '../lib/roadmap';
 import {
@@ -356,6 +357,84 @@ function AttentionTaskModal({
   );
 }
 
+interface ExternalMeeting {
+  id: string;
+  title: string;
+  summary: string;
+  location: string;
+  sourceLabel: string;
+  startMs: number;
+  endMs: number;
+  allDay: boolean;
+  timeLabel: string;
+}
+
+function pad2(n: number) {
+  return String(n).padStart(2, '0');
+}
+
+function formatHm(ms: number) {
+  const d = new Date(ms);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function toExternalMeeting(item: CollectedItem): ExternalMeeting | null {
+  if (!item.timestamp) return null;
+  const startMs = Date.parse(item.timestamp);
+  if (!Number.isFinite(startMs)) return null;
+  const allDay = Number(item.metrics?.allDay ?? 0) === 1;
+  const durationMin = Number(item.metrics?.durationMin ?? 0);
+  const endMs = durationMin > 0 ? startMs + durationMin * 60_000 : startMs + 3_600_000;
+  const timeLabel = allDay
+    ? '全天'
+    : durationMin > 0
+      ? `${formatHm(startMs)}–${formatHm(endMs)}`
+      : formatHm(startMs);
+  return {
+    id: item.id,
+    title: item.title || '（无标题日程）',
+    summary: item.summary || '',
+    location: item.projectOrContext || '',
+    sourceLabel: item.source === 'feishu' ? '飞书日历' : 'ICS 日历',
+    startMs,
+    endMs,
+    allDay,
+    timeLabel
+  };
+}
+
+function ExternalMeetingModal({
+  meeting,
+  close,
+  onImportLocal
+}: {
+  meeting: ExternalMeeting;
+  close: () => void;
+  onImportLocal: () => void;
+}) {
+  return (
+    <DetailDialog title={meeting.title} close={close}>
+      <div className="workdesk-task-form">
+        <p className="workdesk-task-muted">
+          {meeting.sourceLabel} · {meeting.timeLabel}
+        </p>
+        {meeting.location && <p>地点：{meeting.location}</p>}
+        {meeting.summary && meeting.summary !== meeting.title && (
+          <p style={{ whiteSpace: 'pre-wrap' }}>{meeting.summary}</p>
+        )}
+        <div className="row workdesk-attention-modal-actions">
+          <button type="button" onClick={close}>
+            关闭
+          </button>
+          <button type="button" className="primary" onClick={onImportLocal}>
+            转为本地会议（可设提醒）
+          </button>
+        </div>
+      </div>
+    </DetailDialog>
+  );
+}
+
 export function WorkdeskAttention({
   roadmap,
   roadmapSha,
@@ -369,6 +448,8 @@ export function WorkdeskAttention({
   const { status, meta, revision } = useWorkdeskTaskState();
   const [editingTaskKey, setEditingTaskKey] = useState<string | null>(null);
   const [editingEvent, setEditingEvent] = useState<WorkdeskEvent | null>(null);
+  const [viewingExternal, setViewingExternal] = useState<ExternalMeeting | null>(null);
+  const [importingEvent, setImportingEvent] = useState<WorkdeskEvent | null>(null);
   const records = useRead(
     () =>
       api.workdesk?.listRecords({ state: 'inbox', limit: 100 }) ??
@@ -382,9 +463,28 @@ export function WorkdeskAttention({
         : Promise.resolve({ ok: true as const, data: [] as WorkdeskEvent[] }),
     [vault.vaultPath, storageMode, revision, version]
   );
+  const snapshots = useRead(
+    () =>
+      api.collectors?.getSnapshots
+        ? api.collectors.getSnapshots(day)
+        : Promise.resolve({ ok: true as const, data: [] }),
+    [day, vault.vaultPath, storageMode, revision, version]
+  );
   const todayEvents = events
     ?.filter((event) => meetingOnDate(event, day))
     .sort((a, b) => a.startAt.localeCompare(b.startAt));
+  const localKeys = new Set(
+    (todayEvents ?? []).map((e) => `${e.title.trim().toLowerCase()}|${meetingRange(e).slice(0, 5)}`)
+  );
+  const externalMeetings = (snapshots ?? [])
+    .filter((snap) => snap.collectorId === 'feishu' || snap.collectorId === 'ics')
+    .flatMap((snap) => snap.items)
+    .filter((item) => item.category === 'meeting')
+    .map(toExternalMeeting)
+    .filter((item): item is ExternalMeeting => !!item)
+    .filter((item) => !localKeys.has(`${item.title.trim().toLowerCase()}|${item.timeLabel.slice(0, 5)}`))
+    .sort((a, b) => a.startMs - b.startMs);
+  const totalTodayMeetings = (todayEvents?.length ?? 0) + externalMeetings.length;
   if (!openWorkdeskTodo) return null;
   const rows = workdeskTaskViews(tasks(roadmap), meta, day, now);
   const metrics = [
@@ -449,19 +549,19 @@ export function WorkdeskAttention({
               </button>
             );
           })}
-        {todayEvents && (
+        {(todayEvents || externalMeetings.length > 0) && (
           <button
             type="button"
             className="workdesk-attention-stat"
             data-tone="event"
-            data-active={todayEvents.length > 0}
+            data-active={totalTodayMeetings > 0}
             onClick={() => openWorkdeskTodo({ view: 'tasks', kind: 'event', filter: 'today' })}
           >
             <span className="workdesk-attention-stat-label">
               <CalendarClock size={15} aria-hidden="true" />
               <span>今日会议</span>
             </span>
-            <b>{todayEvents.length}</b>
+            <b>{totalTodayMeetings}</b>
           </button>
         )}
         {!!records?.length && (
@@ -520,9 +620,9 @@ export function WorkdeskAttention({
         </ul>
       )}
 
-      {!!todayEvents?.length && (
+      {(!!todayEvents?.length || !!externalMeetings.length) && (
         <ul className="workdesk-attention-list">
-          {todayEvents.slice(0, 3).map((event) => (
+          {(todayEvents ?? []).slice(0, 3).map((event) => (
             <li key={event.id}>
               <button
                 type="button"
@@ -538,10 +638,28 @@ export function WorkdeskAttention({
               </button>
             </li>
           ))}
+          {externalMeetings.slice(0, 5).map((meeting) => (
+            <li key={meeting.id}>
+              <button
+                type="button"
+                className="workdesk-attention-item"
+                data-tone="event"
+                onClick={() => setViewingExternal(meeting)}
+              >
+                <span className="workdesk-attention-item-title">{meeting.title}</span>
+                <span className="workdesk-attention-item-meta">
+                  <small className="workdesk-calendar-event">
+                    {meeting.timeLabel} · {meeting.sourceLabel}
+                  </small>
+                  <ChevronRight size={14} className="workdesk-attention-arrow" aria-hidden="true" />
+                </span>
+              </button>
+            </li>
+          ))}
         </ul>
       )}
 
-      {mayShowLocalTasks && !next.length && !todayEvents?.length && (
+      {mayShowLocalTasks && !next.length && totalTodayMeetings === 0 && (
         <div className="workdesk-attention-empty">
           <CheckCircle2 size={15} aria-hidden="true" />
           <small>没有已逾期、今天到期或需要立即跟进的任务。</small>
@@ -573,6 +691,40 @@ export function WorkdeskAttention({
           initial={editingEvent}
           date={day}
           close={() => setEditingEvent(null)}
+        />
+      )}
+
+      {viewingExternal && (
+        <ExternalMeetingModal
+          meeting={viewingExternal}
+          close={() => setViewingExternal(null)}
+          onImportLocal={() => {
+            const m = viewingExternal;
+            const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+            setViewingExternal(null);
+            setImportingEvent({
+              id: '',
+              title: m.title,
+              startAt: new Date(m.startMs).toISOString(),
+              endAt: new Date(m.endMs).toISOString(),
+              timezone: tz,
+              location: m.location || undefined,
+              state: 'scheduled',
+              reminderMinutes: 10,
+              revision: 0,
+              createdAt: '',
+              updatedAt: ''
+            });
+          }}
+        />
+      )}
+
+      {importingEvent && (
+        <WorkdeskMeetingForm
+          key={'import:' + importingEvent.title + importingEvent.startAt}
+          initial={importingEvent}
+          date={day}
+          close={() => setImportingEvent(null)}
         />
       )}
     </section>

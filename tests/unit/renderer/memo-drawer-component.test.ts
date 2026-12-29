@@ -5,6 +5,11 @@ import { afterAll, expect, it, vi } from 'vitest';
 
 const portal = vi.fn((node: React.ReactNode, _container: unknown) => node);
 vi.mock('react-dom', () => ({ createPortal: (node: React.ReactNode, container: unknown) => portal(node, container) }));
+const candidates = ['first', 'second'].map((id, i) => ({
+  id, localId: 'row-' + (i + 1), source: 'manual', sourceId: 'source', revision: 1, state: 'pending'
+}));
+const listCandidates = vi.fn(async () => [...candidates].reverse());
+const hideWindow = vi.fn();
 const capture = vi.fn();
 const acceptCandidate = vi.fn();
 const splitCapture = vi.fn();
@@ -13,11 +18,15 @@ let insertSyncedNote: () => void;
 vi.mock('../../../src/renderer/components/ui', () => ({
   api: {
     ai: { splitCapture },
+    settings: { getAll: async () => ({ 'system.config': {}, 'vault.config': {} }) },
+    markdown: { getVaultStatus: async () => ({ vaultPath: '/quick' }) },
+    system: { onQuickNotePaste: () => vi.fn(), takeQuickNotePaste: async () => null, hideQuickNoteWindow: hideWindow },
     workdesk: {
       status: async () => ({ canWriteTasks: true }), capture, acceptCandidate,
-      listCandidates: async () => ['first', 'second'].map(id => ({ id, revision: 1, state: 'pending' }))
+      listCandidates
     }
   },
+  Action: () => null, mod: "Ctrl", report: vi.fn(),
   failure: (error: unknown) => String(error),
   ipc: (value: unknown) => Promise.resolve(value),
   notify: vi.fn(),
@@ -150,7 +159,7 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
   const buttons = (text: string) => view.root.findAllByType('button').filter(node => node.children.join('').includes(text));
   const click = async (text: string, index = 0) => act(async () => { buttons(text)[index].props.onClick(); });
   const content = '提交报告\n整理资料';
-  capture.mockResolvedValue({ id: 'source', linkedCandidateIds: ['first', 'second'] });
+  capture.mockResolvedValue({ id: 'source', linkedCandidateIds: ['second', 'first'] });
   acceptCandidate.mockRejectedValueOnce(new Error('网络异常')).mockResolvedValue({});
   try {
     await act(async () => {
@@ -163,7 +172,7 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
     expect(modal()).toBeUndefined();
     await click('查看并选择');
     expect(portal).toHaveBeenCalledWith(expect.anything(), document.body);
-    act(() => keys.forEach(fn => fn({ key: 'Escape', preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() })));
+    act(() => keys.forEach(fn => fn({ key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() })));
     expect(modal()).toBeUndefined();
     expect(view.root.findByProps({ className: 'shade memo-shade' }).props['data-state']).toBe('open');
     await click('查看并选择');
@@ -173,6 +182,7 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
     expect(acceptCandidate).toHaveBeenCalledOnce();
     await click('加入待办', 1);
     expect(modal().findAllByType('fieldset')[1].props.disabled).toBe(true);
+    listCandidates.mockResolvedValueOnce([candidates[0]]);
     await click('加入待办');
     expect(capture).toHaveBeenCalledOnce();
     expect(capture.mock.calls[0][0].candidates).toHaveLength(2);
@@ -217,6 +227,89 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
     expect(capture.mock.calls[2][0]).toEqual(capture.mock.calls[3][0]);
     expect(acceptCandidate.mock.calls[3][0]).toMatchObject({ candidateId: 'first', kind: 'event' });
     await click('完成（其余');
+  } finally {
+    act(() => view?.unmount());
+    vi.unstubAllGlobals();
+    vi.stubGlobal('React', React);
+  }
+});
+
+it.each(['Escape', '关闭'])('keeps QuickNoteModal open after %s during AI split and validates candidate retries', async method => {
+  const notesPath = '../../../src/renderer/components/Notes';
+  const { QuickNoteModal } = await import(notesPath);
+  const captureKeys = new Set<(event: unknown) => void>();
+  const bubbleKeys = new Set<(event: unknown) => void>();
+  vi.stubGlobal('window', {
+    addEventListener: (name: string, fn: () => void, early = false) => {
+      if (name === 'keydown') (early ? captureKeys : bubbleKeys).add(fn);
+    },
+    removeEventListener: (_: string, fn: () => void) => { captureKeys.delete(fn); bubbleKeys.delete(fn); }
+  });
+  vi.stubGlobal('document', { body: {}, documentElement: { dataset: {} } });
+  vi.stubGlobal('requestAnimationFrame', vi.fn());
+  vi.stubGlobal('HTMLElement', class {});
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  let view!: ReactTestRenderer;
+  const modal = () => view.root.findAllByProps({ className: 'workdesk-candidate-modal' })[0];
+  const click = async (label: string) => act(async () => {
+    view.root.findAllByType('button').find(node => node.children.join('').includes(label))!.props.onClick();
+  });
+  let resolve!: (value: unknown) => void;
+  splitCapture.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  capture.mockClear();
+  acceptCandidate.mockClear();
+  try {
+    await act(async () => { view = create(React.createElement(QuickNoteModal)); });
+    const editor = view.root.findByType('textarea');
+    act(() => editor.props.onChange({ target: { value: '提交报告\n整理资料' } }));
+    await click('查看并选择');
+    await click('智能拆分');
+    expect(modal()).toBeTruthy();
+    expect(bubbleKeys.size).toBe(1);
+    if (method === 'Escape') {
+      const event = { key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() };
+      act(() => {
+        captureKeys.forEach(fn => fn(event));
+        if (!event.stopPropagation.mock.calls.length) bubbleKeys.forEach(fn => fn(event));
+      });
+      expect(event.stopImmediatePropagation).toHaveBeenCalledOnce();
+      expect(confirm).not.toHaveBeenCalled();
+      expect(hideWindow).not.toHaveBeenCalled();
+    } else await click(method);
+    expect(modal()).toBeUndefined();
+    await act(async () => resolve({ mode: 'ai', rows: candidates.map(({ localId }) => ({
+      localId, title: 'AI ' + localId, selected: true, kind: 'task', timezone: 'Asia/Shanghai', dueDate: '', dueTime: ''
+    })) }));
+    expect(modal()).toBeUndefined();
+    await click('查看并选择');
+    expect(modal().findByProps({ value: 'AI row-1' })).toBeTruthy();
+    for (const linkedCandidateIds of [undefined, ['first'], ['first', 'second', 'extra'], ['first', 'first']]) {
+      capture.mockResolvedValueOnce({ id: 'source', linkedCandidateIds });
+      await click('加入待办');
+      await click('加入待办');
+      expect(acceptCandidate).not.toHaveBeenCalled();
+      expect(capture).toHaveBeenCalledOnce();
+      expect(editor.props.disabled).toBe(true);
+      await click('完成（其余');
+      capture.mockClear();
+      act(() => editor.props.onChange({ target: { value: '提交报告\n整理资料' } }));
+      await click('查看并选择');
+    }
+    capture.mockResolvedValue({ id: 'source', linkedCandidateIds: ['second', 'first'] });
+    const [a, b] = candidates;
+    for (const invalid of [[a], [a, b, { ...b, id: 'extra', localId: 'extra' }],
+      [a, { ...b, id: a.id }], [a, { ...b, localId: a.localId }], [a, { ...b, localId: '' }],
+      [a, { ...b, id: 'unknown' }], [a, { ...b, sourceId: 'other' }]]) {
+      listCandidates.mockResolvedValueOnce(invalid);
+      await click('加入待办');
+      expect(modal().findByProps({ role: 'alert' }).children.join('')).toContain('原文已存入');
+      expect(acceptCandidate).not.toHaveBeenCalled();
+    }
+    await click('加入待办');
+    expect(acceptCandidate).toHaveBeenCalledWith(expect.objectContaining({ candidateId: 'first' }));
+    expect(capture).toHaveBeenCalledOnce();
+    await click('完成（其余');
+    hideWindow.mockClear();
   } finally {
     act(() => view?.unmount());
     vi.unstubAllGlobals();

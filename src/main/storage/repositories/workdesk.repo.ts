@@ -181,7 +181,7 @@ export class WorkdeskRepository {
       for(const draft of input.candidates??[]) {
         const {localId,...fields}=draft;
         const candidateId='manual-'+marker([id,localId]);
-        const candidate:WorkdeskCandidateDraft={...fields,id:candidateId,sourceId:id,source:'manual',date:date??formatLocalDate(at)};
+        const candidate:WorkdeskCandidateDraft={...fields,localId,id:candidateId,sourceId:id,source:'manual',date:date??formatLocalDate(at)};
         this.db.run("INSERT INTO workdesk_candidates(workspace_id,id,date,payload_json,revision,state,created_at) VALUES (?,?,?,?,1,'pending',?)",
           [workspace,candidate.id,candidate.date,JSON.stringify(candidate),at.toISOString()]);
       }

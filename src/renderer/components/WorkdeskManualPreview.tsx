@@ -24,6 +24,8 @@ export function WorkdeskManualPreview({ rows, change, disabled, enhanced, close,
 }) {
   const id = useId();
   const dialog = useRef<HTMLDivElement>(null);
+  const latestClose = useRef(close);
+  latestClose.current = close;
   useEffect(() => {
     const previous = document.activeElement;
     dialog.current?.focus();
@@ -31,8 +33,9 @@ export function WorkdeskManualPreview({ rows, change, disabled, enhanced, close,
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         event.stopImmediatePropagation();
-        close();
+        latestClose.current();
       } else if (event.key === 'Tab' && dialog.current) {
         event.preventDefault();
         const next = nextFocusAfterTab(document.activeElement, dialog.current, event.shiftKey);

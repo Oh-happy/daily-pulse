@@ -262,6 +262,8 @@ export interface WorkdeskEventRef { requestId: string; id: string; revision: num
 
 export interface WorkdeskManualCandidateDraft extends Omit<WorkdeskCandidateDraft,'id'|'sourceId'|'source'|'date'> { localId: string }
 export interface WorkdeskCandidateDraft {
+  /** Manual row identity, unique within sourceId. Absent on legacy records. */
+  localId?: string;
   link?: string;
   /** Deterministic source-based ID. No raw conversation body. */
   id: string;

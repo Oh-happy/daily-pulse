@@ -46,7 +46,7 @@ export function WorkdeskMeetingForm({ initial, date, close, onSaved }: { initial
     } catch (e) { setError(e instanceof Error ? e.message : '会议保存失败，请重试'); }
     finally { saving.current = false; setBusy(false); }
   }
-  return <DetailDialog title={initial ? '编辑会议' : '新增会议'} close={requestClose}>
+  return <DetailDialog title={initial?.id ? '编辑会议' : '新增会议'} close={requestClose}>
     <div className="workdesk-task-form" data-dirty={dirty}>
       <MeetingFieldsEditor fields={fields} onChange={values => { setError(''); setFields(values); }} disabled={busy} />
       {error && <p role="alert" className="notice warn">{error}</p>}

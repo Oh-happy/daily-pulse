@@ -124,7 +124,7 @@ function decodeXml(text: string): string {
   return text.replace(/&(?:(amp|lt|gt|apos|quot|#\d+|#x[\da-fA-F]+);)?/g, (_, key?: string) => {
     if (!key) invalidXml();
     if (key[0] !== '#') return xmlEntities.get(key)!;
-    const code = Number(key.slice(1).replace(/^x/, '0x'));
+    const code = Number(key.slice(1).replace(/^x/i, '0x'));
     if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) ||
         (code < 32 && ![9, 10, 13].includes(code))) invalidXml();
     return String.fromCodePoint(code);
@@ -268,6 +268,10 @@ function davUrl(raw: string | null | undefined, base?: URL): URL {
     throw new DavError('已拒绝跨域或不安全的 CalDAV 地址');
   }
   return url;
+}
+
+function escapeXmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 const DAV_NAMESPACES = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"';
@@ -769,8 +773,25 @@ export class FeishuCollector implements CollectorPlugin<FeishuCollectorConfig> {
         for (const calendar of calendars) {
           signal.throwIfAborted();
           try {
-            const report = await request(new URL(calendar), 'REPORT', 1, query);
-            for (const data of report.flatMap(row => row.data)) {
+            const calendarUrl = new URL(calendar);
+            const report = await request(calendarUrl, 'REPORT', 1, query);
+            const payloads = report.flatMap(row => row.data);
+            const missingHrefs = [...new Set(
+              report
+                .filter(row => row.data.length === 0 && !!row.href)
+                .map(row => davUrl(row.href, calendarUrl).pathname)
+                .filter(p => p !== calendarUrl.pathname)
+            )];
+            // Feishu CalDAV returns event hrefs with 404 for inline calendar-data on calendar-query;
+            // follow RFC 4791 two-step fetch with calendar-multiget.
+            for (let i = 0; i < missingHrefs.length; i += 50) {
+              signal.throwIfAborted();
+              const batch = missingHrefs.slice(i, i + 50);
+              const multiget = `<c:calendar-multiget ${DAV_NAMESPACES}><d:prop><d:getetag/><c:calendar-data/></d:prop>${batch.map(h => `<d:href>${escapeXmlText(h)}</d:href>`).join('')}</c:calendar-multiget>`;
+              const fetched = await request(calendarUrl, 'REPORT', 1, multiget);
+              payloads.push(...fetched.flatMap(row => row.data));
+            }
+            for (const data of payloads) {
               const events = parseIcsEvents(data);
               for (const event of expandEventsForRange(events, start, end)) {
                 const id = crypto.createHash('sha256').update(JSON.stringify([calendar, event.uid, event.startMs])).digest('hex');
@@ -778,7 +799,12 @@ export class FeishuCollector implements CollectorPlugin<FeishuCollectorConfig> {
                   id: 'feishu-cal-' + id, source: 'feishu', category: 'meeting',
                   title: sanitizeSensitiveText(event.summary),
                   summary: sanitizeSensitiveText([event.description, event.location].filter(Boolean).join(' | ') || event.summary),
-                  timestamp: new Date(event.startMs).toISOString()
+                  timestamp: new Date(event.startMs).toISOString(),
+                  ...(event.location ? { projectOrContext: sanitizeSensitiveText(event.location) } : {}),
+                  metrics: {
+                    allDay: event.allDay ? 1 : 0,
+                    durationMin: Math.max(0, Math.round((event.endMs - event.startMs) / 60_000))
+                  }
                 });
               }
             }

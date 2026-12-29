@@ -69,7 +69,7 @@ export function meetingInput(fields: MeetingFields, initial?: WorkdeskEvent): Om
     catch { throw new Error('会议链接须为有效的 HTTP 或 HTTPS 地址'); }
   }
   return { title, startAt, endAt, timezone: fields.timezone, reminderMinutes,
-    location: fields.location.trim(), link, ...(initial ? { id: initial.id, revision: initial.revision } : {}) };
+    location: fields.location.trim(), link, ...(initial?.id ? { id: initial.id, revision: initial.revision } : {}) };
 }
 export function meetingRange(event: WorkdeskEvent): string {
   const start = zonedWallTime(event.startAt, event.timezone).replace('T', ' ');

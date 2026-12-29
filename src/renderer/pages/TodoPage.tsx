@@ -549,23 +549,28 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
           {focusing?.planId && focusedIndex === undefined && <small>原任务不在当前列表或知识库，未按标题匹配其他任务。</small>}
           {!visible.length && !visibleEvents.length && <small>当前筛选下没有事项</small>}
           {!!visibleEvents.length && <div><h3 className="workdesk-task-section-heading">会议 · {visibleEvents.length}</h3>
-          {visibleEvents.map(event => <article key={event.id} data-kind="event" data-workdesk-event={event.id} data-focused={focusing?.eventId === event.id} className="entry workdesk-task-row">
+          {visibleEvents.map(event => {
+            const isExternal = event.id.startsWith('ext:');
+            return <article key={event.id} data-kind="event" data-workdesk-event={event.id} data-focused={focusing?.eventId === event.id} className="entry workdesk-task-row">
             <div className="workdesk-meeting-title"><CalendarClock size={18} aria-hidden="true" /><span>{event.title}</span></div>
-            <div className="workdesk-task-chips"><small className="workdesk-kind-chip" data-kind="event">会议</small><small>{meetingRange(event)} · {event.timezone}</small>
+            <div className="workdesk-task-chips"><small className="workdesk-kind-chip" data-kind="event">会议</small>
+              {isExternal && <small className="workdesk-task-chip">{event.id.startsWith('ext:feishu:') ? '飞书日历' : 'ICS 日历'}</small>}
+              <small>{meetingRange(event)} · {event.timezone}</small>
               <small>{event.state === 'cancelled' ? '已取消' : Date.parse(event.endAt) <= tick ? '已结束' : Date.parse(event.startAt) <= tick ? '进行中' : '未开始'}</small>
               {event.reminderMinutes !== null && event.state !== 'cancelled' && <small>{event.reminderMinutes === 0 ? '开始时提醒' : '提前 ' + event.reminderMinutes + ' 分钟提醒'}</small>}
-              {linkEnabled && vaultPath && goalDirectory &&
+              {!isExternal && linkEnabled && vaultPath && goalDirectory &&
                 (event.state === 'scheduled' || eventPlanLink(goalDirectory.goals, event.id)) &&
                 <TodoPlanTag eventId={event.id} taskTitle={event.title} goals={goalDirectory.goals} disabled={disabled}
                   open={() => setPlanPicker({ event, source: goalDirectory, vaultPath, workspace })} />}
             </div>
             {event.location && <span className="workdesk-meeting-info">地点：{event.location}</span>}
             <div className="workdesk-todo-actions">
-              {event.sourceRecordId
+              {!isExternal && (event.sourceRecordId
                 ? <button type="button" onClick={() => onOpenSource(event.sourceRecordId!)}>查看原文</button>
-                : <Action disabled={disabled} run={() => openCandidateSource(event.id)}>查看来源</Action>}
+                : <Action disabled={disabled} run={() => openCandidateSource(event.id)}>查看来源</Action>)}
               {event.link && /^https?:\/\//i.test(event.link) && <Action run={() => ipc(api.system.openExternal(event.link!))}>打开会议链接</Action>}
-              {event.state === 'scheduled' && <><button type="button" disabled={disabled} onClick={() => setMeeting({initial: event})}>编辑会议</button>
+              {isExternal && <button type="button" disabled={disabled} onClick={() => setMeeting({ initial: { ...event, id: '', reminderMinutes: 10 } })}>转为本地会议（可设提醒）</button>}
+              {!isExternal && event.state === 'scheduled' && <><button type="button" disabled={disabled} onClick={() => setMeeting({initial: event})}>编辑会议</button>
                 <Action disabled={disabled} run={async () => {
                   if (!confirm('取消该会议并停止提醒？')) return;
                   await perform(async () => {
@@ -574,7 +579,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
                   });
                 }}>取消会议</Action></>}
             </div>
-          </article>)}</div>}
+          </article>;})}</div>}
           {(filter === 'pending' || filter === 'all') ? workdeskBuckets.map(bucket => {
             const groupRows = visible.filter(({ bucket: rowBucket }) => rowBucket === bucket);
             return groupRows.length ? <div key={bucket}><h3 className="workdesk-task-section-heading">{workdeskBucketLabels[bucket]} · {groupRows.length}</h3>
@@ -603,7 +608,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
 export default function TodoPage({ initialDate, focusIndex, focusToken, target, remoteTasks }: {
   initialDate?: string; focusIndex?: number; focusToken?: number; target?: WorkdeskTodoTarget; remoteTasks?: ReactNode;
 } = {}) {
-  const { vault, settings, storageMode, choose, version, refresh } = useSpace();
+  const { day, vault, settings, storageMode, choose, version, refresh } = useSpace();
   // localStorage is not used: drafts and navigation preferences live only for this window.
   const key = settings?.['vault.config'] ? workspaceKey(vault.vaultPath ?? null, settings['vault.config']) : JSON.stringify([vault.vaultPath, storageMode]);
   const [view, setView] = useState<TodoView>(() => target?.view ?? (focusToken !== undefined ? 'tasks' : viewByWorkspace.get(key) ?? 'tasks'));
@@ -612,7 +617,36 @@ export default function TodoPage({ initialDate, focusIndex, focusToken, target, 
   const [changed, bump] = useState(0);
   const token = useRef(0);
   const { status, meta, revision } = useWorkdeskTaskState();
-  const events = useRead(() => api.workdesk?.listEvents ? api.workdesk.listEvents() : Promise.resolve({ ok: true as const, data: [] as WorkdeskEvent[] }), [key, version, revision, changed]);
+  const localEvents = useRead(() => api.workdesk?.listEvents ? api.workdesk.listEvents() : Promise.resolve({ ok: true as const, data: [] as WorkdeskEvent[] }), [key, version, revision, changed]);
+  const snapshots = useRead(() => api.collectors?.getSnapshots ? api.collectors.getSnapshots(day) : Promise.resolve({ ok: true as const, data: [] }), [day, key, version, revision, changed]);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
+  const localKeys = new Set((localEvents ?? []).map(e => `${e.title.trim().toLowerCase()}|${meetingRange(e).slice(0, 16)}`));
+  const externalEvents: WorkdeskEvent[] = (snapshots ?? [])
+    .filter(snap => snap.collectorId === 'feishu' || snap.collectorId === 'ics')
+    .flatMap(snap => snap.items)
+    .filter(item => item.category === 'meeting' && !!item.timestamp && Number.isFinite(Date.parse(item.timestamp)))
+    .map(item => {
+      const startMs = Date.parse(item.timestamp!);
+      const durationMin = Number(item.metrics?.durationMin ?? 0);
+      const endMs = durationMin > 0 ? startMs + durationMin * 60_000 : startMs + 3_600_000;
+      const linkMatch = item.summary?.match(/https?:\/\/[^\s|）)]+/i);
+      return {
+        id: `ext:${item.source}:${item.id}`,
+        title: item.title || '（无标题日程）',
+        startAt: new Date(startMs).toISOString(),
+        endAt: new Date(endMs).toISOString(),
+        timezone: tz,
+        location: item.projectOrContext || undefined,
+        link: linkMatch?.[0],
+        reminderMinutes: null,
+        state: 'scheduled' as const,
+        revision: 0,
+        createdAt: item.timestamp!,
+        updatedAt: item.timestamp!
+      };
+    })
+    .filter(e => !localKeys.has(`${e.title.trim().toLowerCase()}|${meetingRange(e).slice(0, 16)}`));
+  const events = localEvents || externalEvents.length ? [...(localEvents ?? []), ...externalEvents] : localEvents;
   const inboxCount = useRead(() => api.workdesk?.listRecords({ state: 'inbox', limit: 100 }) ??
     Promise.resolve({ ok: true as const, data: [] }), [key, version, revision, changed]);
   useEffect(() => {

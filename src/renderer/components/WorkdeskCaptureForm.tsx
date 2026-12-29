@@ -39,7 +39,6 @@ interface Draft {
   smart?: { mode: 'ai' | 'fallback' | 'local'; rows: ManualCaptureRow[] };
   useLocal?: boolean;
   manualEdits?: Record<string, Partial<ManualCaptureRow>>;
-  candidateIds?: Record<string, string>;
   attempts?: Record<string, WorkdeskCandidateAcceptance>;
   joined?: string[];
 }
@@ -222,10 +221,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           const attempt = reuseAttempt(current.captureAttempt, data);
           update({ captureAttempt: attempt });
           saved = await ipc(api.workdesk.capture({ ...data, requestId: attempt.requestId }));
-          if (row) {
-            const ids = saved.linkedCandidateIds ?? [];
-            update({ existing: saved, candidateIds: Object.fromEntries(candidates.map((item, i) => [item.localId, ids[i]])) });
-          } else if (kind === 'derive') update({ existing: saved });
+          if (row || kind === 'derive') update({ existing: saved });
         }
         if (kind === 'derive' && task) {
           const request = { ...task, sourceRecordId: saved.id, sourceRevision: saved.revision };
@@ -237,11 +233,23 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           const key = row.localId;
           let acceptance = current.attempts?.[key];
           if (!acceptance) {
-            const id = currentDraft.current.candidateIds?.[key];
-            if (!id) throw new Error('未能读取已保存的候选，可到收集箱查看。');
             const list = await ipc(api.workdesk.listCandidates(saved.noteDate));
-            const candidate = list.find(item => item.id === id);
-            if (!candidate) throw new Error('已保存的候选不在列表中，请刷新候选区。');
+            const pending = list.filter(item => item.source === 'manual' && item.sourceId === saved.id);
+            const linked = saved.linkedCandidateIds ?? [];
+            const ids = new Set(linked);
+            const remaining = manualRows.filter(item => !current.joined?.includes(item.localId));
+            const byRow = new Map(pending.map(item => [item.localId, item]));
+            const candidate = byRow.get(key);
+            if (!candidate || linked.length !== manualRows.length || ids.size !== linked.length ||
+                linked.some(id => typeof id !== 'string' || !id.trim()) ||
+                new Set(manualRows.map(item => item.localId)).size !== manualRows.length ||
+                pending.length !== remaining.length || byRow.size !== pending.length ||
+                new Set(pending.map(item => item.id)).size !== pending.length ||
+                pending.some(item => !ids.has(item.id) || item.state !== 'pending') ||
+                remaining.some(item => !item.localId.trim() || !byRow.has(item.localId)) ||
+                current.joined?.some(id => pending.some(item => item.id === current.attempts?.[id]?.candidateId))) {
+              throw new Error('候选标识不完整或重复，请重试或到收集箱查看。');
+            }
             acceptance = candidateReviewPayload(candidate, manualReviewFields(row), crypto.randomUUID());
             // Reuse the exact receipt key even if commit preceded a lost reply.
             update({ attempts: { ...current.attempts, [key]: acceptance } });
@@ -459,7 +467,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           }}>
           保存随手记
         </button>
-        <button type="button" disabled={!canSave || !canConvert || !!draft.candidateIds}
+        <button type="button" disabled={!canSave || !canConvert || (!!draft.existing && !draft.deriveAttempt)}
           title={!canConvert ? statusHint : '用原文创建一条待办'}
           onClick={() => { update({ converting: true }); setMessage(''); }}>
           {draft.deriveAttempt ? '继续建待办' : '直接建待办'}
