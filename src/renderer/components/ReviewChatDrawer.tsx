@@ -9,6 +9,7 @@ import { tasks } from '../lib/roadmap';
 import { Action, api, failure, ipc, notify, useSpace } from './ui';
 import { Markdown } from './Markdown';
 import { collectArticle } from './ReadingLibrary';
+import { ThinkingDots } from './LoadingIndicators';
 
 const useDrawerLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
@@ -363,7 +364,11 @@ export function ReviewChatDrawer({ target, requestToken, close }: { target: Chat
               )}
             </div>
           ))}
-          {busy && <small>正在生成…</small>}
+          {busy && (
+            <div className="chat-thinking" role="status">
+              <ThinkingDots label="正在生成…" />
+            </div>
+          )}
           <div ref={end} />
         </div>
         {error && <p role="alert">{error}</p>}

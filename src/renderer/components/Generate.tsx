@@ -1,4 +1,5 @@
 import { WorkdeskMaterialsDialog } from './WorkdeskMaterials';
+import { ProgressRing, RadarScan } from './LoadingIndicators';
 import { weekStart } from '@shared/iso-week';
 import type { WorkdeskGenerationConsent } from '@shared/workdesk-consent';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -297,6 +298,7 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
       {state && !hidden && (
         <div className="pipeline-panel" data-status={state.status}>
           <div className="row">
+            <ProgressRing progress={state.progress} status={state.status} />
             <strong role="status">
               {kind === 'daily' ? '日报' : kind === 'weekly' ? '周报' : kind === 'yearly' ? '年报' : kind === 'quarterly' ? '季报' : '月报'} · {statuses[state.status]} {state.progress}%
             </strong>
@@ -335,10 +337,14 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
               const Icon = icons[step.status];
               return (
                 <div key={step.stage} className="pipeline-step" data-status={step.status}>
-                  <Icon
-                    aria-label={stepStatuses[step.status]}
-                    className={step.status === 'running' ? 'animate-spin' : ''}
-                  />
+                  {step.stage === 'collecting' && step.status === 'running' ? (
+                    <RadarScan size={18} active label={stepStatuses[step.status]} />
+                  ) : (
+                    <Icon
+                      aria-label={stepStatuses[step.status]}
+                      className={step.status === 'running' ? 'animate-spin' : ''}
+                    />
+                  )}
                   <b>{titles[step.stage]}</b>
                   <div>
                     <div>{step.message}</div>

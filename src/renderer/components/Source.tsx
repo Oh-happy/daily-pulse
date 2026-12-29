@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CollectorId, CollectorsConfig } from '@shared/types';
 import { Action, api, failure, ipc, notify, Toggle, useSpace } from './ui';
+import { RadarScan } from './LoadingIndicators';
 // The collector handler merges partial sections. Sending unrelated tracker.enabled can resume a paused tracker.
 let queue = Promise.resolve();
 export function Source<K extends keyof CollectorsConfig>({
@@ -88,7 +89,8 @@ export function Source<K extends keyof CollectorsConfig>({
         />
       </div>
       {tracker && name === 'appTracker' && (
-        <small>
+        <small className="source-status-inline">
+          {tracker.running && <RadarScan size={16} active />}
           {tracker.running ? '追踪运行中' : tracker.paused ? '已暂停' : '未运行'} · 失败{' '}
           {tracker.failures} 次
         </small>
@@ -126,7 +128,10 @@ export function Source<K extends keyof CollectorsConfig>({
         >
           保存并测试连接
         </Action>
-        <small className="grow">{result}</small>
+        <small className="grow source-status-inline">
+          {result === '正在测试…' && <RadarScan size={16} active />}
+          {result}
+        </small>
       </div>
     </section>
   );

@@ -9,6 +9,7 @@ import { WorkdeskManualPreview } from './WorkdeskManualPreview';
 import { IpcClientError } from '../lib/ipc-client';
 import { emptyDeriveFields, WorkdeskDeriveForm, type DeriveFields, deriveDetails } from './WorkdeskDeriveForm';
 import { api, failure, ipc, notify } from './ui';
+import { ThinkingDots } from './LoadingIndicators';
 import '../styles/workdesk-capture.css';
 
 interface Attempt {
@@ -315,7 +316,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
   const splitButton = canSplit && !draft.existing && draft.smart?.mode !== 'ai' && (
     <button type="button" disabled={busy || splitting || draft.smart?.mode === 'local'} aria-busy={splitting}
       title="先用本地规则，复杂内容会发送给已配置的 AI 引擎" onClick={() => void split()}>
-      {splitting ? '拆分中…' : draft.smart?.mode === 'fallback' ? '重试智能拆分' : '智能拆分'}
+      {splitting ? <ThinkingDots label="拆分中…" /> : draft.smart?.mode === 'fallback' ? '重试智能拆分' : '智能拆分'}
     </button>
   );
   const clues = [...suggestions.dates, ...suggestions.times].map(item => item.value).join(' · ');
