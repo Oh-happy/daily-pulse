@@ -158,10 +158,20 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
       const smart = await ipc(api.ai.splitCapture(source.content, source.capturedAt));
       if (mounted.current && source === currentDraft.current && !busyRef.current) {
         update({ smart, useLocal: false });
-        if (smart.mode === 'ai' && version === dismissed.current) setReview(true);
+        if (smart.mode === 'ai') {
+          notify(`AI 智能拆分完成（共 ${smart.rows.length} 条）`);
+          if (version === dismissed.current) setReview(true);
+        } else if (smart.mode === 'local') {
+          notify('本地规则已完整拆分，无需再调用 AI');
+        } else {
+          notify('AI 拆分未返回有效结果，已保留本地识别结果');
+        }
       }
     } catch {
-      if (mounted.current && source === currentDraft.current && !busyRef.current) update({ smart: { mode: 'fallback', rows: [] } });
+      if (mounted.current && source === currentDraft.current && !busyRef.current) {
+        update({ smart: { mode: 'fallback', rows: [] } });
+        notify('AI 拆分失败，已保留本地识别结果');
+      }
     } finally { if (mounted.current) setSplitting(false); }
   }
   const enhanced = draft.smart?.mode === 'ai' && !draft.useLocal;
@@ -319,6 +329,15 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
       {splitting ? <ThinkingDots label="拆分中…" /> : draft.smart?.mode === 'fallback' ? '重试智能拆分' : '智能拆分'}
     </button>
   );
+  const splitStatus = splitting
+    ? '正在调用 AI 引擎智能拆分，请稍候…'
+    : draft.smart?.mode === 'local'
+      ? '当前内容结构清晰，本地规则已完整拆分（无需再调用 AI）'
+      : draft.smart?.mode === 'fallback'
+        ? 'AI 智能拆分未返回有效结果（可能超时或引擎不可用），已保留本地结果'
+        : draft.smart?.mode === 'ai'
+          ? (enhanced ? '已应用 AI 语义拆分结果，可随时切回本地对比' : '当前显示本地规则结果，可切回 AI 结果')
+          : '';
   const clues = [...suggestions.dates, ...suggestions.times].map(item => item.value).join(' · ');
   return (
     <div className="workdesk-capture" data-compact={compact}>
@@ -400,6 +419,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
       )}
       {review && <WorkdeskManualPreview rows={manualRows} enhanced={enhanced} disabled={busy}
         joined={draft.joined ?? []} existing={!!draft.existing} message={message} splitButton={splitButton}
+        splitStatus={splitStatus}
         toggle={draft.smart?.mode === 'ai' && !draft.existing ? () => update({ useLocal: !draft.useLocal }) : undefined}
         close={() => { dismissed.current++; setReview(false); }} finish={() => void save('capture')}
         accept={row => void save('candidate', undefined, row)} taskHint={canConvert ? '' : statusHint}

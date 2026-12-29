@@ -6,7 +6,7 @@ import { itemKinds, type WorkdeskItemKind } from '../lib/workdesk-events';
 import '../styles/workdesk-manual-split.css';
 
 export function WorkdeskManualPreview({ rows, change, disabled, enhanced, close, finish, accept,
-  joined, existing, message, splitButton, toggle, taskHint }: {
+  joined, existing, message, splitButton, splitStatus, toggle, taskHint }: {
   close: () => void;
   finish: () => void;
   accept: (row: ManualCaptureRow) => void;
@@ -14,6 +14,7 @@ export function WorkdeskManualPreview({ rows, change, disabled, enhanced, close,
   existing: boolean;
   message: string;
   splitButton: ReactNode;
+  splitStatus?: string;
   toggle?: () => void;
   taskHint: string;
   enhanced?: boolean;
@@ -54,6 +55,7 @@ export function WorkdeskManualPreview({ rows, change, disabled, enhanced, close,
           {splitButton}
           <button type="button" onClick={close}>关闭</button>
         </div>
+        {splitStatus && <small className="workdesk-task-muted" role="status">{splitStatus}</small>}
         <div className="workdesk-manual-preview">
           {!rows.length && <small>未发现候选，可切换识别来源。</small>}
           {rows.map((row, index) => {

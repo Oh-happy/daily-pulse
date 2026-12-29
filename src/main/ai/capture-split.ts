@@ -21,7 +21,21 @@ export function needsSemanticSplit(text: string, rows: ManualCaptureRow[]) {
     (rows[0].kind !== 'event' && /(?:开会|会议|评审会)/.test(text));
 }
 
-export async function smartCapture(router: (Pick<AiRouter,'generate'> & Partial<Pick<AiRouter, 'getPrompts'>>) | undefined, content: string, at: string, timeout = 30000) {
+function parseJsonPayload(raw: string): { items?: unknown } {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start >= 0 && end > start) return JSON.parse(candidate.slice(start, end + 1));
+    throw new Error('invalid json');
+  }
+}
+
+export async function smartCapture(router: (Pick<AiRouter,'generate'> & Partial<Pick<AiRouter, 'getPrompts'>>) | undefined, content: string, at: string, timeout = 45000) {
   if (typeof content !== 'string' || typeof at !== 'string' || !Number.isFinite(Date.parse(at))) throw Error('无效草稿');
   const reference = new Date(at);
   const local = splitManualCapture(content,reference);
@@ -39,7 +53,7 @@ export async function smartCapture(router: (Pick<AiRouter,'generate'> & Partial<
       new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('timeout'));},timeout);})
     ]);
     if (response.content.length > 16000) return result('fallback');
-    const {items} = JSON.parse(response.content.trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,''));
+    const {items} = parseJsonPayload(response.content);
     if (!Array.isArray(items) || !items.length || items.length > 8) return result('fallback');
     const rows: ManualCaptureRow[] = [];
     const used = new Set<string>();
