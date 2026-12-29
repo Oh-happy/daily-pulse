@@ -1,5 +1,5 @@
-import { Pin, Search, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { PenLine, Pin, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
 import {
   MEMO_CATEGORIES,
   nextFocusAfterTab,
@@ -11,11 +11,31 @@ import { workspaceKey } from '../lib/review-context';
 import { WorkdeskCaptureForm, hasWorkdeskCaptureDraft } from './WorkdeskCaptureForm';
 import { api, failure, ipc, stamp, useSpace } from './ui';
 
-export function MemoDrawer({ close }: { close: () => void }) {
+function MemoCard({ index, ...props }: ComponentPropsWithoutRef<'article'> & { index: number }) {
+  // Keep the arrival delay stable when another window inserts or pins a note.
+  const initialIndex = useRef(index);
+  return <article {...props} style={{ '--memo-index': initialIndex.current } as CSSProperties} />;
+}
+
+export function MemoDrawer({ close, openRequest }: { close: () => void; openRequest?: number }) {
   const { day, version, settings, vault } = useSpace();
   const key = 'drawer:' + (settings?.['vault.config'] ? workspaceKey(vault?.vaultPath ?? null, settings['vault.config']) : 'default');
+  const [closing, setClosing] = useState(false);
+  const closeTimer = useRef<number>();
+  useEffect(() => {
+    if (closeTimer.current === undefined) return;
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+    setClosing(false);
+    inputRef.current?.focus();
+  }, [openRequest]);
+
   function requestClose() {
-    if (!hasWorkdeskCaptureDraft(key) || confirm('这条记录还未保存。关闭后可继续编辑本次会话的草稿，确定关闭？')) close();
+    if (closeTimer.current !== undefined) return;
+    if (hasWorkdeskCaptureDraft(key) && !confirm('这条记录还未保存。关闭后可继续编辑本次会话的草稿，确定关闭？')) return;
+    setClosing(true);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    closeTimer.current = window.setTimeout(close, reduced ? 140 : 200);
   }
   const closeRef = useRef(requestClose);
   closeRef.current = requestClose;
@@ -41,6 +61,11 @@ export function MemoDrawer({ close }: { close: () => void }) {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     inputRef.current?.focus();
     function onKey(event: globalThis.KeyboardEvent) {
+      if (closeTimer.current !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
         if (event.target instanceof Element && event.target.closest('.workdesk-derive')) return;
@@ -58,6 +83,8 @@ export function MemoDrawer({ close }: { close: () => void }) {
     window.addEventListener('keydown', onKey, true);
     return () => {
       mounted.current = false;
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = undefined;
       window.removeEventListener('keydown', onKey, true);
       controller.dispose();
       if (previous?.isConnected) previous.focus({ preventScroll: true });
@@ -83,16 +110,21 @@ export function MemoDrawer({ close }: { close: () => void }) {
 
   const visible = visibleMemos(controller.notes, query);
   return (
-    <div className="shade memo-shade" onClick={requestClose}>
+    <div className="shade memo-shade" data-state={closing ? 'closing' : 'open'} onClick={event => {
+      event.stopPropagation();
+      if (!closing) requestClose();
+    }}>
       <section
         ref={dialogRef}
         className="memo-drawer"
+        data-state={closing ? 'closing' : 'open'}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onClick={event => event.stopPropagation()}
       >
         <header className="row memo-heading">
+          <span className="memo-badge"><Sparkles aria-hidden="true" /></span>
           <div className="grow">
             <h2 id={titleId}>闪念随手记</h2>
             <small>留住此刻的想法，再慢慢整理。</small>
@@ -104,7 +136,7 @@ export function MemoDrawer({ close }: { close: () => void }) {
             onLegacySave={input => controller.create(input)} />
         </div>
         <div className="row memo-filter">
-          <Search />
+          <Search aria-hidden="true" />
           <input className="grow" type="search" aria-label="筛选今日随手记"
             placeholder="搜索正文、标签或分类…" value={query} onChange={event => setQuery(event.target.value)} />
           {query && <button type="button" aria-label="清空筛选" onClick={() => setQuery('')}><X /></button>}
@@ -115,8 +147,11 @@ export function MemoDrawer({ close }: { close: () => void }) {
             <button type="button" onClick={() => void controller.reload()}>重试</button>
           </div>}
           {!controller.loaded ? <small>正在读取今日随手记…</small> :
-            !visible.length ? <div className="memo-empty"><small>{query ? '没有匹配的随手记。' : '今天还没有随手记，写下第一条闪念吧。'}</small></div> :
-            visible.map(note => <article className="memo-card" key={note.id} data-pinned={note.pinned}>
+            !visible.length ? <div className="memo-empty">
+              <span className="memo-badge"><PenLine aria-hidden="true" /></span>
+              <small>{query ? '没有匹配的随手记。' : '今天还没有随手记，写下第一条闪念吧。'}</small></div> :
+            visible.map((note, index) => <MemoCard className="memo-card" key={note.id} data-pinned={note.pinned}
+              data-category={note.category} index={index}>
               <div className="row memo-card-meta">
                 <em>{MEMO_CATEGORIES[note.category]}</em>
                 <small>{stamp(note.createdAt)}{note.pinned ? ' · 已置顶' : ''}</small>
@@ -136,7 +171,7 @@ export function MemoDrawer({ close }: { close: () => void }) {
                 </label> : <span className="whitespace-pre-wrap" key={index}>{segment.text}</span>)}
               </div>
               {note.tags.length > 0 && <small className="memo-tags">{note.tags.map(tag => '#' + tag).join(' ')}</small>}
-            </article>)}
+            </MemoCard>)}
         </div>
         <footer className="memo-footer"><small>{day} · {visible.length}/{controller.notes.length} 条 · 与其他窗口实时同步</small></footer>
       </section>

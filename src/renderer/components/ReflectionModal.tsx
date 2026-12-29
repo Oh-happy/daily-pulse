@@ -77,6 +77,22 @@ export function ReflectionModal({
   const hasPreservedExtras =
     Boolean(parsed.leadingExtra.trim()) || parsed.extraSections.length > 0;
 
+  async function reloadExternal() {
+    if (dirtyRef.current && !window.confirm('放弃未保存的个人反思并重新加载外部版本？')) return;
+    setBusy(true);
+    try { await loadDoc(true); }
+    finally { if (mounted.current) setBusy(false); }
+  }
+
+  async function copyDraft() {
+    try {
+      await navigator.clipboard.writeText(serializeReflectionForm(fields, parsed, kind));
+      notify('已复制');
+    } catch (error) {
+      report(error);
+    }
+  }
+
   async function loadDoc(force = false) {
     const current = ++seq.current;
     try {
@@ -168,7 +184,7 @@ export function ReflectionModal({
         }
       }
       const nextMarkdown = serializeReflectionForm(fields, parsed, kind);
-      const result = await ipc(api.markdown.saveUserZone(kind, period, nextMarkdown, expectedSha256));
+      const result = await ipc(api.markdown.saveUserZone(kind, period, nextMarkdown, force ? undefined : expectedSha256 ?? null));
       if (mounted.current) {
         setBaseSha(result.sha256);
         setBaseline(fields);
@@ -237,8 +253,11 @@ export function ReflectionModal({
         {conflict && (
           <div className="notice warn row" role="alert">
             <span className="grow">文档已在外部修改，为避免覆盖外部内容，请先选择操作。</span>
-            <button type="button" disabled={busy} onClick={() => void loadDoc(true)}>
+            <button type="button" disabled={busy} onClick={reloadExternal}>
               重新加载外部版本
+            </button>
+            <button type="button" disabled={busy} onClick={copyDraft}>
+              复制我的修改
             </button>
             <button type="button" disabled={busy} onClick={() => void save(true)}>
               覆盖保存我的修改

@@ -4,16 +4,16 @@ import { parseGoalsMarkdown, GOAL_HORIZON_HEADINGS } from '../lib/goals';
 import { computeGoalTaskProgress, computePlanTaskProgress, linkedPlanTasks } from '../lib/goal-task-links';
 import { tasks } from '../lib/roadmap';
 import { taskStats } from '../lib/overview';
-import { growthTab, inPeriod, reviewTarget, scoreSummary, weekDates, type ReviewScope } from '../lib/review-periods';
-import { isoWeek } from '@shared/iso-week';
+import { growthTab, inPeriod, periodDays, reviewTarget, scoreSummary, weekDates, type ReviewScope } from '../lib/review-periods';
+import { isoWeek, weekStart, weekLabel, validWeek } from '@shared/iso-week';
 import { YearCalendar, useReviewDays } from '../components/TaskOverview';
 import { useWorkReport } from '../components/useWorkReport';
 import { workReportLabel } from '../lib/work-report';
 import { ReadingLibrary } from '../components/ReadingLibrary';
 import { CategoryBreakdownBar, ReviewHeatmap } from '../components/InsightsWidgets';
 import { useState, useEffect, useRef } from 'react';
-import { Calendar, ChevronDown, ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react';
-import { DEFAULT_HABITS_CONFIG } from '@shared/habits';
+import { Activity, BookOpen, Flag, Calendar, ChevronDown, ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react';
+import { DEFAULT_HABITS_CONFIG, isDailyScore } from '@shared/habits';
 import type { GrowthMilestoneStatus, ReportMode } from '@shared/types';
 import {
   Action,
@@ -493,51 +493,88 @@ function useLocalText(path: string) {
   return available && file?.key === key ? file.content : undefined;
 }
 
-function WeekReview({ day }: { day: string }) {
-  const { settings, openDaily, vault, storageMode, openChat } = useSpace();
+function WeekReview({ day, select, choose, fromArchive }: Picker & { day: string; fromArchive: boolean; choose: (date: string) => void }) {
+  const { day: today, settings, openDaily, vault, storageMode, openChat, version, storageReady } = useSpace();
   const week = isoWeek(day);
-  const [selectedMode, setReportMode] = useState<ReportMode>(readReportMode);
+  const [selectedMode, setReportMode] = useState<ReportMode>(() => fromArchive ? 'personal_review' : readReportMode());
   const reportMode = storageMode === 'feishu' ? 'personal_review' : selectedMode;
   const [compare, setCompare] = useState(false);
-  useEffect(() => setCompare(false), [week, storageMode]);
-  const work = !compare && reportMode === 'work_report';
-  const report = useWorkReport('weekly', week);
+  const available = vault.exists && storageMode !== 'feishu' && storageReady;
+  const [revision, bump] = useState(0);
+  useEffect(() => api.markdown.onFileChanged(event => {
+    if (event.relativePath.replaceAll('\\', '/').startsWith('Weekly/')) bump(v => v + 1);
+  }), []);
+  const report = useWorkReport('weekly', week, revision);
+  const files = useRead(() => available ? api.markdown.listFiles('weekly')
+    : Promise.resolve({ ok: true as const, data: [] }), [available, version, revision]);
+  const weeks = new Set([isoWeek(today), ...(files ?? []).map(f => f.periodKey)]);
+  for (let offset = -26; offset <= 26; offset++) weeks.add(isoWeek(weekStart(week, offset)));
   const dates = weekDates(day);
   const reviews = new Set(useReviewDays());
-  const scores = settings['habits.config']?.scores;
+  const scores = settings['habits.config']?.scores ?? {};
   const stats = scoreSummary(scores, day, 'week');
+  const usage = useRead(() => api.appTracker.getWeeklyStats(week), [week, version]);
   const roadmap = useLocalText('Plans/roadmap.md');
   const { due, completed } = taskStats(tasks(roadmap ?? ''), day, 'week');
-  const available = vault.exists && storageMode !== 'feishu';
   return <>
-    <section>
-    <div className="row">
-      <h2>{dates[0]} 至 {dates[6]}</h2>
-      <b>已复盘 {dates.filter(date => reviews.has(date)).length}/7 天</b>
-      <span>状态均分 {stats.average} · 已评 {stats.count} 天</span>
+    <div className="review-header review-toolbar">
+      <div className="review-header-left">
+        <h1>复盘总结</h1>
+        <PeriodPicker scope="week" select={select} />
+        <ReportModePicker mode={reportMode} disabled={!available} compare={compare}
+          onCompare={available ? () => setCompare(true) : undefined}
+          select={next => { setCompare(false); setReportMode(next); persistReportMode(next); }} />
+        <div className="date-stepper weekly-stepper">
+          <button className="date-stepper-nav" aria-label="上周" onClick={() => choose(weekStart(week, -1))}><ChevronLeft /></button>
+          <select className="date-stepper-trigger" aria-label="选择周次" value={week}
+            onChange={event => choose(weekStart(event.target.value))}>
+            {[...weeks].filter(validWeek).sort().reverse().map(key =>
+              <option key={key} value={key}>{weekLabel(key)}</option>)}
+          </select>
+          <button className="date-stepper-nav" aria-label="下周" onClick={() => choose(weekStart(week, 1))}><ChevronRight /></button>
+        </div>
+        {isoWeek(today) !== week && <button onClick={() => choose(today)}>本周</button>}
+      </div>
+      <div className="review-header-right">
+        <WorkdeskMaterialsButton day={day} scope="week" mode={reportMode} />
+        {available && <>
+          {(compare || reportMode === 'personal_review') && <ReflectionTriggerButton kind="weekly" period={week} fileVersion={revision} />}
+          {(compare || reportMode === 'personal_review') && <button className="review-chat-btn"
+            onClick={() => openChat({ scene: 'weekly', key: week, title: weekLabel(week) + ' · 周总结' })}>
+            <MessageSquareText />AI 复盘对话
+          </button>}
+          <Generate kind="weekly" period={week} reportMode={reportMode} allowBoth onBothComplete={() => setCompare(true)}
+            label={reportMode === 'work_report' ? workReportLabel(report) : '生成本周总结'} />
+        </>}
+      </div>
     </div>
-    <small>{roadmap === undefined ? '连接本地知识库后可统计待办' :
-      `本周截止 ${due.length} 项 · 已完成 ${completed} 项 · 待办 ${due.length-completed} 项`}</small>
-    {dates.map((date, i) => <button key={date} className="review-link" onClick={() => openDaily?.(date)}>
-      <span>周{'一二三四五六日'[i]}　{date}</span>
-      <small>{reviews.has(date) ? '查看日报' : '未生成'}　→</small>
-    </button>)}
-  </section>
-  {available ? <section>
-    <div className="row">
-      <h2>{week} 周总结</h2>
-      <ReportModePicker mode={reportMode} disabled={!available} compare={compare} onCompare={() => setCompare(true)}
-        select={next => { setCompare(false); setReportMode(next); persistReportMode(next); }} />
-      {available && !work && <ReflectionTriggerButton kind="weekly" period={week} />}
-      <WorkdeskMaterialsButton day={day} scope="week" mode={reportMode} />
-      {!work && <button type="button" onClick={() => openChat({ scene: 'weekly', key: week, title: week + ' · 周总结' })}>
-        <MessageSquareText />AI 复盘对话
-      </button>}
-      <Generate kind="weekly" period={week} reportMode={reportMode} allowBoth onBothComplete={() => setCompare(true)}
-        label={reportMode === 'work_report' ? workReportLabel(report) : '生成个人复盘'} />
+    <div className="insights-two-col weekly-insights">
+      <section className="insight-card">
+        <div className="insight-card-head"><b>日报覆盖 {dates.filter(date => reviews.has(date)).length}/7 天</b>
+          <small>状态均分 {stats.average} · 已评 {stats.count} 天</small></div>
+        <div className="week-coverage">
+          {dates.map((date, i) => {
+            const score = scores[date];
+            const covered = reviews.has(date);
+            const label = date + (covered ? ' · 已复盘' : ' · 未生成') + (isDailyScore(date, score) ? ' · 状态 ' + score + ' 分' : '');
+            return <button key={date} title={label} aria-label={label}
+              data-level={!covered ? 0 : !isDailyScore(date, score) ? 1 : score >= 8 ? 3 : score >= 5 ? 2 : 1}
+              onClick={() => openDaily?.(date)}>
+              <span>周{'一二三四五六日'[i]}</span><b>{date.slice(8)}</b>
+            </button>;
+          })}
+        </div>
+        <small>绿色越深表示已复盘日的状态分越高 · {roadmap === undefined ? '暂无待办数据' :
+          `本周截止 ${due.length} 项，已完成 ${completed} 项`}</small>
+      </section>
+      {usage?.apps.some(app => app.totalDurationSec > 0)
+        ? <CategoryBreakdownBar stats={usage} title="本周专注分布" />
+        : <section className="insight-card"><b>本周专注分布</b>
+            <small>本周暂无应用活跃时长记录。</small></section>}
     </div>
-    <MarkdownDualEditor key={week} kind="weekly" period={week} workReport={report} activeReportMode={reportMode} compareReports={compare} compactReportTools />
-  </section> : <section className="row"><small>连接本地或混合知识库后可生成并编辑 Weekly/{week}.md 周总结。</small><WorkdeskMaterialsButton day={day} scope="week" /></section>}
+    {available ? <MarkdownDualEditor kind="weekly" period={week} workReport={report}
+      activeReportMode={reportMode} compareReports={compare} compactReportTools /> :
+      <small>连接本地或混合知识库后可生成并编辑 Weekly/{week}.md 周总结。</small>}
   </>;
 }
 
@@ -608,7 +645,7 @@ function YearReview({ day }: { day: string }) {
 }
 
 export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
-  const { day: today } = useSpace();
+  const { day: today, vault, storageMode } = useSpace();
   const initial = reviewTarget(focusPeriod,today);
   const [scope, setScope] = useState<ReviewScope>(initial.scope);
   const [day, setDay] = useState(initial.day);
@@ -639,63 +676,51 @@ export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
     const period = scope === 'month' ? day.slice(0,7) : day;
     return <Report key={period} period={period} scope={scope} select={select} choose={choose} {...focus} />;
   }
-  function shift(delta: number) {
-    const next = scope === 'week' ? shiftPeriod(day, false, 7 * delta) : (Number(day.slice(0, 4)) + delta) + '-01-01';
-    if (/^[1-9]\d{3}-/.test(next)) setDay(next);
-  }
+  if (scope === 'week') return <WeekReview key={JSON.stringify([isoWeek(day), vault.vaultPath, storageMode])}
+    scope={scope} day={day} select={select} choose={choose}
+    fromArchive={focus.token !== undefined && focusPeriod === isoWeek(day)} />;
   return <>
     <div className="review-header">
       <div className="review-header-left"><h1>复盘总结</h1><PeriodPicker scope={scope} select={select} /></div>
       <div className="review-header-right">
-        <button onClick={() => shift(-1)}>{scope === 'week' ? '上周' : '上年'}</button>
-        <button onClick={() => setDay(today)}>{scope === 'week' ? '本周' : '今年'}</button>
-        <button onClick={() => shift(1)}>{scope === 'week' ? '下周' : '下年'}</button>
-        {scope === 'year' && <WorkdeskMaterialsButton day={day} scope="year" />}
+        <button onClick={() => choose((Number(day.slice(0, 4)) - 1) + '-01-01')}>上年</button>
+        <button onClick={() => choose(today)}>今年</button>
+        <button onClick={() => choose((Number(day.slice(0, 4)) + 1) + '-01-01')}>下年</button>
+        <WorkdeskMaterialsButton day={day} scope="year" />
       </div>
     </div>
-    {scope === 'week' ? <WeekReview key={isoWeek(day)} day={day} /> : <YearReview day={day} />}
+    <YearReview day={day} />
   </>;
 }
 
 function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
-  const { settings, version } = useSpace();
-  const stats = scoreSummary(settings['habits.config']?.scores,day,scope);
-  const week = scope === 'week' ? isoWeek(day) : '';
-  const usage = useRead(() => week ? api.appTracker.getWeeklyStats(week)
-    : Promise.resolve({ ok: true as const, data: undefined }), [week, version]);
-  const milestones = useRead(() => api.pipeline.listMilestones({ status: 'accepted' }), [version]);
+  const { settings, version, vault, storageMode } = useSpace();
+  const stats = scoreSummary(settings['habits.config']?.scores, day, scope);
+  const connected = storageMode === 'feishu' ? vault.feishuReady : vault.exists;
+  const covered = useReviewDays().filter(date => inPeriod(date, day, scope)).length;
+  const total = periodDays(day, scope);
+  const milestones = useRead(() => api.pipeline.listMilestones(), [version]);
+  const pending = milestones?.filter(m => m.status === 'pending' && m.periodKey === day.slice(0, 7)).length;
   const milestonesMd = useLocalText(MILESTONES_PATH);
   const reading = useLocalText(READING_PATH);
-  const articles = parseReadingMarkdown(reading ?? '').filter(item => inPeriod(item.date,day,scope));
-  const adopted = mergeTimelineMilestones(milestones ?? [], milestonesMd ?? '').filter(item => {
+  const allArticles = parseReadingMarkdown(reading ?? '');
+  const articles = allArticles.filter(item => inPeriod(item.date,day,scope));
+  const adopted = mergeTimelineMilestones(milestones?.filter(m => m.status === 'accepted') ?? [], milestonesMd ?? '').filter(item => {
     const targetDate = item.adoptedDate || (item.periodKey ? `${item.periodKey}-01` : '');
     return targetDate ? inPeriod(targetDate, day, scope) : false;
   });
-  const dates = weekDates(day);
-  const label = scope === 'week' ? dates[0] + ' 至 ' + dates[6] : day.slice(0,scope === 'year' ? 4 : scope === 'month' ? 7 : 10);
-  return <section className="growth-overview">
-    <div className="row"><h2 className="grow">{label} · 成长概览</h2>
-      <small>切换日、周、月、年可查看对应时段的统计</small></div>
-    <div className="growth-metrics">
-      <div><span>{scope === 'day' ? '当天状态' : '状态均分'}</span>
-        <strong>{stats.count ? stats.average + ' / 10' : '未评分'}</strong>
-        <small>在「今日概览」给自己打 1–10 分。{scope !== 'day' && '只计算已评分的 ' + stats.count + ' 天，没打分的天数不计入平均。'}</small></div>
-      <div><span>已采纳里程碑</span><strong>{milestones ? adopted.length + ' 项' : '—'}</strong>
-        <small>按采纳日期统计，含手动记录。待审核、已忽略和单独记录的工作亮点不计入。</small></div>
-      <div><span>新增精读</span><strong>{reading === undefined ? '—' : articles.length + ' 篇'}</strong>
-        <small>{reading === undefined ? '连接本地知识库后可统计精读。' : '在「阅读空间」点「收藏并 AI 总结」，按收藏日期计数。'}</small></div>
-      {scope === 'week' && <div><span>应用活跃时长</span><strong>{usage ? (usage.totalActiveSec / 3600).toFixed(1) + ' 小时' : '—'}</strong>
-        <small>本周 App 追踪记录的前台活跃时间，包含非工作应用。</small></div>}
-    </div>
-    <details><summary>第一次使用？从这里开始</summary>
-      <ol>
-        <li>每天在「今日概览」打分，在「复盘总结」生成个人复盘或写下反思。</li>
-        <li>月底生成个人月报，在「里程碑审核」挑选值得保留的成果。例如“上线了新功能，首批覆盖 5 个地区”。</li>
-        <li>在「已采纳时间线」回看进展。本地知识库还可以直接点「＋ 记录成长里程碑」，不用等月底。</li>
-      </ol>
-      <small>例：两天分别打 8 分和 6 分，其余天未评分，均分是 7。没有采纳日期但有归属月份的里程碑按该月 1 日统计。</small>
-    </details>
-  </section>;
+  return <div className="metrics growth-metrics">
+    <section><span className="row"><Activity />状态均分</span>
+      <strong>{stats.average}</strong><small>有效天数 {stats.count} 天</small></section>
+    <section><span className="row"><Flag />采纳里程碑</span>
+      <strong>{milestones ? adopted.length : '—'}</strong><small>所选月待审核 {pending ?? '—'} 项</small></section>
+    <section><span className="row"><BookOpen />好文精读</span>
+      <strong>{reading === undefined ? '—' : articles.length}</strong>
+      <small>累计收藏 {reading === undefined ? '—' : allArticles.length} 篇</small></section>
+    <section><span className="row"><Calendar />复盘覆盖</span>
+      <strong>{connected ? Math.round(covered * 100 / total) + '%' : '—'}</strong>
+      <small>本周期覆盖 {connected ? covered : '—'}/{total} 天</small></section>
+  </div>;
 }
 
 /** Read-only growth view; ordinary unlinked tasks are deliberately never listed here. */

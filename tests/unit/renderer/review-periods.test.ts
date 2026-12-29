@@ -35,3 +35,12 @@ it('averages valid recorded scores only and distinguishes empty periods', () => 
   expect(scoreSummary(scores, '2027-01-01', 'year')).toEqual({ count: 2, average: '7.0' });
   expect(scoreSummary(undefined, '2027-01-01', 'day')).toEqual({ count: 0, average: '—' });
 });
+
+it('opens archived weeks on ISO Monday and uses correct calendar coverage denominators', async () => {
+  const { periodDays } = await import(path);
+  expect(reviewTarget('2026-W53', '2027-01-05')).toEqual({ scope: 'week', day: '2026-12-28' });
+  expect(periodDays('2027-01-01', 'week')).toBe(7);
+  expect(periodDays('2024-02-29', 'month')).toBe(29);
+  expect(periodDays('2024-02-29', 'year')).toBe(366);
+  expect(periodDays('2027-01-01', 'year')).toBe(365);
+});

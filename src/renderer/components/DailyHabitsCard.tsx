@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckSquare, ChevronDown, ChevronRight, Flame, Plus, Trash2 } from 'lucide-react';
+import { CheckSquare, ChevronRight, Flame, Plus, Trash2 } from 'lucide-react';
 import {
   computeHabitStreak,
   DEFAULT_HABITS_CONFIG,
@@ -60,7 +60,7 @@ export function DailyHabitsCard() {
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >
-          {expanded ? <ChevronDown /> : <ChevronRight />}
+          <ChevronRight className="habits-chevron" aria-hidden="true" />
           <CheckSquare />
           <h2>每日打卡</h2>
           <small>
@@ -71,7 +71,7 @@ export function DailyHabitsCard() {
         <small>打卡记录会自动纳入每晚 AI 日报</small>
       </div>
 
-      {expanded && (
+      <div className="habits-content" data-open={expanded} aria-hidden={!expanded} {...(expanded ? {} : { inert: '' })}>
         <div className="stack" style={{ gap: 8 }}>
           {habits.length > 0 ? (
             <div className="habits-list">
@@ -83,7 +83,7 @@ export function DailyHabitsCard() {
                     <input
                       type="checkbox"
                       checked={done}
-                      disabled={busy}
+                      disabled={!expanded || busy}
                       aria-label={'打卡 ' + habit.title}
                       onChange={() =>
                         void save(
@@ -104,7 +104,7 @@ export function DailyHabitsCard() {
                       type="button"
                       title="删除任务"
                       aria-label={'删除每日打卡 ' + habit.title}
-                      disabled={busy}
+                      disabled={!expanded || busy}
                       onClick={() => {
                         if (!confirm(`确定删除每日打卡「${habit.title}」？`)) return;
                         void save(
@@ -127,7 +127,7 @@ export function DailyHabitsCard() {
               className="grow"
               value={draft}
               maxLength={120}
-              disabled={busy}
+              disabled={!expanded || busy}
               placeholder="新增每日固定任务，回车添加…"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -139,7 +139,7 @@ export function DailyHabitsCard() {
             />
             <button
               type="button"
-              disabled={busy || !draft.trim()}
+              disabled={!expanded || busy || !draft.trim()}
               onClick={() => void addHabit()}
             >
               <Plus />
@@ -147,7 +147,7 @@ export function DailyHabitsCard() {
             </button>
           </div>
         </div>
-      )}
+      </div>
     </section>
   );
 }

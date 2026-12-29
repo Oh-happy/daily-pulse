@@ -605,7 +605,7 @@ export class VaultManager {
     kind: 'daily' | 'weekly' | 'monthly',
     periodKey: string,
     userMarkdown: string,
-    expectedSha256?: string
+    expectedSha256?: string | null
   ): Promise<{ filePath: string; sha256: string }> {
     this.requireExistingVaultPath();
     const relativePath = normalizeSlashes(this.getRelativePath(kind, periodKey));
@@ -613,43 +613,40 @@ export class VaultManager {
 
     return this.withFileLock(filePath, async () => {
       await this.ensureVaultStructure();
-      let existingRaw: string;
-      if (fs.existsSync(filePath)) {
-        existingRaw = await fs.promises.readFile(filePath, 'utf8');
-        assertOrdinaryDocument(existingRaw);
-        const currentSha256 = computeSha256(existingRaw);
-        if (expectedSha256 !== undefined && currentSha256 !== expectedSha256) {
-          throw new VaultError(
-            ERROR_CODES.MARKDOWN_CONFLICT,
+      const validateExpected = (currentContent: string | null) => {
+        if (expectedSha256 === undefined) return;
+        const currentSha256 = currentContent === null ? null : computeSha256(currentContent);
+        if (currentSha256 !== expectedSha256) {
+          throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT,
             `Markdown file has been modified externally: ${relativePath}`,
-            {
-              relativePath,
-              currentSha256,
-              currentContent: existingRaw
-            }
-          );
+            { relativePath, currentSha256, currentContent });
         }
-      } else {
-        if (expectedSha256 !== undefined) {
-          throw new VaultError(
-            ERROR_CODES.MARKDOWN_CONFLICT,
-            `Markdown file no longer exists: ${relativePath}`,
-            {
-              relativePath,
-              currentSha256: null,
-              currentContent: null
-            }
-          );
-        }
-        existingRaw = replaceAiZone(null, '', { kind, periodKey }).content;
-      }
-
+      };
+      let existingRaw: string | null = null;
+      try { existingRaw = await fs.promises.readFile(filePath, 'utf8'); }
+      catch (error) { if (getFsErrorCode(error) !== 'ENOENT') throw error; }
+      assertOrdinaryDocument(existingRaw);
+      validateExpected(existingRaw);
       assertOrdinaryDocument(userMarkdown);
-      const nextContent = replaceUserZone(existingRaw, userMarkdown);
-      const sha256 = computeSha256(nextContent);
-      const { mtimeMs } = await atomicWriteFile(filePath, nextContent, () =>
-        this.onSelfWrite?.(relativePath, sha256)
+      const nextContent = replaceUserZone(
+        existingRaw ?? replaceAiZone(null, '', { kind, periodKey }).content, userMarkdown
       );
+      const sha256 = computeSha256(nextContent);
+      const exclusive = expectedSha256 === null;
+      const { mtimeMs } = await atomicWriteFile(filePath, nextContent, () => {
+        // An external editor can save while the temporary file is being written.
+        if (expectedSha256 != null) {
+          let latest: string | null = null;
+          try { latest = fs.readFileSync(filePath, 'utf8'); }
+          catch (error) { if (getFsErrorCode(error) !== 'ENOENT') throw error; }
+          validateExpected(latest);
+        }
+        return this.onSelfWrite?.(relativePath, sha256);
+      }, exclusive).catch(error => {
+        if (!exclusive || getFsErrorCode(error) !== 'EEXIST') throw error;
+        throw new VaultError(ERROR_CODES.MARKDOWN_CONFLICT,
+          'Markdown file already exists: ' + relativePath, { relativePath });
+      });
       this.onCommitted?.({ relativePath, sha256, mtimeMs });
 
       return { filePath, sha256 };

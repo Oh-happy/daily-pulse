@@ -147,3 +147,87 @@ it('weekly generation excludes a mixed-scope private task after a workspace chan
     expect(vi.mocked(aiRouter.generate).mock.calls[0][0].userPrompt).not.toMatch(/PRIVATE_WEEK_GROUP|PRIVATE_WEEK_TASK/);
   } finally {await db.close();}
 });
+
+it('uses only the selected ISO week for scores, attention, daily documents and prior decisions', async () => {
+  const { db, aiRouter, ...deps } = await setup();
+  try {
+    const { vaultManager: vault, settingsRepo, appUsageRepo } = deps;
+    await settingsRepo.setSection('habits.config', {
+      ...DEFAULT_APP_SETTINGS['habits.config'],
+      scores: { '2026-12-27': 2, '2026-12-31': 8, '2027-01-03': 9, '2027-01-04': 3 }
+    });
+    await vault.writeAiZone('daily', '2027-01-03', '周日验收');
+    await vault.writeAiZone('daily', '2027-01-04', '下周记录');
+    await vault.writeUserZone('weekly', '2026-W52', '上周确定的计划');
+    await appUsageRepo.recordSample('2027-01-03', 10, 'editor', 'Editor', '私人标题', 120);
+    await appUsageRepo.recordSample('2027-01-04', 10, 'editor', 'Editor', '其他标题', 240);
+    const result = await new WeeklyPipeline({ aiRouter, ...deps }).run({ targetWeek: '2026-W53' });
+    expect(result.dailyCountIncluded).toBe(2);
+    const { systemPrompt, userPrompt } = vi.mocked(aiRouter.generate).mock.calls[0][0];
+    expect(systemPrompt).toMatch(/信息完整度.*时间分布.*上周决策回顾表/s);
+    expect(JSON.parse(userPrompt)).toMatchObject({
+      scores: [['2026-12-31', 8], ['2027-01-03', 9]], focusSeconds: [['Editor', 120]]
+    });
+    expect(userPrompt).toContain('上周确定的计划');
+    expect(userPrompt).toContain('周日验收');
+    expect(userPrompt).not.toMatch(/下周记录|私人标题/);
+  } finally { await db.close(); }
+});
+
+it('keeps the latest handwritten edit during generation and rejects stale first saves across report versions', async () => {
+  const { db, aiRouter, ...deps } = await setup();
+  try {
+    const vault = deps.vaultManager;
+    const week = '2026-W53';
+    const first = await vault.writeUserZone('weekly', week, '初稿', null);
+    await vault.writeWorkReport('weekly', week, '已发布工作汇报');
+    await vault.writeUserZone('weekly', '2027-W01', '下周手写');
+    vi.mocked(aiRouter.generate).mockImplementationOnce(async () => {
+      await vault.writeUserZone('weekly', week, '生成中保存的反思', first.sha256);
+      return { content: '仅更新简报', provider: 'magpie', model: 'test' };
+    });
+    await new WeeklyPipeline({ aiRouter, ...deps }).run({ targetWeek: week });
+    for (const sha of [null, first.sha256]) {
+      await expect(vault.writeUserZone('weekly', week, '旧草稿', sha)).rejects.toMatchObject({ code: 'MARKDOWN_CONFLICT' });
+    }
+    expect(await vault.readDocument('weekly', week)).toMatchObject({ aiContent: '仅更新简报', userContent: '生成中保存的反思' });
+    expect((await vault.readDocument('weekly', '2027-W01'))?.userContent).toBe('下周手写');
+    expect((await vault.readRawFile('Weekly/2026-W53.report.md'))?.content).toBe('已发布工作汇报');
+    expect((await vault.readDocument('daily', '2026-12-28'))?.userContent).toBe('虚构个人复盘');
+  } finally { await db.close(); }
+});
+
+it.each(['replace', 'delete', 'create'] as const)('protects weekly handwriting from a concurrent %s before commit', async operation => {
+  const dir = tempDir();
+  const vault = new VaultManager(() => dir);
+  await vault.ensureVaultStructure();
+  const week = '2026-W53';
+  const relativePath = 'Weekly/2026-W53.md';
+  const target = path.join(dir, relativePath);
+  const expected = operation === 'create' ? null : (await vault.writeUserZone('weekly', week, '原始反思')).sha256;
+  const external = '独立编辑器写入的原文\n';
+  const write = fs.promises.writeFile.bind(fs.promises);
+  let injected = false;
+  const spy = vi.spyOn(fs.promises, 'writeFile').mockImplementation(async (file, data, options) => {
+    await write(file, data, options);
+    if (typeof file !== 'string' || !file.startsWith(path.join(dir, 'Weekly', '.' + week + '.md.'))) return;
+    injected = true;
+    if (operation === 'delete') fs.unlinkSync(target);
+    else fs.writeFileSync(target, external, { flag: operation === 'create' ? 'wx' : 'w' });
+  });
+  try {
+    const error = await vault.writeUserZone('weekly', week, '待保存草稿', expected).catch(e => e);
+    expect(injected).toBe(true);
+    expect(error).toMatchObject({ code: 'MARKDOWN_CONFLICT', details: { relativePath } });
+    expect(error.message).toContain(relativePath);
+    expect(JSON.stringify([error.message, error.details])).not.toContain(dir);
+    expect(error.message).not.toContain('.tmp');
+    if (operation === 'delete') {
+      expect(error.details.currentSha256).toBeNull();
+      expect(fs.existsSync(target)).toBe(false);
+    } else {
+      expect(fs.readFileSync(target, 'utf8')).toBe(external);
+    }
+    expect(fs.readdirSync(path.dirname(target)).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  } finally { spy.mockRestore(); }
+});

@@ -1,6 +1,6 @@
 import { workspaceKey } from './lib/review-context';
-import { clearReviewSessions, ReviewChatDrawer, type ChatTarget } from './components/ReviewChatDrawer';
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { clearReviewSessions, overlayShortcut, ReviewChatDrawer, type ChatTarget } from './components/ReviewChatDrawer';
+import { Component, useCallback, useEffect, useLayoutEffect, type FocusEvent, useRef, useState, type ReactNode } from 'react';
 import type { DeepLinkUiEvent } from '@shared/types';
 import {
   Activity,
@@ -75,23 +75,61 @@ class Boundary extends Component<{ children: ReactNode }> {
     );
   }
 }
-function Toast() {
-  const [message, set] = useState('');
+// Keep the opener across modal switches, including the drawer exit animation.
+export function useModalBackground(active: boolean) {
+  const opener = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!active && opener.current?.isConnected) opener.current.focus({ preventScroll: true });
+  }, [active]);
+  return {
+    ...(active ? { inert: '' } : {}),
+    onFocusCapture(event: FocusEvent<HTMLElement>) {
+      if (!active) opener.current = event.target;
+    }
+  };
+}
+
+export function useReviewChat() {
+  const sequence = useRef(0);
+  const [request, setRequest] = useState<{ target: ChatTarget; token: number }>();
+  function openChat(target?: ChatTarget) {
+    setRequest(target && { target, token: ++sequence.current });
+  }
+  function renderChat(workspace?: string) {
+    if (!request) return null;
+    const { target, token } = request;
+    return <ReviewChatDrawer key={JSON.stringify([workspace, target.scene, target.key])}
+      target={target} requestToken={token}
+      close={() => setRequest(current => current === request ? undefined : current)} />;
+  }
+  return { chat: request, openChat, renderChat };
+}
+
+export function Toast() {
+  const [message, setMessage] = useState('');
+  const [closing, setClosing] = useState(false);
+  const timer = useRef<number>();
+  const dismiss = useCallback(() => {
+    window.clearTimeout(timer.current);
+    setClosing(true);
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    timer.current = window.setTimeout(() => setMessage(''), reduced ? 140 : 180);
+  }, []);
   useEffect(() => {
-    let timer: number;
     function show(e: Event) {
-      clearTimeout(timer);
-      set((e as CustomEvent).detail);
-      timer = window.setTimeout(() => set(''), 4800);
+      window.clearTimeout(timer.current);
+      setMessage((e as CustomEvent<string>).detail);
+      setClosing(false);
+      timer.current = window.setTimeout(dismiss, 4800);
     }
     window.addEventListener('notice', show);
     return () => {
-      clearTimeout(timer);
+      window.clearTimeout(timer.current);
       window.removeEventListener('notice', show);
     };
-  }, []);
+  }, [dismiss]);
   return message ? (
-    <button className="toast" role="status" onClick={() => set('')}>
+    <button className="toast" role="status" data-state={closing ? 'closing' : 'open'} onClick={dismiss}>
       {message}
     </button>
   ) : null;
@@ -354,8 +392,9 @@ function Desktop() {
     token: number;
   }>();
   const [goalsTarget, setGoalsTarget] = useState<{ goalId?: string; token: number }>();
-  const [chat, openChat] = useState<ChatTarget>();
+  const { chat, openChat, renderChat } = useReviewChat();
   const [memoOpen, setMemoOpen] = useState(false);
+  const [memoRequest, setMemoRequest] = useState(0);
   const [taskReminders, setTaskReminders] = useState<WorkdeskReminderNotice[]>([]);
   const pendingBrowserUrl = useRef<string>();
   useEffect(() => {
@@ -378,9 +417,11 @@ function Desktop() {
   function showMemo() {
     openChat(undefined);
     setSearchOpen(false);
+    setMemoRequest(value => value + 1);
     setMemoOpen(true);
   }
   const [searchOpen, setSearchOpen] = useState(false);
+  const background = useModalBackground(memoOpen || !!chat || searchOpen);
   const todoTokenRef = useRef(0);
   const reviewTokenRef = useRef(0);
   const growthTokenRef = useRef(0);
@@ -415,14 +456,11 @@ function Desktop() {
   }, [refresh]);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        globalChat();
-      }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        showSearch();
-      }
+      const shortcut = overlayShortcut(e);
+      if (!shortcut) return;
+      e.preventDefault();
+      if (shortcut === 'j') globalChat();
+      else showSearch();
     }
     window.addEventListener('keydown', onKey);
     const off = api.reviewChat.onOpen(target => target === 'search' ? showSearch() : globalChat());
@@ -610,6 +648,7 @@ function Desktop() {
         openTodo,
         openWorkdeskTodo,
         openDaily,
+        openWeekly: openReport,
         openMonthly,
         openGoals,
         openMemo: showMemo,
@@ -620,7 +659,7 @@ function Desktop() {
       }}
     >
       <div className={'shell ' + (hidden ? 'rail-hidden' : rail)}>
-        <aside aria-hidden={hidden}>
+        <aside {...background} aria-hidden={hidden}>
           <DailyMottoCard day={day} mini={mini} />
           <button
             className="capture"
@@ -718,13 +757,13 @@ function Desktop() {
             </section>
           )}
         </aside>
-        <button className="rail-handle" aria-expanded={!hidden}
+        <button {...background} className="rail-handle" aria-expanded={!hidden}
           aria-label={hidden ? '展开侧边栏' : '收起侧边栏'}
           title={hidden ? '展开侧边栏' : '收起侧边栏'}
           onClick={() => setRail(hidden ? 'full' : 'hidden')}>
           {hidden ? <ChevronRight /> : <ChevronLeft />}
         </button>
-        <main>
+        <main {...background}>
           <header className="row">
             <button title={rail === 'full' ? '切换为图标导航' : '展开完整导航'} aria-expanded={rail === 'full'} onClick={() => setRail(rail === 'full' ? 'mini' : 'full')}>
               <PanelLeft />
@@ -847,10 +886,9 @@ function Desktop() {
             </Boundary>
           </div>
         </main>
-        {chat && workspace === lastWorkspace.current && <ReviewChatDrawer key={JSON.stringify([workspace,chat.scene,chat.key])}
-          target={chat} close={() => openChat(undefined)} />}
+        {workspace === lastWorkspace.current && renderChat(workspace)}
         {searchOpen && <GlobalSearchModal onClose={() => setSearchOpen(false)} />}
-        {memoOpen && <MemoDrawer close={() => setMemoOpen(false)} />}
+        {memoOpen && <MemoDrawer openRequest={memoRequest} close={() => setMemoOpen(false)} />}
       </div>
     </Workspace.Provider>
   );

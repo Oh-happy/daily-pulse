@@ -275,7 +275,7 @@ export interface DailyPulseApi {
       kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
-      expectedSha256?: string
+      expectedSha256?: string | null
     ) => Promise<IpcResult<{ filePath: string; sha256: string }>>;
     readRawFile: (relativePath: string) => Promise<IpcResult<RawMarkdownFile | null>>;
     saveRawFile: (

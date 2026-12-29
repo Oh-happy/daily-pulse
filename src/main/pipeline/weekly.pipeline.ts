@@ -79,12 +79,16 @@ export class WeeklyPipeline {
           throw new AppError(ERROR_CODES.MARKDOWN_CONFLICT, '知识库已切换，请重新生成');
         if (work || request.workdeskConsent !== undefined) assertWorkdeskDestination(workFacts, work, current);
       };
+      // Count only facts already authorized for this run. A day with facts does not imply a daily report.
+      const dailyEvidence = dates.map(date => ({
+        date, selectedFacts: workFacts?.items.filter(item => item.date === date).length ?? 0
+      }));
       const context = work ? { week: key, dates, facts: formatWorkdeskFacts(workFacts) }
-        : !legacy ? { week: key, dates, approvedFacts: personalMaterialFacts(workFacts) } : {
+        : !legacy ? { week: key, dates, dailyEvidence, approvedFacts: personalMaterialFacts(workFacts) } : {
         week: key, dates, daily, due, notes: notes.slice(0, 100),
         ...(currentReflection && { currentReflection }),
         ...(previous && { previousReview: [previous.aiContent, previous.userContent].join('\n').slice(0, 8000) }),
-        scores: work ? undefined : dates.filter(d => isDailyScore(d, scores[d])).map(d => [d, scores[d]]),
+        scores: dates.filter(d => isDailyScore(d, scores[d])).map(d => [d, scores[d]]),
         focusSeconds: usage?.apps.slice(0, 20).map(a => [a.appName, a.totalDurationSec])
       };
       emit('generating', '正在生成周总结', 55);

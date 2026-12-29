@@ -1,3 +1,4 @@
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -318,4 +319,64 @@ it('renders controlled comparison before either or both versions exist with comp
   expect(html).not.toContain('并排对照</button>');
   expect(html).not.toContain('追问 AI');
   expect(html).toContain('更多操作');
+});
+
+it('offers weekly paper and draft tools only in the personal layout', () => {
+  const render = (activeReportMode: 'personal_review' | 'work_report') => renderToStaticMarkup(
+    React.createElement(MarkdownDualEditor, {
+      kind: 'weekly', period: '2026-W53', activeReportMode,
+      initialDraft: { base: { body: '', ai: '本周简报', sha: 'sha' }, text: '个人草稿', conflict: false },
+      workReport: { path: 'Weekly/2026-W53.report.md', content: '量化交付' }
+    }));
+  const personal = render('personal_review');
+  expect(personal).toMatch(/双栏对照.*只看简报.*专注手写.*本周简报.*核心复盘模板.*个人草稿/s);
+  expect(personal).not.toContain('量化交付');
+  const work = render('work_report');
+  expect(work).toContain('量化交付');
+  expect(work).toContain('data-dirty="true"');
+  expect(work).not.toMatch(/个人草稿|本周简报|核心复盘模板/);
+});
+
+it('confirms conflict reload, retains cancelled edits and copies the entire reflection draft', async () => {
+  const uiPath = '../../../src/renderer/components/ui';
+  const { api, ipc } = await import(uiPath);
+  const ipcClientPath = '../../../src/renderer/lib/ipc-client';
+  const { IpcClientError } = await import(ipcClientPath);
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('window', { confirm, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('HTMLElement', class {});
+  let view!: ReactTestRenderer;
+  const button = (label: string) => view.root.findAllByType('button').find(b => b.children.includes(label))!;
+  const summary = () => view.root.findAllByType('textarea')[0];
+  try {
+    await act(async () => {
+      view = create(React.createElement(ReflectionModal, {
+        kind: 'weekly', period: '2026-W53', close: vi.fn(),
+        initialDoc: { sha256: 'original', userContent: '## ✍️ 本周反思与总结\n旧稿\n## 自定义\n附加段落' }
+      }));
+    });
+    act(() => summary().props.onChange({ target: { value: '本地未保存' } }));
+    vi.mocked(ipc).mockRejectedValueOnce(new IpcClientError({ code: 'MARKDOWN_CONFLICT', message: '外部修改' }));
+    await act(async () => { view.root.findByProps({ className: 'primary' }).props.onClick(); });
+    await act(async () => { await button('重新加载外部版本').props.onClick(); });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(api.markdown.readDocument).not.toHaveBeenCalled();
+    expect(summary().props.value).toBe('本地未保存');
+    await act(async () => { await button('复制我的修改').props.onClick(); });
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/本地未保存.*附加段落/s));
+    expect(summary().props.value).toBe('本地未保存');
+    vi.mocked(ipc).mockResolvedValueOnce({ sha256: 'new', userContent: '## ✍️ 本周反思与总结\n外部反思' });
+    await act(async () => { await button('重新加载外部版本').props.onClick(); });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(api.markdown.readDocument).toHaveBeenCalledWith('weekly', '2026-W53');
+    expect(summary().props.value).toBe('外部反思');
+    expect(button('复制我的修改')).toBeUndefined();
+  } finally {
+    act(() => view?.unmount());
+    vi.unstubAllGlobals();
+    vi.stubGlobal('React', React);
+  }
 });

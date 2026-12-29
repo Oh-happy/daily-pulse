@@ -1,3 +1,4 @@
+import { holidayOn, holidaySummary } from '@shared/china-holidays';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Trash2, CalendarClock } from 'lucide-react';
 import { MarkdownDualEditor } from '../components/Markdown';
@@ -387,7 +388,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
         {filter === 'date' && (
           <>
             <b>
-              正在查看 {date} · {visible.length + visibleEvents.length}
+              正在查看 {date} {holidayOn(date)?.label} · {visible.length + visibleEvents.length}
             </b>
             <button type="button" onClick={() => setFilter('all')}>
               返回全部
@@ -409,6 +410,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
               <ChevronRight />
             </button>
           </div>
+          {holidaySummary(month) && <small className="holiday-summary">{holidaySummary(month)}</small>}
           <div className="todo-grid">
             {Array.from('一二三四五六日', (d) => (
               <small key={d}>{d}</small>
@@ -419,8 +421,9 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
               const timedOverdue = rows.filter(row => row.deliveryOverdue).length;
               const timedCount = rows.filter(row => workdeskItemKind(row) === 'timed').length;
               const counts = { task: rows.length - timedCount, timed: timedCount, event: meetingCount };
+              const holiday = holidayOn(cell.date);
               const hint =
-                cell.date +
+                cell.date + (holiday ? ' ' + holiday.label : '') +
                 ' 共 ' +
                 cell.total +
                 ' 项待办，未完成 ' +
@@ -440,7 +443,9 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
                   data-outside={!cell.inMonth}
                   onClick={() => chooseDate(cell.date)}
                 >
-                  {Number(cell.date.slice(-2))}
+                  <span className="todo-day-number">{Number(cell.date.slice(-2))}
+                    {holiday && <b aria-hidden="true" data-holiday={holiday.mark}>{holiday.mark}</b>}
+                  </span>
                   <span className="kind-marks" aria-hidden="true">
                     {(['task','timed','event'] as const).map(k => counts[k] > 0 &&
                       <i key={k} data-kind={k} />)}

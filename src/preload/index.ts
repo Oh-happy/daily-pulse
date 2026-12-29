@@ -255,7 +255,7 @@ const api: DailyPulseApi = {
       kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
-      expectedSha256?: string
+      expectedSha256?: string | null
     ) =>
       ipcRenderer.invoke(
         IPC_CHANNELS.MARKDOWN_SAVE_USER_ZONE,

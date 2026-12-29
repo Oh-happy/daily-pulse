@@ -96,6 +96,8 @@ describe('report projections at the real AI call boundary (mocked transport)', (
     await new MonthlyPipeline(deps).run({ targetMonth: '2026-12' });
     const prompts = generate.mock.calls.map(([request]) => request.userPrompt);
     expect(prompts).toHaveLength(3);
+    expect(JSON.parse(prompts[1]).dailyEvidence.map((row: { selectedFacts: number }) => row.selectedFacts))
+      .toEqual([0, 1, 0, 0, 0, 0, 0]);
     for (const prompt of prompts) {
       expect(prompt).toContain('SAFE_AUTOMATIC');
       expect(prompt).toContain('未作为上下文纳入');

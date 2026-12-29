@@ -25,7 +25,7 @@ const KIND_LABELS: Record<ReflectionPeriodKind, string> = {
 };
 
 export function ReflectionArchive({ day, scope }: { day: string; scope: ReviewScope }) {
-  const { vault, storageMode, version, openDaily, openMonthly } = useSpace();
+  const { vault, storageMode, version, openDaily, openWeekly, openMonthly } = useSpace();
   const [entries, setEntries] = useState<ReflectionArchiveEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -173,7 +173,7 @@ export function ReflectionArchive({ day, scope }: { day: string; scope: ReviewSc
     } else if (entry.kind === 'monthly') {
       openMonthly?.(entry.periodKey);
     } else {
-      openDaily?.(weekStart(entry.periodKey));
+      openWeekly?.(entry.periodKey);
     }
   }
 

@@ -53,7 +53,7 @@ export function registerMarkdownIpcHandlers(deps: IpcDependencies): void {
       kind: 'daily' | 'weekly' | 'monthly',
       periodKey: string,
       userMarkdown: string,
-      expectedSha256?: string
+      expectedSha256?: string | null
     ): Promise<{ filePath: string; sha256: string }> => {
       return deps.vaultManager.writeUserZone(kind, periodKey, userMarkdown, expectedSha256);
     }

@@ -329,27 +329,27 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           {details ? '收起选项' : '时间、来源与优先级'}
         </button>
       </div>
-      {details && (
+      <div className="workdesk-options" aria-hidden={!details}>
         <div className="workdesk-input-grid">
           <label>记录日期
-            <input type="date" value={draft.noteDate} disabled={busy || !!draft.existing}
+            <input type="date" value={draft.noteDate} disabled={!details || busy || !!draft.existing}
               onChange={event => update({ noteDate: event.target.value })} />
           </label>
           <label>来源（可选）
-            <input value={draft.source} maxLength={120} disabled={busy || !!draft.existing} placeholder="如：研发群"
+            <input value={draft.source} maxLength={120} disabled={!details || busy || !!draft.existing} placeholder="如：研发群"
               onChange={event => update({ source: event.target.value })} />
           </label>
           <label>优先级
-            <select value={draft.priority} disabled={busy || !!draft.existing}
+            <select value={draft.priority} disabled={!details || busy || !!draft.existing}
               onChange={event => update({ priority: event.target.value as WorkdeskPriority })}>
               {Object.entries(workdeskPriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
         </div>
-      )}
+      </div>
       <div className="row memo-category" aria-label="随手记分类" role="group">
         {(Object.keys(MEMO_CATEGORIES) as QuickNoteCategory[]).map(key => (
-          <button type="button" key={key} aria-pressed={draft.category === key}
+          <button type="button" key={key} data-category={key} aria-pressed={draft.category === key}
             disabled={busy || !!draft.existing} onClick={() => update({ category: key })}>{MEMO_CATEGORIES[key]}</button>
         ))}
       </div>
@@ -429,7 +429,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           {draft.existing ? '保留在收集箱' : selected.length ? '保存原文和候选' : '存入收集箱'}
         </button>
       </div>
-      {!compact && <small>⌘/Ctrl+Enter 保存原文及勾选的候选，不会直接建待办或会议。普通随手记沿用现有复盘设置。</small>}
+      {!compact && <small className="workdesk-shortcut">⌘/Ctrl+Enter 保存原文及勾选的候选，不会直接建待办或会议。普通随手记沿用现有复盘设置。</small>}
       {!canConvert && !!status && <small>{statusHint}</small>}
     </div>
   );

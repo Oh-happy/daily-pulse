@@ -583,6 +583,7 @@ export function MarkdownDualEditor({
     draftRef = useRef<EditorDraft | undefined>(initialDraft);
   draftRef.current = draft;
   const dirty = isDraftDirty(draft);
+  const [weeklyLayout, setWeeklyLayout] = useState<'split' | 'read' | 'write'>('split');
 
   useEffect(() => {
     mounted.current = true;
@@ -671,7 +672,7 @@ export function MarkdownDualEditor({
         throw new IpcClientError({ code: 'MARKDOWN_CONFLICT', message: '外部文件已创建' });
       }
       const result = dual
-        ? await ipc(api.markdown.saveUserZone(kind, period, text, expectedSha256))
+        ? await ipc(api.markdown.saveUserZone(kind, period, text, force ? undefined : expectedSha256 ?? null))
         : await ipc(api.markdown.saveRawFile(path, text, expectedSha256));
       const nextDraft = applySaveSuccess(currentDraft, text, result.sha256);
       draftRef.current = nextDraft;
@@ -951,14 +952,26 @@ export function MarkdownDualEditor({
   const showSinglePersonal = effectiveView === 'personal';
   const showSingleWork = effectiveView === 'work';
   const hasActiveSingleContent = (showSinglePersonal && hasPersonal) || (showSingleWork && hasWork);
-  const sheetClassName = showBoth
+  const weeklyPersonal = kind === 'weekly' && showSinglePersonal;
+  const writing = weeklyPersonal && weeklyLayout !== 'read';
+  const split = writing && weeklyLayout === 'split';
+  function editWeekly(value: string) {
+    const current = draftRef.current;
+    if (!current || saving.current) return;
+    const next = { ...current, text: value };
+    draftRef.current = next;
+    setDraft(next);
+  }
+  const sheetClassName = writing
+    ? split ? 'editorial-sheet dual-reports' : 'editorial-sheet single'
+    : showBoth
     ? 'editorial-sheet dual-reports'
     : hasActiveSingleContent && suggestedActions.length > 0
       ? 'editorial-sheet with-actions'
       : 'editorial-sheet single';
 
   return (
-    <div className="stack" data-dirty={(!dual && dirty) || conflict} ref={rootRef}>
+    <div className="stack" data-dirty={((!dual || kind === 'weekly') && dirty) || conflict} ref={rootRef}>
       {focusQuery?.trim() && sourceMatch && !queryHit && (
         <div className="notice">原文匹配片段　{highlightText(sourceMatch, tokenizeQuery(focusQuery))}</div>
       )}
@@ -1009,13 +1022,16 @@ export function MarkdownDualEditor({
           </div>
         </div>
       )}
-      {conflict && (
+      {conflict && (kind !== 'weekly' || weeklyPersonal) && (
         <div className="notice warn row" role="alert">
           文件已在外部修改
-          <Action disabled={busy} run={() => load(true)}>
+          <Action disabled={busy} run={() => {
+            if (kind === 'weekly' && dirty && !window.confirm('放弃未保存的本周反思并重新加载？')) return;
+            return load(true);
+          }}>
             重新加载外部版本
           </Action>
-          {renderTasks && <CopyText text={text} label="复制我的修改" />}
+          {(renderTasks || kind === 'weekly') && <CopyText text={text} label="复制我的修改" />}
         </div>
       )}
       {renderTasks && (
@@ -1083,8 +1099,29 @@ export function MarkdownDualEditor({
               </div>
             </div>
           )}
+          {weeklyPersonal && <div className="editorial-report-bar">
+            <div className="editorial-seg" role="group" aria-label="周总结布局">
+              {(['split', 'read', 'write'] as const).map((layout, i) =>
+                <button key={layout} aria-pressed={weeklyLayout === layout} onClick={() => setWeeklyLayout(layout)}>
+                  {['双栏对照', '只看简报', '专注手写'][i]}
+                </button>)}
+            </div>
+            {dirty && <small role="status">手写反思尚未保存</small>}
+          </div>}
           <div className={sheetClassName}>
-            {showBoth ? (
+            {writing ? <>
+              {split && (hasPersonal ? renderPersonalPane() : renderEmptyPane('personal'))}
+              <div className="editorial-write-pane">
+                <div className="row"><h2 className="grow">个人手写反思</h2>
+                  <button disabled={busy} onClick={() => editWeekly([text,
+                    '### 核心复盘', '本周最重要的成果与证据：', '决策偏差与原因：', '下周要验证的行动：'
+                  ].filter(Boolean).join('\n\n') + '\n')}>插入核心复盘模板</button>
+                  <Action disabled={busy || conflict || !dirty} run={() => save(text)}>保存反思</Action>
+                </div>
+                <textarea aria-label="本周手写反思" disabled={busy} value={text}
+                  onChange={event => editWeekly(event.target.value)} />
+              </div>
+            </> : showBoth ? (
               <>
                 {hasPersonal ? renderPersonalPane() : renderEmptyPane('personal')}
                 {hasWork ? renderWorkPane() : renderEmptyPane('work')}
@@ -1115,7 +1152,7 @@ export function MarkdownDualEditor({
               renderEmptyPane('work')
             )}
           </div>
-          {showBoth && suggestedActions.length > 0 && (
+          {(showBoth || split) && suggestedActions.length > 0 && (
             <section className="editorial-actions-below" aria-label="建议加入待办">
               <SuggestedActionsCard actions={suggestedActions} period={period} />
             </section>

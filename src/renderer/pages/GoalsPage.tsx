@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api, failure, ipc, notify, report, useRead, useSpace } from '../components/ui';
 import { joinVaultPath } from '../lib/editor-state';
+import { acceptPlaceholderOnTab } from '../lib/placeholder-tab';
 import {
   GOAL_HORIZON_HEADINGS,
   GOAL_HORIZON_ORDER,
@@ -230,6 +231,7 @@ function GoalModal({
               placeholder="例如：一年内沉淀系统架构与 AI 工程化能力"
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => {
+                if (acceptPlaceholderOnTab(e, title, setTitle)) return;
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing && title.trim()) {
                   e.preventDefault();
                   void handleSave();
@@ -245,6 +247,7 @@ function GoalModal({
               value={targetDate}
               placeholder="可选，例如 2027-06-30 或 2027-Q2"
               onChange={(e) => setTargetDate(e.target.value)}
+              onKeyDown={(e) => { acceptPlaceholderOnTab(e, targetDate, setTargetDate); }}
             />
           </label>
           <label>
@@ -265,6 +268,7 @@ function GoalModal({
               value={stepsText}
               placeholder={editingGoal ? '原有步骤和完成状态会保留' : '例如：完成幻觉检测系统建设'}
               onChange={(e) => setStepsText(e.target.value)}
+              onKeyDown={(e) => { acceptPlaceholderOnTab(e, stepsText, setStepsText); }}
             />
           </label>}
         </div>

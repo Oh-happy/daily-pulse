@@ -4,6 +4,7 @@ import { createGoalTaskProgress, linkedPlanEvents, type GoalTaskProgress } from 
 import type { WorkdeskEvent } from '@shared/types/workdesk';
 import { meetingRange } from '../lib/workdesk-events';
 import type { RoadmapTask } from '../lib/roadmap';
+import { acceptPlaceholderOnTab } from '../lib/placeholder-tab';
 import '../styles/goal-plans.css';
 
 export interface GoalPlanDraft {
@@ -38,6 +39,7 @@ export function GoalPlans({ plans, tasks, tasksReady, events, progressOf, disabl
         placeholder="例如：完成幻觉检测系统建设"
         onChange={event => onChangeDraft(event.target.value)}
         onKeyDown={event => {
+          if (acceptPlaceholderOnTab(event, draft.title, onChangeDraft)) return;
           if (event.nativeEvent.isComposing && event.key === 'Enter') event.preventDefault();
           if (!event.nativeEvent.isComposing && event.key === 'Escape') { event.preventDefault(); onCancelDraft(); }
         }} />

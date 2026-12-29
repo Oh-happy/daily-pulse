@@ -1,13 +1,22 @@
 import { newGoalSteps, workspaceKey } from '../lib/review-context';
 import { scrubSensitiveText } from '@shared/web-safety';
 import { weekDates, weekStart } from '@shared/iso-week';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BrowserCapture, StorageBackendMode } from '@shared/types';
 import type { ApplyInput, ChatMessage, Scene } from '@shared/types/review-chat';
+import { nextFocusAfterTab } from '../lib/memo-drawer';
 import { tasks } from '../lib/roadmap';
 import { Action, api, failure, ipc, notify, useSpace } from './ui';
 import { Markdown } from './Markdown';
 import { collectArticle } from './ReadingLibrary';
+
+const useDrawerLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
+export function overlayShortcut(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+  const key = event.key.toLowerCase();
+  if (key === 'j' || key === 'k') return key;
+}
 
 export type ChatTarget = { key: string; title: string } & (
   | { scene: 'daily' | 'weekly' | 'monthly' | 'global' }
@@ -118,7 +127,7 @@ async function loadContext(
   };
 }
 
-export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close: () => void }) {
+export function ReviewChatDrawer({ target, requestToken, close }: { target: ChatTarget; requestToken: number; close: () => void }) {
   const { day, vault, settings, storageMode, refresh } = useSpace();
   const session = JSON.stringify([workspaceKey(vault.vaultPath, settings['vault.config']), target.scene, target.key]);
   const [turns, setTurns] = useState<Turn[]>(() => sessions.get(session) ?? []);
@@ -126,11 +135,65 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const pending = useRef(false);
+  const [closing, setClosing] = useState(false);
+  const state = closing ? 'closing' : 'open';
+  const input = useRef<HTMLTextAreaElement>(null);
+  const dialog = useRef<HTMLElement>(null);
+  const activeRequest = useRef<number>();
+  const closeTimer = useRef<number>();
+  function requestClose() {
+    if (activeRequest.current !== requestToken || closeTimer.current !== undefined) return;
+    setClosing(true);
+    cancel();
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    closeTimer.current = window.setTimeout(close, reduced ? 140 : 200);
+  }
+  useDrawerLayoutEffect(() => {
+    return () => cancel(false);
+  }, []);
+  useDrawerLayoutEffect(() => {
+    cancel();
+    activeRequest.current = requestToken;
+    setClosing(false);
+    function onKey(event: KeyboardEvent) {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (overlayShortcut(event)) return;
+      const exiting = closeTimer.current !== undefined;
+      if (!exiting && event.key === 'Tab' && dialog.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = nextFocusAfterTab(document.activeElement, dialog.current, event.shiftKey);
+        (next instanceof HTMLElement ? next : dialog.current).focus();
+        return;
+      }
+      if (!exiting && event.key !== 'Escape') return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (!exiting) requestClose();
+    }
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      activeRequest.current = undefined;
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = undefined;
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [requestToken]);
+  useDrawerLayoutEffect(() => {
+    if (closing || busy) dialog.current?.focus();
+    else input.current?.focus();
+  }, [requestToken, closing, busy]);
+  const pending = useRef<{ token: number; text: string; turns: Turn[] }>();
   const end = useRef<HTMLDivElement>(null);
-  function cancel() {
-    if (!pending.current) return;
-    pending.current = false;
+  function cancel(restore = true) {
+    const generation = pending.current;
+    if (!generation) return;
+    pending.current = undefined;
+    if (restore) {
+      setDraft(generation.text);
+      setTurns(generation.turns);
+      setBusy(false);
+    }
     void api.reviewChat.cancel();
   }
   useEffect(() => {
@@ -144,7 +207,6 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
       });
     return () => {
       active = false;
-      cancel();
     };
   }, [target, storageMode, vault.exists]);
   useEffect(() => {
@@ -157,14 +219,16 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
     setTurns(recent);
   }
   async function send(text: string) {
-    if (!context || !text.trim() || busy || pending.current) return;
+    if (closeTimer.current !== undefined || !context || !text.trim() || busy || pending.current) return;
     const next: Turn[] = [...turns, { role: 'user', content: text.trim() }];
-    pending.current = true;
+    const generation = { token: requestToken, text, turns };
+    pending.current = generation;
+    const isCurrent = () => activeRequest.current === generation.token && pending.current === generation;
     setBusy(true);
     setDraft('');
     setError('');
     setTurns(next);
-    let completed = false;
+
     try {
       const result = await ipc(
         api.reviewChat.send({
@@ -175,9 +239,8 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
           messages: next.slice(-12).map(({ role, content }) => ({ role, content }))
         })
       );
-      completed = pending.current;
-      if (completed)
-        remember([
+      if (!isCurrent()) return;
+      remember([
           ...next,
           {
             role: 'assistant',
@@ -189,26 +252,37 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
           }
         ]);
     } catch (e) {
-      if (pending.current) setError(failure(e));
+      if (!isCurrent()) return;
+      setError(failure(e));
+      setDraft(text);
+      setTurns(turns);
     } finally {
-      if (!completed) {
-        setDraft(text);
-        setTurns(turns);
+      if (isCurrent()) {
+        pending.current = undefined;
+        setBusy(false);
       }
-      pending.current = false;
-      setBusy(false);
     }
   }
   return (
-    <div className="shade chat-shade" onClick={close}>
+    <div className="shade chat-shade" data-state={state} onClick={requestClose}>
       <section
+        ref={dialog}
+        tabIndex={-1}
         className="review-chat"
+        data-state={state}
         role="dialog"
         aria-modal="true"
         aria-label="AI 对话"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') close();
+        onKeyDown={event => {
+          // Let the IME handle Escape without dismissing an underlying goals dialog.
+          if (event.key === 'Escape') event.stopPropagation();
+        }}
+        onClickCapture={(event) => {
+          if (closeTimer.current !== undefined) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
         }}
       >
         <div className="row">
@@ -216,7 +290,7 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
           <button disabled={busy} onClick={() => remember([])}>
             清空
           </button>
-          <button onClick={close}>收起</button>
+          <button onClick={requestClose}>收起</button>
         </div>
         <small>
           {context
@@ -244,7 +318,7 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
                           );
                           refresh();
                           notify(result.warning ?? '已应用到 AI 总结区');
-                          close();
+                          requestClose();
                         }}
                       >
                         应用到 AI 总结区
@@ -255,7 +329,7 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
                         run={async () => {
                           const lines = newGoalSteps(turn.content, target.steps, target.title);
                           if (!lines.length) notify('没有可追加的新步骤');
-                          if (lines.length && (await target.append(lines.join('\n')))) close();
+                          if (lines.length && (await target.append(lines.join('\n')))) requestClose();
                         }}
                       >
                         追加为关键步骤
@@ -301,7 +375,7 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
           ))}
         </div>
         <textarea
-          autoFocus
+          ref={input}
           rows={3}
           maxLength={8000}
           disabled={busy}
@@ -309,14 +383,14 @@ export function ReviewChatDrawer({ target, close }: { target: ChatTarget; close:
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault();
               void send(draft);
             }
           }}
         />
         {busy ? (
-          <button onClick={cancel}>停止生成</button>
+          <button onClick={() => cancel()}>停止生成</button>
         ) : (
           <button
             className="primary"

@@ -139,3 +139,15 @@
 .todo-plan-fields label { min-width: 0; display: grid; gap: .35rem; }
 .todo-plan-fields select { width: 100%; min-width: 0; }
 .todo-plan-dialog-actions { flex-wrap: wrap; }
+
+.holiday-summary { display: block; margin: 6px 0; color: var(--muted); }
+.todo-grid .todo-day-number { display: inline-flex; align-items: center; gap: 2px; }
+.todo-day-number [data-holiday] {
+  font-size: 10px;
+  line-height: 1.3;
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--accent);
+}
+.todo-day-number [data-holiday="班"] { color: var(--text); }
