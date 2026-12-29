@@ -10,6 +10,7 @@ const labels: Record<CollectorId, string> = {
   git: 'Git 提交', ai_sessions: 'AI 会话', app_tracker: 'App 使用', quick_notes: '随手记',
   wechat: '消息记录', wecom: '企业微信', feishu: '飞书', notion: 'Notion', ics: '日历', todo: '待办'
 };
+export { labels as captureLabels };
 const statuses = { success: '成功', partial: '部分成功', failed: '失败', skipped: '未采集' };
 const BATCH = 30;
 export const evidenceStatus = (snapshot: CollectorResult, item: CollectedItem) =>
@@ -28,17 +29,17 @@ export function evidenceRows(snapshots: CollectorResult[], filter: string, query
   }).sort((a,b) => (Date.parse(b.item.timestamp ?? '') || 0) - (Date.parse(a.item.timestamp ?? '') || 0));
 }
 
-export function CollectedEvidenceButton({ day, collector, label = '查看采集记录', disabled }: {
-  day: string; collector?: CollectorId; label?: string; disabled?: boolean;
+export function CollectedEvidenceButton({ day, collector, workspaceId, label = '查看采集记录', disabled }: {
+  day: string; collector?: CollectorId; workspaceId?: string; label?: string; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" disabled={disabled} onClick={() => setOpen(true)}><Database size={16} />{label}</button>
-    {open && <CollectedEvidenceDialog key={day + collector} day={day} collector={collector} close={() => setOpen(false)} />}
+    {open && <CollectedEvidenceDialog key={day + collector} day={day} collector={collector} workspaceId={workspaceId} close={() => setOpen(false)} />}
   </>;
 }
 
-function CollectedEvidenceDialog({ day, collector, close }: { day: string; collector?: CollectorId; close: () => void }) {
+function CollectedEvidenceDialog({ day, collector, workspaceId, close }: { day: string; workspaceId?: string; collector?: CollectorId; close: () => void }) {
   const { version } = useSpace();
   const [snapshots, setSnapshots] = useState<CollectorResult[]>([]);
   const [loadState, setLoadState] = useState<'loading'|'ok'|'error'>('loading');
@@ -54,7 +55,7 @@ function CollectedEvidenceDialog({ day, collector, close }: { day: string; colle
     setError('');
     ipc(api.collectors.getSnapshots(day)).then(rows => {
       if (current) {
-        const daily = rows.filter(s => s.targetDate === day && (!collector || s.collectorId === collector));
+        const daily = rows.filter(s => s.targetDate === day && (workspaceId === undefined || s.materialWorkspaceId === workspaceId) && (!collector || s.collectorId === collector));
         setSnapshots(daily);
         setFilter(value => {
           if (value === 'all' || daily.some(s => s.collectorId === value ||
@@ -67,7 +68,7 @@ function CollectedEvidenceDialog({ day, collector, close }: { day: string; colle
       if (current) { setLoadState('error'); setError(failure(e)); }
     });
     return () => { current = false; };
-  }, [day, collector, version, revision]);
+  }, [day, collector, workspaceId, version, revision]);
 
   const agents = Array.from(new Set(snapshots.filter(s => s.collectorId === 'ai_sessions').flatMap(s =>
     s.items.map(i => String(i.metrics?.agent ?? '')).filter(Boolean)))).sort();

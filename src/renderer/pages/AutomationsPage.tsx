@@ -373,13 +373,51 @@ async function execute(request: ReturnType<typeof scheduler.runNow>, refresh: ()
   refresh();
   notify(r.errorMessage || r.summaryText || status[r.status]);
 }
+function extractCronTime(cron: string): { freq: string; time: string } {
+  const parts = cron.trim().split(/\s+/);
+  const full = describe(cron);
+  if (parts.length >= 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+    const time = `${parts[1].padStart(2, '0')}:${parts[0].padStart(2, '0')}`;
+    const freq = full.replace(time, '').trim() || '定时执行';
+    return { freq, time };
+  }
+  return { freq: full, time: '' };
+}
+
+function formatCountdown(iso?: string | null): string {
+  if (!iso) return '';
+  const diffMs = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(diffMs)) return '';
+  if (diffMs <= 60_000) return '即将运行';
+  const totalMin = Math.round(diffMs / 60_000);
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days >= 1) return hours > 0 ? `还有 ${days} 天 ${hours} 小时` : `还有 ${days} 天`;
+  if (hours >= 1) return mins > 0 ? `还有 ${hours} 小时 ${mins} 分钟` : `还有 ${hours} 小时`;
+  return `还有 ${mins} 分钟`;
+}
+
+function jobTone(job: ScheduledJob): string {
+  if (!job.enabled) return 'disabled';
+  if (isCustomPromptJob(job.payload)) return 'custom';
+  if (job.jobType === 'daily_summary') return 'daily';
+  if (job.jobType === 'collect_only') return 'weekly';
+  if (job.jobType === 'monthly_summary') return 'monthly';
+  return 'custom';
+}
+
 function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
   const { refresh } = useSpace();
+  const { freq, time } = extractCronTime(job.cronExpr);
+  const countdown = job.enabled ? formatCountdown(job.nextRunAt) : '';
+  const failed = job.lastStatus === 'failed';
+  const succeeded = job.lastStatus === 'success';
   return (
-    <section>
-      <div className="row">
-        <Timer />
-        <h2>{job.name}</h2>
+    <section className="automation-job-card" data-tone={jobTone(job)}>
+      <div className="automation-job-head">
+        <span className="automation-job-icon"><Timer /></span>
+        <h2 className="grow">{job.name}</h2>
         <Toggle
           label={job.enabled ? '启用' : '停用'}
           value={job.enabled}
@@ -389,27 +427,43 @@ function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
           }}
         />
       </div>
-      <small>{job.description}</small>
-      <div className="row">
-        <em>{job.isBuiltin ? '系统内置' : '自定义'}</em>
-        <em>{isCustomPromptJob(job.payload) ? '自定义 AI 任务' : types[job.jobType]}</em>
-        <em>
-          {job.catchUpPolicy === 'skip' ? '错过跳过' : '自动补跑 · ' + job.catchUpWindowHours + 'h'}
-        </em>
+
+      <div className="automation-job-schedule">
+        <div className="automation-job-freq">{freq}</div>
+        {time && <div className="automation-job-time">{time}</div>}
+        <small className="automation-job-desc">{job.description}</small>
       </div>
-      <p>
-        {describe(job.cronExpr)}　<code>{job.cronExpr}</code>
-      </p>
-      <small>
-        下次 {stamp(job.nextRunAt)}　上次 {stamp(job.lastRunAt)} · {status[job.lastStatus]}
-      </small>
-      <div className="row">
+
+      <div className="automation-job-next">
+        <span className="automation-job-meta-label">下次运行</span>
+        <div className="automation-job-next-val">
+          <b>{job.enabled ? stamp(job.nextRunAt) : '已暂停'}</b>
+          {countdown && <small>· {countdown}</small>}
+        </div>
+        <div className="automation-job-tags">
+          <em>{job.isBuiltin ? '系统内置' : '自定义'}</em>
+          <em>{isCustomPromptJob(job.payload) ? '自定义 AI 任务' : types[job.jobType]}</em>
+          <em>
+            {job.catchUpPolicy === 'skip' ? '错过跳过' : '自动补跑 · ' + job.catchUpWindowHours + 'h'}
+          </em>
+          <code title="Cron 表达式">{job.cronExpr}</code>
+        </div>
+      </div>
+
+      <div className="automation-job-status" data-state={job.lastStatus}>
+        <span className="automation-status-dot" />
+        <span>
+          上次 {stamp(job.lastRunAt)} · {succeeded ? '运行成功' : failed ? '运行失败' : status[job.lastStatus]}
+        </span>
+      </div>
+
+      <div className="row automation-job-actions">
         <Action
           disabled={job.lastStatus === 'running'}
           run={() => execute(scheduler.runNow(job.id), refresh)}
         >
           <Play />
-          立即执行
+          {failed ? '重试' : '立即执行'}
         </Action>
         <button onClick={edit}>编辑</button>
         {!job.isBuiltin && (
@@ -431,12 +485,24 @@ function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
 export default function Automations() {
   const { jobs } = useSpace();
   const [job, edit] = useState<UpsertScheduledJobInput>();
+  const enabledCount = jobs.filter((j) => j.enabled).length;
+  const failedCount = jobs.filter((j) => j.lastStatus === 'failed').length;
   return (
     <>
       <div className="row">
         <div className="grow">
           <h1>定时任务自动化</h1>
-          <small>按计划归集记录，休眠后自动补跑最近一次。</small>
+          <div className="automation-summary-strip">
+            <span>共 <b>{jobs.length}</b> 个任务</span>
+            <span>·</span>
+            <span>运行中 <b>{enabledCount}</b> 个</span>
+            {failedCount > 0 && (
+              <>
+                <span>·</span>
+                <span className="automation-summary-warn">异常 <b>{failedCount}</b> 个</span>
+              </>
+            )}
+          </div>
         </div>
         <button
           className="primary"

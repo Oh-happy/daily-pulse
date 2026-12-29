@@ -311,7 +311,7 @@ export interface DailyPulseApi {
     onStatusChanged: (listener: (status: VaultSyncStatus) => void) => () => void;
   };
   ai: {
-    splitCapture: (content: string, capturedAt: string) => Promise<IpcResult<{
+    splitCapture: (content: string, capturedAt: string, forceAi?: boolean) => Promise<IpcResult<{
       mode: 'ai' | 'local' | 'fallback';
       rows: import('../../renderer/lib/workdesk-manual-split').ManualCaptureRow[];
     }>>;

@@ -121,8 +121,8 @@ function validateImportCcSwitchInput(raw: unknown): ImportCcSwitchProfileInput {
 }
 
 export function registerAiIpcHandlers(deps: IpcDependencies): void {
-  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.AI_SPLIT_CAPTURE), (_event, content: string, at: string) =>
-    smartCapture(deps.aiRouter, content, at));
+  wrapIpc(trackRegisteredChannel(IPC_CHANNELS.AI_SPLIT_CAPTURE), (_event, content: string, at: string, forceAi?: boolean) =>
+    smartCapture(deps.aiRouter, content, at, undefined, forceAi === true));
   wrapIpc(
     trackRegisteredChannel(IPC_CHANNELS.AI_DETECT_MAGPIE),
     async (): Promise<MagpieDetectResult> => {

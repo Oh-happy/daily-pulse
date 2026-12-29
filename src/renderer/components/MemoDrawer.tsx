@@ -1,5 +1,6 @@
-import { PenLine, Pin, Search, Sparkles, Trash2, X } from 'lucide-react';
+import { ListFilter, PenLine, Pin, Search, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type CSSProperties, type ComponentPropsWithoutRef } from 'react';
+import type { QuickNoteCategory } from '@shared/types';
 import {
   MEMO_CATEGORIES,
   nextFocusAfterTab,
@@ -48,6 +49,8 @@ export function MemoDrawer({ close, openRequest }: { close: () => void; openRequ
   }, day, () => setRevision(value => value + 1)));
   const [, setRevision] = useState(0);
   const [query, setQuery] = useState('');
+  const [catFilter, setCatFilter] = useState<'all' | 'pinned' | QuickNoteCategory>('all');
+  const [showFilters, setShowFilters] = useState(false);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const pendingRef = useRef(pending);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -109,7 +112,17 @@ export function MemoDrawer({ close, openRequest }: { close: () => void; openRequ
     return saved;
   }
 
-  const visible = visibleMemos(controller.notes, query);
+  const searched = visibleMemos(controller.notes, query);
+  const visible = catFilter === 'all'
+    ? searched
+    : catFilter === 'pinned'
+      ? searched.filter(n => n.pinned)
+      : searched.filter(n => n.category === catFilter);
+  const formatTime = (iso: string) => {
+    const formatted = stamp(iso);
+    const parts = formatted.split(' ');
+    return parts.length === 2 && iso.startsWith(day) ? parts[1] : formatted;
+  };
   return (
     <div className="shade memo-shade" data-state={closing ? 'closing' : 'open'} onClick={event => {
       event.stopPropagation();
@@ -136,12 +149,36 @@ export function MemoDrawer({ close, openRequest }: { close: () => void; openRequ
           <WorkdeskCaptureForm key={key} draftKey={key} inputRef={inputRef}
             onLegacySave={input => controller.create(input)} />
         </div>
-        <div className="row memo-filter">
-          <Search aria-hidden="true" />
-          <input className="grow" type="search" aria-label="筛选今日随手记"
-            placeholder="搜索正文、标签或分类…" value={query} onChange={event => setQuery(event.target.value)} />
-          {query && <button type="button" aria-label="清空筛选" onClick={() => setQuery('')}><X /></button>}
+        <div className="memo-stream-head">
+          <div className="memo-stream-title">
+            <strong>今日闪念</strong>
+            <span className="memo-stream-count">{visible.length}</span>
+          </div>
+          <div className="memo-stream-tools">
+            <div className="row memo-filter" data-has-query={!!query}>
+              <Search aria-hidden="true" />
+              <input className="grow" type="search" aria-label="筛选今日随手记"
+                placeholder="搜索…" value={query} onChange={event => setQuery(event.target.value)} />
+              {query && <button type="button" aria-label="清空筛选" onClick={() => setQuery('')}><X /></button>}
+            </div>
+            <button type="button" className="memo-filter-toggle" aria-pressed={showFilters}
+              data-active={catFilter !== 'all' || showFilters}
+              title="按分类或置顶筛选" onClick={() => setShowFilters(v => !v)}>
+              <ListFilter size={14} aria-hidden="true" />
+              <span>筛选</span>
+            </button>
+          </div>
         </div>
+        {showFilters && (
+          <div className="memo-filter-pills" role="group" aria-label="闪念筛选条件">
+            <button type="button" aria-pressed={catFilter === 'all'} onClick={() => setCatFilter('all')}>全部</button>
+            <button type="button" aria-pressed={catFilter === 'pinned'} onClick={() => setCatFilter('pinned')}>已置顶</button>
+            {(Object.keys(MEMO_CATEGORIES) as QuickNoteCategory[]).map(cat => (
+              <button type="button" key={cat} data-category={cat} aria-pressed={catFilter === cat}
+                onClick={() => setCatFilter(cat)}>{MEMO_CATEGORIES[cat]}</button>
+            ))}
+          </div>
+        )}
         <div className="memo-stream" aria-live="polite" aria-busy={!controller.loaded}>
           {!!controller.error && <div className="notice warn row" role="alert">
             <span className="grow">{controller.error ? failure(controller.error) : ''}</span>
@@ -150,18 +187,21 @@ export function MemoDrawer({ close, openRequest }: { close: () => void; openRequ
           {!controller.loaded ? <small>正在读取今日随手记…</small> :
             !visible.length ? <div className="memo-empty">
               <span className="memo-badge"><PenLine aria-hidden="true" /></span>
-              <small>{query ? '没有匹配的随手记。' : '今天还没有随手记，写下第一条闪念吧。'}</small></div> :
+              <small>{query || catFilter !== 'all' ? '没有匹配的随手记。' : '今天还没有随手记，写下第一条闪念吧。'}</small></div> :
             visible.map((note, index) => <MemoCard className="memo-card" key={note.id} data-pinned={note.pinned}
               data-category={note.category} index={index}>
               <div className="row memo-card-meta">
+                <span className="memo-card-dot" aria-hidden="true" />
                 <em>{MEMO_CATEGORIES[note.category]}</em>
-                <small>{stamp(note.createdAt)}{note.pinned ? ' · 已置顶' : ''}</small>
+                <small>{formatTime(note.createdAt)}{note.pinned ? ' · 已置顶' : ''}</small>
                 <span className="grow" />
-                <button type="button" title={note.pinned ? '取消置顶' : '置顶'} aria-label={note.pinned ? '取消置顶' : '置顶'}
-                  aria-pressed={note.pinned} disabled={pending.has(note.id)}
-                  onClick={() => void mutate(note.id, () => controller.pin(note.id))}><Pin /></button>
-                <button type="button" title="删除" aria-label="删除随手记" disabled={pending.has(note.id)}
-                  onClick={() => { if (confirm('删除这条随手记？')) void mutate(note.id, () => controller.remove(note.id)); }}><Trash2 /></button>
+                <div className="memo-card-actions">
+                  <button type="button" title={note.pinned ? '取消置顶' : '置顶'} aria-label={note.pinned ? '取消置顶' : '置顶'}
+                    aria-pressed={note.pinned} disabled={pending.has(note.id)}
+                    onClick={() => void mutate(note.id, () => controller.pin(note.id))}><Pin /></button>
+                  <button type="button" title="删除" aria-label="删除随手记" disabled={pending.has(note.id)}
+                    onClick={() => { if (confirm('删除这条随手记？')) void mutate(note.id, () => controller.remove(note.id)); }}><Trash2 /></button>
+                </div>
               </div>
               <div className="memo-body">{noteSegments(note.content).map((segment, index) =>
                 segment.todo ? <label className="memo-todo" key={index}>

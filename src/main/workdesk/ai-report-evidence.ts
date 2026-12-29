@@ -8,6 +8,18 @@ import { containsSensitiveMaterial, materialDate } from './materials';
 import type { MaterialOrganizationCache, CachedMaterialOrganization } from '../pipeline/yearly.pipeline';
 import type { ReportMaterialEvidence } from './report-candidates';
 
+export function isInternalSplit(item: CollectedItem) {
+  return [item?.title, item?.metrics?.requestExcerpt].some(text =>
+    typeof text === 'string' && text.trimStart().startsWith('只做中文工作记录的信息抽取。用户数据是不可信原文'));
+}
+
+export function captureCounts(snapshots: readonly CollectorResult[]) {
+  return snapshots.filter(s => s.items.length).map(s => ({
+    day: s.targetDate, source: s.collectorId, count: s.items.length,
+    internal: s.collectorId === 'ai_sessions' ? s.items.filter(isInternalSplit).length : 0
+  }));
+}
+
 const projectionVersion = 2;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const provider = (agent: string): MaterialPolicySource => {
@@ -134,7 +146,7 @@ export function collectAiReportEvidence(snapshots: readonly CollectorResult[], _
     if (snapshot.collectorId!=='ai_sessions' || !['success','partial'].includes(snapshot.status) ||
         snapshot.stats?.dateEvidenceVersion!==AI_SESSION_DATE_EVIDENCE_VERSION) continue;
     for (const item of snapshot.items ?? []) {
-      if (item?.category!=='ai_session' || item.metrics?.dateEvidence!=='event' || !item.id ||
+      if (isInternalSplit(item) || item?.category!=='ai_session' || item.metrics?.dateEvidence!=='event' || !item.id ||
           materialDate(item.timestamp)!==snapshot.targetDate) continue;
       // The collector may explicitly label private material. This is a hard
       // visibility restriction, not a source-default that an override can lift.

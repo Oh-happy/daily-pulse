@@ -1,3 +1,4 @@
+import { needsSemanticSplit } from '@main/ai/capture-split';
 import { describe, expect, it } from 'vitest';
 
 const splitPath = '../../../src/renderer/lib/workdesk-manual-split';
@@ -63,6 +64,8 @@ it('keeps an invitation together and separates instructions from launch dates', 
     '', '点击链接入会，或添加至会议列表：','https\\://meeting.tencent.com/dm/example'
   ].join('\\\n');
   const [event,...tasks] = splitManualCapture(text,ref,'UTC');
+  expect(needsSemanticSplit(text, [event,...tasks])).toBe(false);
+  expect(needsSemanticSplit(text + '\n另请协调资源', [event,...tasks])).toBe(true);
   expect(event.title).toBe('手机银行智能助理维度3面客开放宣贯会');
   expect(manualPendingInput(event)).toMatchObject({kind:'event',startAt:'2026-12-25T01:00:00.000Z',endAt:'2026-12-25T02:00:00.000Z',link:'https://meeting.tencent.com/dm/example'});
   expect(manualReviewFields(event).meeting.link).toBe(event.link);

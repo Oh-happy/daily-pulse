@@ -244,31 +244,24 @@ function AttentionTaskModal({
           {canWrite && (
             <>
               <div className="workdesk-task-fields">
-                <label>
-                  任务状态
-                  <select
-                    value={state}
-                    onChange={(event) => setState(event.target.value as typeof state)}
-                  >
-                    <option value="pending">待处理</option>
-                    <option value="in_progress">进行中</option>
-                    <option value="waiting">等待他人</option>
-                  </select>
-                </label>
-                <label>
-                  任务类型
-                  <select
-                    value={type}
-                    onChange={(event) => {
-                      const next = event.target.value as typeof type;
-                      setType(next);
-                      if (next === 'task') setDueTime('');
-                    }}
-                  >
-                    <option value="task">普通待办</option>
-                    <option value="timed">限时待办</option>
-                  </select>
-                </label>
+                <div className="workdesk-seg-field">
+                  <span className="workdesk-seg-label">任务状态</span>
+                  <div className="editorial-seg workdesk-seg" role="group" aria-label="任务状态">
+                    {([['pending', '待处理'], ['in_progress', '进行中'], ['waiting', '等待他人']] as const).map(([val, label]) => (
+                      <button type="button" key={val} disabled={busy} aria-pressed={state === val}
+                        onClick={() => setState(val)}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="workdesk-seg-field">
+                  <span className="workdesk-seg-label">任务类型</span>
+                  <div className="editorial-seg workdesk-seg" role="group" aria-label="任务类型">
+                    <button type="button" disabled={busy} aria-pressed={type === 'task'}
+                      onClick={() => { setType('task'); setDueTime(''); }}>普通待办</button>
+                    <button type="button" disabled={busy} aria-pressed={type === 'timed'}
+                      onClick={() => setType('timed')}>限时待办</button>
+                  </div>
+                </div>
               </div>
 
               <div className="workdesk-task-fields">

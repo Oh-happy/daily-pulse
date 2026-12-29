@@ -12,7 +12,7 @@ import { workReportLabel } from '../lib/work-report';
 import { ReadingLibrary } from '../components/ReadingLibrary';
 import { CategoryBreakdownBar, ReviewHeatmap } from '../components/InsightsWidgets';
 import { useState, useEffect, useRef } from 'react';
-import { Activity, BookOpen, Flag, Calendar, ChevronDown, ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react';
+import { Activity, ArrowUpRight, BookOpen, Flag, Calendar, ChevronDown, ChevronLeft, ChevronRight, MessageSquareText, RefreshCw, TrendingUp } from 'lucide-react';
 import { DEFAULT_HABITS_CONFIG, isDailyScore } from '@shared/habits';
 import type { GrowthMilestoneStatus, ReportMode } from '@shared/types';
 import {
@@ -36,7 +36,8 @@ import { ReflectionTriggerButton } from '../components/ReflectionModal';
 import { ReflectionArchive } from '../components/ReflectionArchive';
 import { CollectedEvidenceButton } from '../components/CollectedEvidence';
 import { WorkdeskMaterialsButton } from '../components/WorkdeskMaterials';
-import { WorkdeskHighlights } from '../components/WorkdeskHighlights';
+import { WorkdeskHighlights, dedupeOutcomeHighlights } from '../components/WorkdeskHighlights';
+import { WorkdeskOutcomeManagerButton } from '../components/OutcomeManager';
 const categories = {
   skill: '技能',
   delivery: '交付',
@@ -89,13 +90,13 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
   const visible = month ? (filter === 'all' ? all : all.filter((m) => m.status === filter)) : all;
   const timelineItems = !month ? mergeTimelineMilestones(all, mdFile?.content ?? '') : [];
   return (
-    <section>
+    <section className="growth-milestones-card">
       <div className="row milestone-head">
         <h2>
           {month ? `${month} 候选成长里程碑 · ${visible.length}` : `成长时间线 · ${timelineItems.length}`}
         </h2>
         {month ? (
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row growth-milestone-filters" style={{ gap: 6 }}>
             {(
               [
                 ['pending', `待审核 (${counts.pending})`],
@@ -104,7 +105,7 @@ function Milestones({ month, focusId }: { month?: string; focusId?: string }) {
                 ['all', `全部 (${counts.all})`]
               ] as const
             ).map(([key, label]) => (
-              <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              <button key={key} data-filter={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
                 {label}
               </button>
             ))}
@@ -266,7 +267,7 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
   period: string; choose: (value: string) => void; query?: string; token?: number;
 }) {
   const monthly = scope === 'month';
-  const { version, vault, storageMode, storageReady, openChat } = useSpace();
+  const { version, vault, storageMode, storageReady, openChat, refresh } = useSpace();
   const cloud = storageMode === 'feishu';
   const hybrid = storageMode === 'hybrid';
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -334,88 +335,78 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
     });
   return (
     <>
-      <div className="review-header review-toolbar">
+      <div className="review-header review-top-bar">
         <div className="review-header-left">
           <h1>复盘总结</h1>
           <PeriodPicker scope={scope} select={select} />
-          <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} compare={compare} onCompare={cloud ? undefined : () => setCompare(true)} />
-            <div className="date-stepper-wrap" ref={stepperRef}>
-              <div className="date-stepper">
-                <button
-                  type="button"
-                  className="date-stepper-nav"
-                  aria-label={monthly ? '上个月' : '前一天'}
-                  onClick={() => choose(shiftPeriod(period, monthly, -1))}
-                >
-                  <ChevronLeft />
-                </button>
-                <button
-                  type="button"
-                  className="date-stepper-trigger"
-                  aria-expanded={historyOpen}
-                  onClick={() => setHistoryOpen((v) => !v)}
-                >
-                  {hasCurrentDoc && <span className="date-stepper-dot" />}
-                  <span>{formatPeriodLabel(period, monthly)}</span>
-                  <ChevronDown />
-                </button>
-                <button
-                  type="button"
-                  className="date-stepper-nav"
-                  aria-label={monthly ? '下个月' : '后一天'}
-                  onClick={() => choose(shiftPeriod(period, monthly, 1))}
-                >
-                  <ChevronRight />
-                </button>
-              </div>
-              {historyOpen && (
-                <div className="date-popover" role="dialog" aria-label="选择日期与历史记录">
-                  <div className="date-popover-picker">
-                    <Calendar />
-                    <input
-                      aria-label="切换周期"
-                      type={monthly ? 'month' : 'date'}
-                      value={period}
-                      onChange={(e) => choose(e.target.value)}
-                    />
-                  </div>
-                  <div className="date-popover-title">
-                    {monthly ? '已有月报' : '历史日报'} · {historyFiles.length}
-                  </div>
-                  <div className="date-popover-list">
-                    {!historyFiles.length && <small>暂无历史记录</small>}
-                    {historyFiles.slice(0, 60).map((f) => (
-                      <button
-                        type="button"
-                        key={f.periodKey}
-                        className="date-popover-item"
-                        aria-pressed={period === f.periodKey}
-                        onClick={() => choose(f.periodKey)}
-                      >
-                        <span className="date-stepper-dot" />
-                        <span>{f.periodKey}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
         </div>
-          <div className="review-header-right">
-            <WorkdeskMaterialsButton day={monthly ? period + '-01' : period} scope={scope} mode={reportMode} />
-            {!monthly && !work && <CollectedEvidenceButton day={period} />}
-            {!work && !cloud && vault.exists && (
-              <ReflectionTriggerButton kind={kind} period={period} fileVersion={fileVersion} />
-            )}
-            {!work && <button
+        <div className="date-stepper-wrap" ref={stepperRef}>
+          <div className="date-stepper">
+            <button
               type="button"
-              className="review-chat-btn"
-              disabled={!storageReady}
-              onClick={handleOpenChat}
+              className="date-stepper-nav"
+              aria-label={monthly ? '上个月' : '前一天'}
+              onClick={() => choose(shiftPeriod(period, monthly, -1))}
             >
-              <MessageSquareText />
-              AI 复盘对话
-            </button>}
+              <ChevronLeft />
+            </button>
+            <button
+              type="button"
+              className="date-stepper-trigger"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen((v) => !v)}
+            >
+              {hasCurrentDoc && <span className="date-stepper-dot" />}
+              <span>{formatPeriodLabel(period, monthly)}</span>
+              <ChevronDown />
+            </button>
+            <button
+              type="button"
+              className="date-stepper-nav"
+              aria-label={monthly ? '下个月' : '后一天'}
+              onClick={() => choose(shiftPeriod(period, monthly, 1))}
+            >
+              <ChevronRight />
+            </button>
+          </div>
+          {historyOpen && (
+            <div className="date-popover" role="dialog" aria-label="选择日期与历史记录">
+              <div className="date-popover-picker">
+                <Calendar />
+                <input
+                  aria-label="切换周期"
+                  type={monthly ? 'month' : 'date'}
+                  value={period}
+                  onChange={(e) => choose(e.target.value)}
+                />
+              </div>
+              <div className="date-popover-title">
+                {monthly ? '已有月报' : '历史日报'} · {historyFiles.length}
+              </div>
+              <div className="date-popover-list">
+                {!historyFiles.length && <small>暂无历史记录</small>}
+                {historyFiles.slice(0, 60).map((f) => (
+                  <button
+                    type="button"
+                    key={f.periodKey}
+                    className="date-popover-item"
+                    aria-pressed={period === f.periodKey}
+                    onClick={() => choose(f.periodKey)}
+                  >
+                    <span className="date-stepper-dot" />
+                    <span>{f.periodKey}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="review-control-card" data-mode={work ? 'work_report' : 'personal_review'}>
+        <div className="review-control-primary">
+          <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} compare={compare} onCompare={cloud ? undefined : () => setCompare(true)} />
+          <div className="review-control-generate">
             <Generate
               kind={kind}
               period={period}
@@ -425,6 +416,47 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
               label={reportMode === 'work_report' ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : '生成个人复盘'}
             />
           </div>
+        </div>
+        <div className="review-control-secondary">
+          <div className="review-control-sources">
+            <WorkdeskMaterialsButton day={monthly ? period + '-01' : period} scope={scope} mode={reportMode} />
+            {!monthly && (
+              <Action
+                run={async () => {
+                  const r = await ipc(api.collectors.runAll(period));
+                  const total = r.reduce((sum, i) => sum + i.items.length, 0);
+                  const failed = r.filter((i) => i.status === 'failed').length;
+                  refresh();
+                  notify(
+                    failed
+                      ? `已采集 ${period} 数据 ${total} 条（${failed} 个数据源失败）`
+                      : `已采集 ${period} 数据，共 ${total} 条`
+                  );
+                }}
+              >
+                <RefreshCw />
+                重新采集
+              </Action>
+            )}
+            {!monthly && !work && <CollectedEvidenceButton day={period} />}
+          </div>
+          {!work && (
+            <div className="review-control-assist">
+              {!cloud && vault.exists && (
+                <ReflectionTriggerButton kind={kind} period={period} fileVersion={fileVersion} />
+              )}
+              <button
+                type="button"
+                className="review-chat-btn"
+                disabled={!storageReady}
+                onClick={handleOpenChat}
+              >
+                <MessageSquareText />
+                AI 复盘对话
+              </button>
+            </div>
+          )}
+        </div>
       </div>
       {!storageReady ? (
         <small>连接知识库后可编辑。</small>
@@ -693,34 +725,169 @@ export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
   </>;
 }
 
-function GrowthStats({ day, scope }: { day: string; scope: ReviewScope }) {
+function GrowthStats({
+  day,
+  scope,
+  onJump
+}: {
+  day: string;
+  scope: ReviewScope;
+  onJump: (target: 'reflections' | 'timeline' | 'reading' | 'review' | 'audit') => void;
+}) {
   const { settings, version, vault, storageMode } = useSpace();
-  const stats = scoreSummary(settings['habits.config']?.scores, day, scope);
+  const scoresMap = settings['habits.config']?.scores ?? {};
+  const stats = scoreSummary(scoresMap, day, scope);
   const connected = storageMode === 'feishu' ? vault.feishuReady : vault.exists;
   const covered = useReviewDays().filter(date => inPeriod(date, day, scope)).length;
   const total = periodDays(day, scope);
+  const coveragePct = connected ? Math.round(covered * 100 / total) : 0;
+  const month = day.slice(0, 7);
   const milestones = useRead(() => api.pipeline.listMilestones(), [version]);
-  const pending = milestones?.filter(m => m.status === 'pending' && m.periodKey === day.slice(0, 7)).length;
+  const pendingMilestones = milestones?.filter(m => m.status === 'pending' && m.periodKey === month).length ?? 0;
+  const pendingOutcomesRaw = useRead(
+    () => api.workdesk
+      ? api.workdesk.listOutcomes({ reviewState: 'pending', limit: 100 })
+      : Promise.resolve({ ok: true as const, data: [] }),
+    [version, vault.vaultPath]
+  );
+  const pendingHighlights = dedupeOutcomeHighlights(pendingOutcomesRaw ?? []).filter(item =>
+    item.highlight && (!item.occurredAt || item.occurredAt.slice(0, 7) === month)
+  ).length;
   const milestonesMd = useLocalText(MILESTONES_PATH);
   const reading = useLocalText(READING_PATH);
   const allArticles = parseReadingMarkdown(reading ?? '');
-  const articles = allArticles.filter(item => inPeriod(item.date,day,scope));
+  const articles = allArticles.filter(item => inPeriod(item.date, day, scope));
   const adopted = mergeTimelineMilestones(milestones?.filter(m => m.status === 'accepted') ?? [], milestonesMd ?? '').filter(item => {
     const targetDate = item.adoptedDate || (item.periodKey ? `${item.periodKey}-01` : '');
     return targetDate ? inPeriod(targetDate, day, scope) : false;
   });
-  return <div className="metrics growth-metrics">
-    <section><span className="row"><Activity />状态均分</span>
-      <strong>{stats.average}</strong><small>有效天数 {stats.count} 天</small></section>
-    <section><span className="row"><Flag />采纳里程碑</span>
-      <strong>{milestones ? adopted.length : '—'}</strong><small>所选月待审核 {pending ?? '—'} 项</small></section>
-    <section><span className="row"><BookOpen />好文精读</span>
-      <strong>{reading === undefined ? '—' : articles.length}</strong>
-      <small>累计收藏 {reading === undefined ? '—' : allArticles.length} 篇</small></section>
-    <section><span className="row"><Calendar />复盘覆盖</span>
-      <strong>{connected ? Math.round(covered * 100 / total) + '%' : '—'}</strong>
-      <small>本周期覆盖 {connected ? covered : '—'}/{total} 天</small></section>
-  </div>;
+
+  const trendPoints = Object.entries(scoresMap)
+    .filter(([d, v]) => inPeriod(d, day, scope) && isDailyScore(d, v))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([d, v]) => ({ date: d, score: v as number }));
+
+  const chartW = 360;
+  const chartH = 88;
+  const padX = 14;
+  const padY = 12;
+  const coords = trendPoints.map((pt, idx) => {
+    const x = trendPoints.length === 1
+      ? chartW / 2
+      : padX + (idx / (trendPoints.length - 1)) * (chartW - padX * 2);
+    const clamped = Math.max(0, Math.min(10, pt.score));
+    const y = padY + (1 - clamped / 10) * (chartH - padY * 2);
+    return { ...pt, x, y };
+  });
+  const linePath = coords.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPath = coords.length >= 2
+    ? `${linePath} L${coords[coords.length - 1].x.toFixed(1)},${chartH - 2} L${coords[0].x.toFixed(1)},${chartH - 2} Z`
+    : '';
+  const scopeTitle = { day: '今日', week: '本周', month: '本月', year: '今年' }[scope];
+
+  return <>
+    <div className="metrics growth-metrics">
+      <section data-morandi="sage" className="growth-metric-clickable" role="button" tabIndex={0}
+        onClick={() => onJump('reflections')}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump('reflections'); } }}>
+        <span className="row"><span className="growth-metric-icon"><Activity /></span>状态均分<ArrowUpRight className="growth-metric-arrow" /></span>
+        <strong>{stats.average}</strong><small>有效天数 {stats.count} 天</small>
+      </section>
+      <section data-morandi="lavender" className="growth-metric-clickable" role="button" tabIndex={0}
+        onClick={() => onJump('timeline')}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump('timeline'); } }}>
+        <span className="row"><span className="growth-metric-icon"><Flag /></span>采纳里程碑<ArrowUpRight className="growth-metric-arrow" /></span>
+        <strong>{milestones ? adopted.length : '—'}</strong><small>所选月待审核 {milestones ? pendingMilestones : '—'} 项</small>
+      </section>
+      <section data-morandi="blue" className="growth-metric-clickable" role="button" tabIndex={0}
+        onClick={() => onJump('reading')}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump('reading'); } }}>
+        <span className="row"><span className="growth-metric-icon"><BookOpen /></span>好文精读<ArrowUpRight className="growth-metric-arrow" /></span>
+        <strong>{reading === undefined ? '—' : articles.length}</strong>
+        <small>累计收藏 {reading === undefined ? '—' : allArticles.length} 篇</small>
+      </section>
+      <section data-morandi="sand" className="growth-metric-clickable" role="button" tabIndex={0}
+        onClick={() => onJump('review')}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onJump('review'); } }}>
+        <span className="row"><span className="growth-metric-icon"><Calendar /></span>复盘覆盖<ArrowUpRight className="growth-metric-arrow" /></span>
+        <strong>{connected ? coveragePct + '%' : '—'}</strong>
+        <small>本周期覆盖 {connected ? covered : '—'}/{total} 天</small>
+      </section>
+    </div>
+
+    <div className="growth-overview-grid">
+      <section className="growth-trend-card">
+        <div className="row">
+          <span className="growth-overview-title"><TrendingUp />{scopeTitle}成长趋势</span>
+          <small className="grow" style={{ textAlign: 'right' }}>
+            {coords.length >= 2
+              ? `近 ${coords.length} 天状态走势 · 均分 ${stats.average}`
+              : `${scopeTitle}摘要 · 覆盖 ${connected ? covered : '—'}/${total} 天`}
+          </small>
+        </div>
+        {coords.length >= 2 ? (
+          <div className="growth-trend-chart">
+            <svg viewBox={`0 0 ${chartW} ${chartH}`} preserveAspectRatio="none" aria-label="状态变化折线图">
+              <defs>
+                <linearGradient id="morandiTrendFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="var(--morandi-sage-ink)" stopOpacity="0.24" />
+                  <stop offset="100%" stopColor="var(--morandi-sage-ink)" stopOpacity="0.01" />
+                </linearGradient>
+              </defs>
+              <line x1={padX} y1={chartH / 2} x2={chartW - padX} y2={chartH / 2} stroke="var(--morandi-sage-border)" strokeDasharray="3 4" />
+              <path d={areaPath} fill="url(#morandiTrendFill)" />
+              <path d={linePath} fill="none" stroke="var(--morandi-sage-ink)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+              {coords.map(pt => (
+                <circle key={pt.date} cx={pt.x} cy={pt.y} r="3.2" fill="var(--surface)" stroke="var(--morandi-sage-ink)" strokeWidth="2">
+                  <title>{`${pt.date}：${pt.score} 分`}</title>
+                </circle>
+              ))}
+            </svg>
+            <div className="growth-trend-axis">
+              <span>{coords[0].date.slice(5)}</span>
+              <span>最高 {Math.max(...trendPoints.map(p => p.score)).toFixed(1)} · 最低 {Math.min(...trendPoints.map(p => p.score)).toFixed(1)}</span>
+              <span>{coords[coords.length - 1].date.slice(5)}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="growth-trend-summary">
+            <div className="growth-trend-bar-row">
+              <span>复盘覆盖率</span>
+              <div className="growth-trend-bar"><i style={{ width: `${Math.min(100, coveragePct)}%` }} /></div>
+              <b>{connected ? `${coveragePct}%` : '—'}</b>
+            </div>
+            <div className="growth-trend-pills">
+              <span>状态记录 <b>{stats.count}</b> 天</span>
+              <span>已采纳里程碑 <b>{milestones ? adopted.length : '—'}</b> 项</span>
+              <span>好文精读 <b>{reading === undefined ? '—' : articles.length}</b> 篇</span>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="growth-audit-card">
+        <div className="row">
+          <span className="growth-overview-title"><Flag />{month} 待审核</span>
+          <button type="button" className="growth-audit-link" onClick={() => onJump('audit')}>
+            去审核 <ArrowUpRight />
+          </button>
+        </div>
+        <div className="growth-audit-rows">
+          <button type="button" className="growth-audit-row" data-tone="sand" onClick={() => onJump('audit')}>
+            <span>待审核工作亮点</span>
+            <b>{pendingHighlights}</b>
+          </button>
+          <button type="button" className="growth-audit-row" data-tone="lavender" onClick={() => onJump('audit')}>
+            <span>候选成长里程碑</span>
+            <b>{milestones ? pendingMilestones : '—'}</b>
+          </button>
+        </div>
+        <div className="growth-audit-actions">
+          {api.workdesk && <WorkdeskOutcomeManagerButton />}
+        </div>
+      </section>
+    </div>
+  </>;
 }
 
 /** Read-only growth view; ordinary unlinked tasks are deliberately never listed here. */
@@ -776,7 +943,7 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
   const { day: today, vault, storageMode, openMonthly } = useSpace();
   const [scope, select] = useState<ReviewScope>('month');
   const [day, setDay] = useState(reviewTarget(focusPeriod,today).day);
-  const [tab, setTab] = useState(growthTab(focusSection));
+  const [tab, setTab] = useState(() => (focusSection ? growthTab(focusSection) : 1));
   const [focus, setFocus] = useState<Target>({ focusSection, focusQuery, focusToken });
   const handled = useRef(focusToken);
   useEffect(() => {
@@ -806,10 +973,24 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
         <button onClick={() => openMonthly?.(month, "")}>查看个人月报</button>
       </div>
     </div>
-    <GrowthStats day={day} scope={scope} />
+    <GrowthStats
+      day={day}
+      scope={scope}
+      onJump={target => {
+        if (target === 'review') {
+          openMonthly?.(month, '');
+          return;
+        }
+        const next = target === 'audit' ? 0 : target === 'timeline' ? 1 : target === 'reading' ? 3 : 4;
+        if (next !== tab && canLeave()) {
+          setTab(next);
+          setFocus({});
+        }
+      }}
+    />
     <Tabs items={['里程碑审核', '已采纳时间线', '目标进展', '好文精读', '个人反思与感悟']} index={tab}
       set={next => { if (next !== tab && canLeave()) { setTab(next); setFocus({}); } }} />
-    <div className="growth-context">
+    <div className="growth-context" data-morandi={(['lavender', 'lavender', 'sage', 'blue', 'sand'] as const)[tab]}>
       <b>{[month + ' · 按月审核','全部时间','当前目标进度','全部收藏','所选时段'][tab]}</b>
       <span>{[
         '个人月报会提炼候选里程碑。采纳后进入时间线，忽略则保留原始记录。',
@@ -829,12 +1010,14 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
       tab === 4 ? <ReflectionArchive day={day} scope={scope} /> :
       <>
         {tab === 1 && !cloud && vault.exists && (
-          <MarkdownDualEditor
-            key={tab}
-            focusQuery={focus.focusQuery}
-            focusToken={focus.focusToken}
-            kind="milestones"
-          />
+          <div className="growth-timeline-editor">
+            <MarkdownDualEditor
+              key={tab}
+              focusQuery={focus.focusQuery}
+              focusToken={focus.focusToken}
+              kind="milestones"
+            />
+          </div>
         )}
         {tab === 1 && <><WorkdeskHighlights /><Milestones /></>}
         {tab === 1 && (storageMode === 'hybrid' || cloud) && <TableToolbar archive />}

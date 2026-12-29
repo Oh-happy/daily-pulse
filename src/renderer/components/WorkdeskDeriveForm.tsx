@@ -36,7 +36,7 @@ export function deriveDetails(fields: DeriveFields): Omit<WorkdeskDeriveTaskInpu
   };
 }
 
-export function WorkdeskDeriveForm({ content, capturedAt, fields, setFields, submit, cancel, busy, message, label = '创建待办并归档原文' }: {
+export function WorkdeskDeriveForm({ content, capturedAt, fields, setFields, submit, cancel, busy, message, direct = false, label = direct ? '创建待办' : '创建待办并归档原文' }: {
   content: string;
   capturedAt: string;
   fields: DeriveFields;
@@ -45,6 +45,7 @@ export function WorkdeskDeriveForm({ content, capturedAt, fields, setFields, sub
   cancel: () => void;
   busy: boolean;
   message?: string;
+  direct?: boolean;
   label?: string;
 }) {
   const [timed, setTimed] = useState(!!fields.dueTime);
@@ -86,27 +87,33 @@ export function WorkdeskDeriveForm({ content, capturedAt, fields, setFields, sub
         }
       }}>
       <h3>新建待办</h3>
-      <small>只将你确认的任务名称和截止日期写入路线图。原文保留在本机收集箱，不会附到任务里。</small>
+      {!direct && <small>只将你确认的任务名称和截止日期写入路线图。原文保留在本机收集箱，不会附到任务里。</small>}
       <label>任务名称
         <input ref={titleInput} value={fields.title} onChange={event => update({ title: event.target.value })}
           placeholder="例如：确认上线名单" maxLength={240} disabled={busy} />
       </label>
-      {suggestions.ambiguous && <small role="status">原文时间有歧义，请确认实际截止日期和时分。</small>}
+      {suggestions.ambiguous && <small role="status">时间有歧义，请确认实际截止日期和时分。</small>}
       {(suggestions.dates.length > 0 || suggestions.times.length > 0) && (
         <div className="workdesk-chips" aria-label="识别到的时间候选">
           {suggestions.dates.map(item => (
             <button key={item.value} type="button" disabled={busy} aria-pressed={fields.dueDate === item.value}
-              title={'原文：' + item.label} onClick={() => update({ dueDate: item.value })}>{item.value}</button>
+              title={item.label} onClick={() => update({ dueDate: item.value })}>{item.value}</button>
           ))}
           {suggestions.times.map(item => (
             <button key={item.value} type="button" disabled={busy} aria-pressed={fields.dueTime === item.value}
-              title={'原文：' + item.label} onClick={() => {setTimed(true); update({ dueTime: item.value });}}>{item.value}</button>
+              title={item.label} onClick={() => {setTimed(true); update({ dueTime: item.value });}}>{item.value}</button>
           ))}
         </div>
       )}
-      <label>任务类型<select value={timed ? 'timed' : 'task'} disabled={busy} onChange={event => {setTimed(event.target.value === 'timed'); if(event.target.value === 'task') update({dueTime:''});}}>
-        <option value="task">普通待办</option><option value="timed">限时待办</option>
-      </select></label>
+      <div className="workdesk-seg-field">
+        <span className="workdesk-seg-label">任务类型</span>
+        <div className="editorial-seg workdesk-seg" role="group" aria-label="任务类型">
+          <button type="button" disabled={busy} aria-pressed={!timed}
+            onClick={() => { setTimed(false); update({ dueTime: '' }); }}>普通待办</button>
+          <button type="button" disabled={busy} aria-pressed={timed}
+            onClick={() => setTimed(true)}>限时待办</button>
+        </div>
+      </div>
       <div className="workdesk-input-grid">
         <label>截止日期（可选）
           <input type="date" value={fields.dueDate} onChange={event => update({

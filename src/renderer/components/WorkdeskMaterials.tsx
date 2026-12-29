@@ -8,7 +8,7 @@ import { MATERIAL_POLICY_SOURCES, MATERIAL_POLICY_DEFINITIONS, isAiMaterialPolic
 import type { WorkdeskMaterialItem, WorkdeskMaterialsInput, WorkdeskMaterialsPreview, WorkdeskMaterialWorkStatus } from '@shared/types/workdesk';
 import type { ReportMaterialOrganization } from '@shared/types/pipeline';
 import { weekDates, type ReviewScope } from '../lib/review-periods';
-import { CollectedEvidenceButton } from './CollectedEvidence';
+import { CollectedEvidenceButton, captureLabels } from './CollectedEvidence';
 import { DetailDialog } from './DetailDialog';
 import { MaterialPermissions } from './MaterialPermissions';
 import { WorkdeskOutcomeDraftButton } from './OutcomeManager';
@@ -196,6 +196,49 @@ type DialogProps = {
   onOrganize?: (consent: WorkdeskGenerationConsent) => Promise<ReportMaterialOrganization>;
   onGenerate?: (consent: WorkdeskGenerationConsent) => Promise<void> | void;
 };
+function CaptureOverview({ data }: { data: WorkdeskMaterialsPreview }) {
+  const captures = data.captures ?? [];
+  const total = captures.reduce((n, row) => n + row.count, 0);
+  const internal = captures.reduce((n, row) => n + row.internal, 0);
+  const sources = [...new Set(captures.map(row => row.source))];
+  if (!total) return null;
+  return <section>
+    <h3>本地采集 · {total} 条</h3>
+    <p>展开来源查看当天记录。切换到个人复盘或工作汇报可查看筛选后的候选。</p>
+    {internal > 0 && <small>其中 {internal} 条为智能拆分调用，已从复盘候选中过滤。</small>}
+    {sources.map(source => {
+      const days = captures.filter(row => row.source === source);
+      return <details className="workdesk-material" key={source}>
+        <summary>{captureLabels[source] ?? source} · {days.reduce((n, row) => n + row.count, 0)} 条</summary>
+        <div className="row">{days.map(row => <CollectedEvidenceButton key={row.day} day={row.day}
+          workspaceId={data.workspaceId} collector={source} label={row.day + ' · ' + row.count + ' 条'} />)}</div>
+      </details>;
+    })}
+  </section>;
+}
+
+function ReportOverview({ data }: { data: WorkdeskMaterialsPreview }) {
+  const rows = generationMaterialRows(data);
+  const auto = rows.filter(row => row.permission === 'auto_select').length;
+  return <section>
+    <h3>生成候选 · {rows.length} 项</h3>
+    <p>默认勾选 {auto} 项 · 待确认 {rows.length - auto} 项 · 授权排除 {data.excludedByPolicy ?? 0} 项</p>
+    <small>应用时长按天合并。待确认项需要在生成时手动勾选。</small>
+    {sourceOrder.map(source => {
+      const group = rows.filter(row => row.source === source);
+      if (!group.length) return null;
+      return <details className="workdesk-material" key={source}>
+        <summary>{groupLabels[source]} · {group.length} 项</summary>
+        {group.map(({ item, permission }) => <div className="workdesk-material" key={item.id}>
+          <small>{item.date} · {permission === 'auto_select' ? '默认勾选' : '待确认'}</small>
+          <div>{item.title}</div>
+          {item.description && <p>{item.description}</p>}
+        </div>)}
+      </details>;
+    })}
+  </section>;
+}
+
 export function WorkdeskMaterialsDialog(props: DialogProps) {
   const { day, scope, initialAudience, close, onGenerate, generationLabel, onOrganize, onChangePeriod, fixedQuarter } = props;
   const { openWorkdeskTodo, version, vault, storageMode } = useSpace();
@@ -231,14 +274,15 @@ export function WorkdeskMaterialsDialog(props: DialogProps) {
   useEffect(() => {
     let active = true;
     setExcluded([]);
-    ipc(api.workdesk.previewMaterials({ fromDate, toDate, audience, ...(generating ? { suggestions: true } : {}) }))
+    ipc(api.workdesk.previewMaterials({ fromDate, toDate, audience, ...(audience !== 'local' ? { suggestions: true } : {}) }))
       .then(data => { if (active) setResult({ key: requestKey, session, data }); })
       .catch(reason => { if (active) setResult(previous => ({ key: requestKey, session,
         data: previous?.session === session ? previous.data : undefined, error: failure(reason) })); });
     return () => { active = false; };
   }, [requestKey, session, fromDate, toDate, audience, generating]);
   const unblocked = (data?.blocked ?? []).filter(item => !excluded.includes(item.id));
-  const selected = (data?.items ?? []).filter(item => !excluded.includes(item.id));
+  const exportable = (data?.items ?? []).filter(item => !item.permission || item.permission === 'auto_select');
+  const selected = exportable.filter(item => !excluded.includes(item.id));
   const toggle = (id: string) => setExcluded(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
 
   async function output(format: 'copy' | 'md' | 'txt') {
@@ -313,9 +357,7 @@ export function WorkdeskMaterialsDialog(props: DialogProps) {
           </select></label>}
         </div>
         <small>{periodLabel(bounds)} · 本地预览，不调用 AI</small>
-        <p>{audience === 'work' ? '仅包含明确允许用于工作汇报的成果，不包含私聊原文、个人手写反思、跟进对象或附件。' :
-          '仅供本机查看，不会发送给 AI 或同步到飞书。要复制或导出，请切换为「可用于工作汇报」。'}</p>
-        <small>这里的勾选仅用于本地复制或导出；AI 生成有独立的素材确认步骤。</small>
+        <small>此处只做预览。生成时会重新核对工作区、素材内容和授权。</small>
       {error ? <div className="notice warn" role="alert">{error} <button type="button" onClick={reload}>重试</button></div> :
         !data ? <p role="status">正在读取 {periodLabel(bounds)} 的本地素材…</p> : <>
           {unblocked.length > 0 && <div className="notice warn" role="alert">
@@ -328,15 +370,20 @@ export function WorkdeskMaterialsDialog(props: DialogProps) {
               排除这些条目
             </button>
           </div>}
-          {!data.items.length && <p>本期暂无符合条件的素材。完成任务时「记成果」即可收录。</p>}
+          {audience === 'local' ? <CaptureOverview data={data} /> : <ReportOverview data={data} />}
+          {!!data.warnings?.length && <details><summary>来源与筛选说明</summary>
+            {data.warnings.map(message => <p key={message}>{message}</p>)}</details>}
+          {!data.items.length && !data.candidates?.length && !data.captures?.length &&
+            <p>本期暂无符合条件的素材。请检查采集日期、工作区和素材授权。</p>}
+          {audience === 'work' && exportable.length > 0 && <h3>可复制或导出的已授权成果</h3>}
           {(['outcome', 'completed', 'follow_up'] as const).map(kind => {
-            const rows = data.items.filter(item => item.kind === kind);
+            const rows = (audience === 'local' ? data.items : audience === 'work' ? exportable : []).filter(item => item.kind === kind);
             if (!rows.length) return null;
             return <div key={kind}>
               <h3>{labels[kind]} · {rows.length} 项</h3>
               {rows.map(item => <div key={item.id} className="workdesk-material">
-                <label>
-                  <input type="checkbox" disabled={working} checked={!excluded.includes(item.id)} onChange={() => toggle(item.id)} />
+                <label style={audience === 'local' ? { display: 'block' } : undefined}>
+                  {audience === 'work' && <input type="checkbox" disabled={working} checked={!excluded.includes(item.id)} onChange={() => toggle(item.id)} />}
                   <span><b>{item.title}</b>{item.date && <small> · {item.date}</small>}
                   {item.highlight && <small> · 亮点</small>}</span>
                 </label>

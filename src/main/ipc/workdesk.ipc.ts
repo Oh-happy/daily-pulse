@@ -165,7 +165,7 @@ export function registerWorkdeskIpcHandlers(deps: IpcDependencies, workdesk: Wor
     onChange({ kind: 'tasks' });
     return saved;
   });
-  register(IPC_CHANNELS.WORKDESK_LIST_TASK_META, (workspace) => repo.listTaskMeta(workspace));
+  register(IPC_CHANNELS.WORKDESK_LIST_TASK_META, (workspace) => repo.listTaskMeta(workspace, { visibleSourcesOnly: true }));
   register(IPC_CHANNELS.WORKDESK_UPDATE_TASK, async (_workspace, canWriteTasks, input, scope) => {
     assertCanWriteTasks(canWriteTasks);
     const request = validateWorkdeskTaskUpdate(input);

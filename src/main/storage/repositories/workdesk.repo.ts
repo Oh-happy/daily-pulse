@@ -248,12 +248,16 @@ export class WorkdeskRepository {
     return row ? taskMeta(row) : null;
   }
 
-  listTaskMeta(workspace: string): WorkdeskTaskMeta[] {
-    return this.db.all<MetaRow>(
-      `SELECT m.* FROM workdesk_task_meta m WHERE m.workspace_id = ? AND NOT EXISTS
+  listTaskMeta(workspace: string, { visibleSourcesOnly = false } = {}): WorkdeskTaskMeta[] {
+    // Keep the stored link intact so restoring the record restores navigation.
+    return this.db.all<MetaRow & { visible_source_id: string | null }>(
+      `SELECT m.*, r.id AS visible_source_id FROM workdesk_task_meta m
+       LEFT JOIN workdesk_records r ON r.workspace_id = m.workspace_id AND r.id = m.source_record_id
+         AND r.state <> 'trash' AND (r.expires_at IS NULL OR r.expires_at > ?)
+       WHERE m.workspace_id = ? AND NOT EXISTS
        (SELECT 1 FROM workdesk_task_trash t WHERE t.workspace_id = m.workspace_id AND t.plan_id = m.plan_id)`,
-      [workspace]
-    ).map(taskMeta);
+      [this.now().toISOString(), workspace]
+    ).map(row => taskMeta(visibleSourcesOnly ? { ...row, source_record_id: row.visible_source_id } : row));
   }
 
   listPrivateTaskIds(workspace?: string): string[] {

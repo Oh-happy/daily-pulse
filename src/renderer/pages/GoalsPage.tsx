@@ -376,6 +376,7 @@ function GoalCard({
     <section
       className={`goal-card${highlighted ? ' goal-card-highlight' : ''}`}
       data-status={goal.status}
+      data-horizon={goal.horizon}
       data-goal-id={goal.id}
     >
       <div className="goal-card-head">
@@ -1094,10 +1095,17 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
       )}
 
       {linked.error && <div className="notice warn" role="alert">无法读取关联待办。{linked.error}</div>}
-      <div className="metrics">
-        <section>
+      <div className="metrics growth-metrics goals-metrics">
+        <section
+          data-morandi="sage"
+          className="growth-metric-clickable"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFilter('all')}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilter('all'); } }}
+        >
           <div className="row">
-            <Target />
+            <span className="growth-metric-icon"><Target /></span>
             总目标数
           </div>
           <strong>{summary.total}</strong>
@@ -1106,25 +1114,39 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
             {summary.byHorizon.monthly}
           </small>
         </section>
-        <section>
+        <section
+          data-morandi="lavender"
+          className="growth-metric-clickable"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFilter('all')}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilter('all'); } }}
+        >
           <div className="row">
-            <PlayCircle />
+            <span className="growth-metric-icon"><PlayCircle /></span>
             进行中
           </div>
           <strong>{summary.active}</strong>
           <small>已暂停 {summary.paused} 项</small>
         </section>
-        <section>
+        <section
+          data-morandi="blue"
+          className="growth-metric-clickable"
+          role="button"
+          tabIndex={0}
+          onClick={() => setFilter('completed')}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFilter('completed'); } }}
+        >
           <div className="row">
-            <CheckCircle2 />
+            <span className="growth-metric-icon"><CheckCircle2 /></span>
             已达成
           </div>
           <strong>{summary.completed}</strong>
           <small>达成率 {completionRate}%</small>
         </section>
-        <section>
+        <section data-morandi="sand">
           <div className="row">
-            <Sparkles />
+            <span className="growth-metric-icon"><Sparkles /></span>
             关联待办完成率
           </div>
           <strong>{summary.avgProgress === undefined ? (linked.ready ? '尚未拆解' : '暂不可用') : summary.avgProgress + '%'}</strong>
@@ -1138,6 +1160,7 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
           <button
             type="button"
             key={key}
+            data-filter={key}
             aria-pressed={filter === key}
             onClick={() => {
               if (planDraft && !filterGoalList(goals, key).some(goal => goal.id === planDraft.goalId)) {
@@ -1158,6 +1181,7 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
         </section>
       ) : visibleGoals.length === 0 ? (
         <section className="goal-empty">
+          <span className="goal-empty-icon"><Target /></span>
           <h2>{goals.length === 0 ? '还没有设定长期目标' : '当前筛选下没有目标'}</h2>
           <small>
             {goals.length === 0

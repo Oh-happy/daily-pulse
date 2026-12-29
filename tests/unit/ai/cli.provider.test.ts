@@ -404,6 +404,9 @@ it('discovers only Claude-visible Magpie models through the read-only command an
   expect(calls[3]).toMatchObject({command:'claude',args:['-p','--output-format','text','--model','my-claude/glm-5.4','--effort','high']});
   await expect(provider.generate({systemPrompt:'sys',userPrompt:'mock'}, {tool:'claude',model:'my-claude/glm-5.4',reasoningEffort:'medium',timeoutMs:5000})).rejects.toThrow(/推理强度/);
   expect(calls).toHaveLength(5); // Invalid model level only reads catalog, no model request.
+  await provider.generate({systemPrompt:'sys',userPrompt:'mock',captureSplit:true,maxTokens:1400},
+    {tool:'claude',model:'my-claude/glm-5.4',reasoningEffort:'high',timeoutMs:5000});
+  expect(calls[6].args).toEqual(expect.arrayContaining(['--effort','low','--tools','','--no-session-persistence','--strict-mcp-config']));
 
 });
 

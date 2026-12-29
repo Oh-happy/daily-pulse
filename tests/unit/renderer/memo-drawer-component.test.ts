@@ -170,12 +170,12 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
     const editor = view.root.findByType('textarea');
     act(() => editor.props.onChange({ target: { value: content } }));
     expect(modal()).toBeUndefined();
-    await click('查看并选择');
+    await click('发现 ');
     expect(portal).toHaveBeenCalledWith(expect.anything(), document.body);
     act(() => keys.forEach(fn => fn({ key: 'Escape', preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn() })));
     expect(modal()).toBeUndefined();
     expect(view.root.findByProps({ className: 'shade memo-shade' }).props['data-state']).toBe('open');
-    await click('查看并选择');
+    await click('发现 ');
     const second = buttons('加入待办')[1].props.onClick;
     await act(async () => { second(); second(); });
     expect(modal().findByProps({ role: 'alert' }).children.join('')).toContain('网络异常');
@@ -200,7 +200,13 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
       localId: 'row-1', title: 'AI 摘要', selected: true, kind: 'task', timezone: 'Asia/Shanghai', dueDate: '', dueTime: ''
     }] });
     act(() => editor.props.onChange({ target: { value: content } }));
+    splitCapture.mockResolvedValueOnce({ mode: 'local', rows: [] });
+    await click('发现 ');
     await click('智能拆分');
+    expect(modal().findAllByType('fieldset')).toHaveLength(2);
+    expect(JSON.stringify(view.toJSON())).toContain('✓ 本地拆分完成');
+    await click('使用 AI 重新拆分');
+    expect(splitCapture).toHaveBeenLastCalledWith(content, expect.any(String), true);
     expect(modal().findByProps({ value: 'AI 摘要' })).toBeTruthy();
     await click('查看本地结果');
     expect(modal().findAllByType('fieldset')).toHaveLength(2);
@@ -211,7 +217,7 @@ it('portals review above the drawer, handles Esc and retries independent rows ag
     expect(acceptCandidate).toHaveBeenCalledTimes(3);
 
     act(() => editor.props.onChange({ target: { value: '周会\n提交报告' } }));
-    await click('查看并选择');
+    await click('发现 ');
     await click('加入会议');
     expect(modal().findByProps({ role: 'alert' }).children.join('')).toContain('结束时间');
     expect(capture).toHaveBeenCalledTimes(2);
@@ -255,14 +261,21 @@ it.each(['Escape', '关闭'])('keeps QuickNoteModal open after %s during AI spli
     view.root.findAllByType('button').find(node => node.children.join('').includes(label))!.props.onClick();
   });
   let resolve!: (value: unknown) => void;
-  splitCapture.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+
   capture.mockClear();
   acceptCandidate.mockClear();
   try {
     await act(async () => { view = create(React.createElement(QuickNoteModal)); });
     const editor = view.root.findByType('textarea');
     act(() => editor.props.onChange({ target: { value: '提交报告\n整理资料' } }));
-    await click('查看并选择');
+    await click('发现 ');
+    let late!: (value: unknown) => void;
+    splitCapture.mockReset().mockReturnValueOnce(new Promise(done => { late = done; }))
+      .mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await click('智能拆分');
+    await click('使用本地结果');
+    await act(async () => late({ mode: 'ai', rows: [] }));
+    expect(modal().findAllByType('fieldset')).toHaveLength(2);
     await click('智能拆分');
     expect(modal()).toBeTruthy();
     expect(bubbleKeys.size).toBe(1);
@@ -281,7 +294,7 @@ it.each(['Escape', '关闭'])('keeps QuickNoteModal open after %s during AI spli
       localId, title: 'AI ' + localId, selected: true, kind: 'task', timezone: 'Asia/Shanghai', dueDate: '', dueTime: ''
     })) }));
     expect(modal()).toBeUndefined();
-    await click('查看并选择');
+    await click('AI 已拆分');
     expect(modal().findByProps({ value: 'AI row-1' })).toBeTruthy();
     for (const linkedCandidateIds of [undefined, ['first'], ['first', 'second', 'extra'], ['first', 'first']]) {
       capture.mockResolvedValueOnce({ id: 'source', linkedCandidateIds });
@@ -293,7 +306,7 @@ it.each(['Escape', '关闭'])('keeps QuickNoteModal open after %s during AI spli
       await click('完成（其余');
       capture.mockClear();
       act(() => editor.props.onChange({ target: { value: '提交报告\n整理资料' } }));
-      await click('查看并选择');
+      await click('发现 ');
     }
     capture.mockResolvedValue({ id: 'source', linkedCandidateIds: ['second', 'first'] });
     const [a, b] = candidates;

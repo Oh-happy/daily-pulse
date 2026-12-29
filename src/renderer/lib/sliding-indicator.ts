@@ -1,4 +1,5 @@
-const SELECTOR = '.editorial-seg, .tabs';
+const SEG_SELECTOR = '.editorial-seg, .tabs, .memo-category';
+const SIDEBAR_NAV_SELECTOR = 'aside > nav';
 
 function isWrappedTabs(container: HTMLElement): boolean {
   if (!container.classList.contains('tabs')) return false;
@@ -10,8 +11,8 @@ function isWrappedTabs(container: HTMLElement): boolean {
   return buttons.some((btn) => Math.abs(btn.offsetTop - firstTop) > 4);
 }
 
-function removeIndicator(container: HTMLElement) {
-  const existing = container.querySelector<HTMLElement>(':scope > .seg-indicator');
+function removeIndicator(container: HTMLElement, cls = 'seg-indicator') {
+  const existing = container.querySelector<HTMLElement>(`:scope > .${cls}`);
   if (existing) existing.remove();
   delete container.dataset.hasIndicator;
   delete container.dataset.indicatorReady;
@@ -42,6 +43,8 @@ function syncContainer(container: HTMLElement) {
   const width = active.offsetWidth;
   indicator.style.transform = `translateX(${left}px)`;
   indicator.style.width = `${width}px`;
+  if (active.dataset.category) indicator.dataset.category = active.dataset.category;
+  else delete indicator.dataset.category;
   container.dataset.hasIndicator = 'true';
 
   if (isNew) {
@@ -53,60 +56,120 @@ function syncContainer(container: HTMLElement) {
   }
 }
 
+function syncSidebarNav(nav: HTMLElement) {
+  if (!nav.isConnected || nav.offsetParent === null) return;
+  const active = nav.querySelector<HTMLButtonElement>("button[aria-current='true']");
+  if (!active || active.offsetHeight === 0) {
+    removeIndicator(nav, 'nav-rail-indicator');
+    return;
+  }
+
+  const navRect = nav.getBoundingClientRect();
+  const btnRect = active.getBoundingClientRect();
+  if (navRect.height === 0 || btnRect.height === 0) return;
+
+  let indicator = nav.querySelector<HTMLElement>(':scope > .nav-rail-indicator');
+  const isNew = !indicator;
+  if (!indicator) {
+    indicator = document.createElement('span');
+    indicator.className = 'nav-rail-indicator';
+    indicator.setAttribute('aria-hidden', 'true');
+    nav.append(indicator);
+  }
+
+  const insetY = Math.min(8, Math.floor(btnRect.height * 0.24));
+  const top = Math.round(btnRect.top - navRect.top + insetY);
+  const height = Math.max(14, Math.round(btnRect.height - insetY * 2));
+  indicator.style.transform = `translateY(${top}px)`;
+  indicator.style.height = `${height}px`;
+  nav.dataset.hasIndicator = 'true';
+
+  if (isNew) {
+    requestAnimationFrame(() => {
+      if (nav.isConnected && nav.dataset.hasIndicator === 'true') {
+        nav.dataset.indicatorReady = 'true';
+      }
+    });
+  }
+}
+
 /**
- * Enhances all `.editorial-seg` segmented controls and single-row `.tabs` bars
- * with a GPU-composited sliding indicator (`transform: translateX`).
+ * Enhances all `.editorial-seg` segmented controls, single-row `.tabs` bars,
+ * and the desktop sidebar `aside > nav` with GPU-composited sliding indicators.
  * Gracefully degrades when SSR or `prefers-reduced-motion: reduce` is active.
  */
 export function initSlidingIndicators(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
 
   const observed = new Set<HTMLElement>();
+  const scrollBound = new Set<HTMLElement>();
   let frame = 0;
 
   const resizeObserver =
     typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver((entries) => {
           for (const entry of entries) {
-            if (entry.target instanceof HTMLElement) {
-              syncContainer(entry.target);
-            }
+            if (!(entry.target instanceof HTMLElement)) continue;
+            if (entry.target.matches(SIDEBAR_NAV_SELECTOR)) syncSidebarNav(entry.target);
+            else syncContainer(entry.target);
           }
         })
       : null;
 
+  const onNavScroll = () => scheduleSync();
+
   const syncAll = () => {
     frame = 0;
-    const current = new Set(Array.from(document.querySelectorAll<HTMLElement>(SELECTOR)));
+    const segs = Array.from(document.querySelectorAll<HTMLElement>(SEG_SELECTOR));
+    const navs = Array.from(document.querySelectorAll<HTMLElement>(SIDEBAR_NAV_SELECTOR));
+    const current = new Set([...segs, ...navs]);
+
     for (const el of observed) {
       if (!current.has(el)) {
         resizeObserver?.unobserve(el);
         observed.delete(el);
       }
     }
-    for (const el of current) {
+    for (const el of segs) {
       if (!observed.has(el)) {
         observed.add(el);
         resizeObserver?.observe(el);
       }
       syncContainer(el);
     }
+    for (const nav of navs) {
+      if (!observed.has(nav)) {
+        observed.add(nav);
+        resizeObserver?.observe(nav);
+      }
+      const scroller = nav.querySelector<HTMLElement>('.nav-groups');
+      if (scroller && !scrollBound.has(scroller)) {
+        scrollBound.add(scroller);
+        scroller.addEventListener('scroll', onNavScroll, { passive: true });
+      }
+      syncSidebarNav(nav);
+    }
   };
 
-  const scheduleSync = () => {
+  function scheduleSync() {
     if (frame) return;
     frame = requestAnimationFrame(syncAll);
-  };
+  }
 
   const mutationObserver = new MutationObserver((records) => {
     for (const record of records) {
-      if (
-        record.type === 'attributes' &&
-        record.target instanceof HTMLElement &&
-        record.target.parentElement?.matches(SELECTOR)
-      ) {
-        syncContainer(record.target.parentElement);
-        continue;
+      if (record.type === 'attributes' && record.target instanceof HTMLElement) {
+        if (record.attributeName === 'aria-pressed' && record.target.parentElement?.matches(SEG_SELECTOR)) {
+          syncContainer(record.target.parentElement);
+          continue;
+        }
+        if (record.attributeName === 'aria-current') {
+          const nav = record.target.closest<HTMLElement>(SIDEBAR_NAV_SELECTOR);
+          if (nav) {
+            syncSidebarNav(nav);
+            continue;
+          }
+        }
       }
       if (record.type === 'childList') {
         scheduleSync();
@@ -119,7 +182,7 @@ export function initSlidingIndicators(): () => void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['aria-pressed']
+    attributeFilter: ['aria-pressed', 'aria-current']
   });
 
   window.addEventListener('resize', scheduleSync, { passive: true });
@@ -130,6 +193,8 @@ export function initSlidingIndicators(): () => void {
     mutationObserver.disconnect();
     resizeObserver?.disconnect();
     observed.clear();
+    for (const scroller of scrollBound) scroller.removeEventListener('scroll', onNavScroll);
+    scrollBound.clear();
     window.removeEventListener('resize', scheduleSync);
   };
 }

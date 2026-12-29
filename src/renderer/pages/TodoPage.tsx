@@ -1,6 +1,6 @@
 import { holidayOn, holidaySummary } from '@shared/china-holidays';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Trash2, CalendarClock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Trash2, CalendarClock, Ellipsis, SlidersHorizontal, ChevronDown, Plus } from 'lucide-react';
 import { MarkdownDualEditor } from '../components/Markdown';
 import { Action, api, ipc, notify, useRead, useSpace, useTick } from '../components/ui';
 import { WorkdeskInbox } from '../components/WorkdeskInbox';
@@ -43,6 +43,33 @@ type TodoDraft = { month?: string; date?: string; filter?: WorkdeskTodoFilter; g
 const viewByWorkspace = new Map<string, TodoView>();
 const draftByWorkspace = new Map<string, TodoDraft>();
 const scrollByWorkspace = new Map<string, Map<TodoView, number>>();
+
+function TodoMenu({ label, trigger, children, primary }: {
+  label: string; trigger: ReactNode; children: ReactNode; primary?: boolean;
+}) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  return <details ref={ref} className="todo-menu" onToggle={e => {
+    const el = e.currentTarget;
+    if (!el.open) return;
+    document.querySelectorAll<HTMLDetailsElement>('.todo-menu[open]').forEach(other => {
+      if (other !== el) other.open = false;
+    });
+    el.querySelector('summary')?.focus();
+    el.dataset.align = el.getBoundingClientRect().right < 215 ? 'left' : 'right';
+  }} onBlur={e => {
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+  }} onKeyDown={e => {
+    if (e.key === 'Escape') {
+      e.currentTarget.open = false;
+      e.currentTarget.querySelector('summary')?.focus();
+    }
+  }}>
+    <summary aria-label={label} title={label} data-primary={primary}>{trigger}</summary>
+    <div className="todo-menu-panel" onClick={e => {
+      if ((e.target as HTMLElement).closest('button') && ref.current) ref.current.open = false;
+    }}>{children}</div>
+  </details>;
+}
 
 function TodoRow({ view, text, save, canWrite, disabled, focused, change, onDetails, onTrash, onOutcome, onOpenSource, planTag }: {
   view: WorkdeskTaskView; text: string; save: Save; canWrite: boolean; disabled: boolean;
@@ -131,6 +158,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
   const [kind, setKind] = useState<WorkdeskKindFilter>(meetingOnly || target?.eventId ? 'event' : target?.kind ?? 'all');
   const [allTimed, setAllTimed] = useState(cached?.timed ?? false);
   const timed = kind === 'timed' || (kind === 'all' && canWrite && allTimed);
+  const [expanded, setExpanded] = useState(false);
   const titleInput = useRef<HTMLInputElement>(null);
   const [dueTime, setDueTime] = useState(cached?.dueTime ?? '');
   const [sourceCandidate, setSourceCandidate] = useState<WorkdeskCandidate>();
@@ -182,6 +210,8 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
     || filter === 'later' && event.state === 'scheduled' && Date.parse(event.startAt) >= tick + 7*86400000
   ).sort((a,b) => Number(a.state === 'cancelled') - Number(b.state === 'cancelled') || a.startAt.localeCompare(b.startAt)); }
   const visibleEvents = eventsFor(filter);
+  const todayTasks = filter === 'today' ? typedViews.filter(row => row.task.dueDate === day) : [];
+  const doneToday = todayTasks.filter(row => row.task.done).length;
   const focusedIndex = visible.find(({ task }) => focusing?.planId
     ? task.planId === focusing.planId : focusing?.index === task.index)?.task.index;
   useEffect(() => {
@@ -220,6 +250,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
       await perform(async () => {
         await request('derive:' + JSON.stringify(input), requestId => ipc(api.workdesk.deriveTask({ ...input, requestId })));
         setTitle('');
+        setExpanded(false);
         setDueTime('');
 
         refresh();
@@ -231,6 +262,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
       if (next === text) return notify('未添加，请检查原文中的代码围栏和标题');
       if (await save(next)) {
         setTitle('');
+        setExpanded(false);
         if (filterWorkdeskTaskViews(workdeskTaskViews(tasks(next), meta, day, tick), filter, date).length === visible.length) setFilter('all');
       }
     }
@@ -357,6 +389,14 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
     });
   }
   const disabled = locked || busy;
+  const common = new Set(['all','pending','today','upcoming','overdue']);
+  const available = kind === 'event' ? filters.filter(([v]) => ['all','today','upcoming','later'].includes(v)) : filters;
+  function filterButton([value, label]: typeof filters[number]) {
+    const count = filterWorkdeskTaskViews(typedViews, value).length + eventsFor(value).length;
+    return <button type="button" key={value} aria-pressed={value === filter}
+      data-overdue={value === 'overdue' && count > 0}
+      onClick={() => { setFilter(value); setFocusing(undefined); }}>{label} <b>{count}</b></button>;
+  }
   function renderRow(view: WorkdeskTaskView) {
     const { task, meta: rowMeta } = view;
     return <TodoRow key={task.planId ?? task.index} view={view} text={text} save={save} canWrite={canWrite} disabled={disabled}
@@ -369,22 +409,12 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
   }
   return (
     <div className="stack" data-dirty={!!title.trim()} ref={root}>
-      <div role="group" aria-label="事项类型" className="row workdesk-kind-filters">
-        {(meetingOnly ? ['event'] as const : ['all','task','timed','event'] as const).map(value => <button key={value} type="button" aria-pressed={kind === value}
-          onClick={() => { setKind(value); setFilter('all'); setFocusing(undefined); }}
-          data-kind={value}>{value === 'all' ? '全部事项' : itemKinds[value]}</button>)}
-      </div>
       <div className="row todo-filters">
-        {(kind === 'event' ? filters.filter(([value]) => ['all','today','upcoming','later'].includes(value)) : filters).map(([value, label]) => (
-          <button
-            type="button"
-            key={value}
-            aria-pressed={value === filter}
-            onClick={() => { setFilter(value); setFocusing(undefined); }}
-          >
-            {label} <b>{filterWorkdeskTaskViews(typedViews, value).length + eventsFor(value).length}</b>
-          </button>
-        ))}
+        {available.filter(([value]) => common.has(value) || value === filter).map(filterButton)}
+        <TodoMenu label="更多筛选" trigger={<><SlidersHorizontal />更多筛选</>}>
+          {available.filter(([value]) => !common.has(value)).map(filterButton)}
+          <button type="button" onClick={() => { setKind(meetingOnly ? 'event' : 'all'); setFilter('all'); setFocusing(undefined); }}>重置筛选</button>
+        </TodoMenu>
         {filter === 'date' && (
           <>
             <b>
@@ -399,7 +429,7 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
       <div className="todo-layout">
         <section>
           <div className="row">
-            <h2 className="grow">{month}</h2>
+            <h2 className="grow">{month}{kind !== 'all' && <small> · {itemKinds[kind]}</small>}</h2>
             <button type="button" aria-label="上月" onClick={() => setMonth(shiftMonth(month, -1))}>
               <ChevronLeft />
             </button>
@@ -465,23 +495,80 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
           </div>
         </section>
         <section>
-          <h2>事项清单 · {visible.length + visibleEvents.length}</h2>
-          <div className="kind-create" role="group" aria-label="新增事项">
-            {(['task','timed','event'] as const).map(k => (kind === 'all' || kind === k) &&
-              <button type="button" key={k} data-kind={k}
-                disabled={disabled || (k === 'event' ? events === undefined : k === 'timed' && !canWrite)}
-                aria-pressed={k === 'event' ? undefined : timed === (k === 'timed')}
-                onClick={() => {
-                  if (k === 'event') return setMeeting({date: date || day});
-                  if (kind === 'all') setAllTimed(k === 'timed');
-                  titleInput.current?.focus();
-                }}>＋ {itemKinds[k]}</button>)}
+          <div className="row todo-list-heading">
+            <h2 className="grow">事项清单 · {visible.length + visibleEvents.length}</h2>
+            <TodoMenu primary label="新建事项" trigger={<><Plus />新建<ChevronDown /></>}>
+              {(['task','timed','event'] as const).map(k => (!meetingOnly || k === 'event') &&
+                <button type="button" key={k} disabled={disabled || (k === 'event' ? events === undefined : k === 'timed' && !canWrite)}
+                  onClick={() => {
+                    if (k === 'event') return setMeeting({ date: date || day });
+                    if (kind !== 'all' && kind !== k) setKind(k);
+                    setAllTimed(k === 'timed');
+                    setExpanded(true);
+                    requestAnimationFrame(() => titleInput.current?.focus());
+                  }}>新建{itemKinds[k]}</button>)}
+            </TodoMenu>
+            {kind !== 'event' && <TodoMenu label="批量操作" trigger={<Ellipsis />}>
+            <button
+              type="button"
+              disabled={disabled || !visible.some(({ task }) => !task.done)}
+              onClick={() => void batch(true).catch(() => {})}
+            >
+              待办全部标为完成
+            </button>
+            <button
+              type="button"
+              disabled={disabled || !visible.some(({ task }) => task.done)}
+              onClick={() => void batch(false).catch(() => {})}
+            >
+              待办全部取消勾选
+            </button>
+            </TodoMenu>}
           </div>
+          <div role="group" aria-label="事项类型" className="row workdesk-kind-filters">
+        {(meetingOnly ? ['event'] as const : ['all','task','timed','event'] as const).map(value => <button key={value} type="button" aria-pressed={kind === value}
+          onClick={() => {
+            setKind(value);
+            if (value === 'event' && !['all','date','today','upcoming','later'].includes(filter)) setFilter('all');
+            setFocusing(undefined);
+          }}
+          data-kind={value}>{value === 'all' ? '全部' : itemKinds[value]}</button>)}
+      </div>
           {(kind === 'all' || kind === 'event') && events === undefined && <small>会议数据尚未读取，不能确认会议列表。</small>}
           {!canWrite && (kind === 'all' || kind === 'timed') && <small>当前存储模式不支持新增限时待办。</small>}
           {kind !== 'event' && <>
           {(canWrite || !timed) && <>
+          <div className="todo-quick" onFocus={() => setExpanded(true)}
+            onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setExpanded(false); }}>
           <div className="row">
+            <input
+              className="grow"
+              ref={titleInput}
+              aria-label="新待办名称"
+              onClick={() => setExpanded(true)}
+              placeholder={timed ? '添加限时待办' : '添加普通待办'}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add().catch(() => {});
+              }}
+            />
+            {!expanded && !title && !timed && due && <small>{due === day ? '今天' : due}</small>}
+            <button
+              type="button"
+              className="primary"
+              disabled={!title.trim() || disabled || (canWrite && timed && (!due || !dueTime))}
+              onClick={() => void add().catch(() => {})}
+            >
+              新增
+            </button>
+          </div>
+          {(expanded || !!title || timed) && <>
+          <div className="row">
+            {kind === 'all' && canWrite && <select aria-label="新待办类型" value={timed ? 'timed' : 'task'}
+              onChange={e => setAllTimed(e.target.value === 'timed')}>
+              <option value="task">普通待办</option><option value="timed">限时待办</option>
+            </select>}
             <select
               aria-label="分组"
               value={selectedGroup}
@@ -499,44 +586,14 @@ function TodoBoard({ text, save, sha, locked, initialDate, focusIndex, focusToke
             />
             {canWrite && timed && <input type="time" step={1} aria-label="新待办截止时间" required value={dueTime} disabled={!due} onChange={e => setDueTime(e.target.value)} />}
           </div>
-          <div className="row">
-            <input
-              className="grow"
-              ref={titleInput}
-              placeholder={timed ? '添加限时待办' : '添加普通待办'}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add().catch(() => {});
-              }}
-            />
-            <button
-              type="button"
-              className="primary"
-              disabled={!title.trim() || disabled || (canWrite && timed && (!due || !dueTime))}
-              onClick={() => void add().catch(() => {})}
-            >
-              新增
-            </button>
+          </>}
           </div>
           </>}
-          <div className="row">
-            <button
-              type="button"
-              disabled={disabled || !visible.some(({ task }) => !task.done)}
-              onClick={() => void batch(true).catch(() => {})}
-            >
-              待办全部标为完成
-            </button>
-            <button
-              type="button"
-              disabled={disabled || !visible.some(({ task }) => task.done)}
-              onClick={() => void batch(false).catch(() => {})}
-            >
-              待办全部取消勾选
-            </button>
-          </div>
           </>}
+          {todayTasks.length > 0 && <div className="row todo-progress">
+            今日到期待办 <progress aria-label="今日到期待办完成进度" value={doneToday} max={todayTasks.length} />
+            {doneToday} / {todayTasks.length}
+          </div>}
           {error && <div className="notice warn row" role="alert">
             <span className="grow">{error}</span><button type="button" onClick={() => { setError(''); refresh(); }}>刷新任务</button>
           </div>}
@@ -680,6 +737,16 @@ export default function TodoPage({ initialDate, focusIndex, focusToken, target, 
   const canWrite = status?.canWriteTasks === true;
   const todoTarget = derived?.target ?? target;
   const todoFocusToken = derived?.token ?? focusToken;
+  const [roadmapMenu, setRoadmapMenu] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    function closeMenus(e: PointerEvent) {
+      document.querySelectorAll<HTMLDetailsElement>('.todo-menu[open]').forEach(menu => {
+        if (!menu.contains(e.target as Node)) menu.open = false;
+      });
+    }
+    document.addEventListener('pointerdown', closeMenus);
+    return () => document.removeEventListener('pointerdown', closeMenus);
+  }, []);
   const nav = [
     ['inbox', '收集箱' + (inboxCount?.length ? ' · ' + inboxCount.length + (inboxCount.length === 100 ? '+' : '') : '')],
     ['tasks', '待办与跟进'],
@@ -690,12 +757,13 @@ export default function TodoPage({ initialDate, focusIndex, focusToken, target, 
   // Keep the task editor mounted while switching tabs, including unfinished add/rename drafts.
   return <div className="stack">
     <div className="workdesk-todo-nav">
-      <div className="tabs" role="group" aria-label="待办事项视图">
+      <h1>待办事项</h1>
+      <div className="editorial-seg" role="group" aria-label="待办事项视图">
         {nav.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => selectView(id)}>{label}</button>)}
       </div>
-      <details><summary>更多</summary><button type="button" aria-pressed={view === 'trash'} onClick={event => {
+      <TodoMenu label="更多操作" trigger={<Ellipsis />}><div ref={setRoadmapMenu} /><button type="button" aria-pressed={view === 'trash'} onClick={event => {
         event.currentTarget.closest('details')?.removeAttribute('open'); selectView('trash');
-      }}>回收站</button></details>
+      }}>回收站</button></TodoMenu>
     </div>
     <div className="workdesk-tab-panel" hidden={view !== 'tasks'}>
       {(remoteTasks || !vault.exists) ? <>{remoteTasks ?? <section>
@@ -706,7 +774,7 @@ export default function TodoPage({ initialDate, focusIndex, focusToken, target, 
         target={todoTarget} workspace={key + ':meetings'} canWrite={false} meta={[]} events={events} onOpenSource={openSource} meetingOnly />
       </> : <>
         {status && !canWrite && <p className="notice">当前知识库使用同步或远端存储，保留现有待办管理；本地跟进、回收、成果与计划关联暂不可用。</p>}
-        <MarkdownDualEditor kind="roadmap" confirmedTasksOnly renderTasks={(text, save, locked, sha) => (
+        <MarkdownDualEditor kind="roadmap" roadmapMenu={roadmapMenu} confirmedTasksOnly renderTasks={(text, save, locked, sha) => (
           <TodoBoard text={text} save={save} locked={locked || !status} sha={sha} initialDate={initialDate} focusIndex={focusIndex}
             focusToken={todoFocusToken} target={todoTarget} workspace={key} canWrite={canWrite} meta={meta} events={events} onOpenSource={openSource} />
         )} />

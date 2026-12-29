@@ -300,6 +300,18 @@ describe('Workdesk IPC boundary', () => {
       await expect(invoke(IPC_CHANNELS.WORKDESK_GET_RECORD, saved.data.id)).resolves.toMatchObject({
         ok: true, data: { state: 'archived', linkedPlanIds: [task.data.planId] }
       });
+      const expectSource = (sourceRecordId: string | null) =>
+        expect(invoke(IPC_CHANNELS.WORKDESK_LIST_TASK_META)).resolves.toMatchObject({
+          ok: true, data: [{ planId: task.data.planId, sourceRecordId }]
+        });
+      await expectSource(saved.data.id);
+      const ref = { id: saved.data.id, revision: saved.data.revision + 1 };
+      await expect(invoke(IPC_CHANNELS.WORKDESK_TRASH_RECORD, ref)).resolves.toMatchObject({ ok: true });
+      await expectSource(null);
+      await expect(invoke(IPC_CHANNELS.WORKDESK_RESTORE_TRASH, {
+        kind: 'record', id: ref.id, revision: ref.revision + 1
+      })).resolves.toMatchObject({ ok: true });
+      await expectSource(saved.data.id);
       const markdown = fs.readFileSync(path.join(vault, 'Plans', 'roadmap.md'), 'utf8');
       expect(markdown.match(/已确认标题/g)).toHaveLength(1);
       expect(markdown).toContain(task.data.planId);

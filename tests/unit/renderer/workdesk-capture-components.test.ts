@@ -63,3 +63,14 @@ it('gives the inbox a distinct loading/list view and all records a source filter
   expect(all).toContain('全部记录');
   expect(all).toContain('来源');
 });
+
+it('keeps source archiving exclusive to inbox conversion', () => {
+  const render = (direct: boolean) => renderToStaticMarkup(React.createElement(WorkdeskDeriveForm, {
+    direct, content: '明天确认名单', capturedAt: '2026-12-28T09:00:00Z',
+    fields: { ...emptyDeriveFields, title: '明天确认名单' },
+    setFields: vi.fn(), submit: vi.fn(), cancel: vi.fn(), busy: false
+  }));
+  expect(render(true)).toContain('>创建待办<');
+  expect(render(true)).not.toMatch(/原文|归档|收集箱/);
+  expect(render(false)).toContain('创建待办并归档原文');
+});

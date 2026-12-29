@@ -1,8 +1,9 @@
 import { WorkdeskMaterialsDialog } from './WorkdeskMaterials';
+import { AiGenerateConfirmDialog, type AiGenerateConfirmInfo } from './ConfirmDialog';
 import { ProgressRing, RadarScan } from './LoadingIndicators';
 import { weekStart } from '@shared/iso-week';
 import type { WorkdeskGenerationConsent } from '@shared/workdesk-consent';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -130,8 +131,16 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
   const [now, setNow] = useState(Date.now);
   const [materialMode, setMaterialMode] = useState<GenerationMode | null>(null);
   const [pairWorkConsent, setPairWorkConsent] = useState<WorkdeskGenerationConsent | null>(null);
+  const [confirmInfo, setConfirmInfo] = useState<AiGenerateConfirmInfo | null>(null);
+  const confirmResolver = useRef<((ok: boolean) => void) | null>(null);
   const policyAvailable = !!api.workdesk?.getMaterialPolicy;
   const closeMaterials = () => { setMaterialMode(null); setPairWorkConsent(null); };
+  const resolveConfirm = (ok: boolean) => {
+    setConfirmInfo(null);
+    const fn = confirmResolver.current;
+    confirmResolver.current = null;
+    fn?.(ok);
+  };
   const pairPhase = entry.pairPhase;
   const retryMode = entry.reportMode;
   const busy = running || Boolean(pairPhase);
@@ -198,12 +207,24 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
         : config?.fallback?.providerModelOverride;
     const backupName = backupProfile?.name ?? (config?.fallback?.mode === 'magpie_model' ? 'Magpie'
       : config?.fallback?.provider ? providers[config.fallback.provider] : '已配置的备用引擎');
-    const failover = config?.fallback?.enabled ? '\n可能的备用引擎：' + backupName + ' / ' + (backupModel || '备用引擎默认模型') : '';
     const count = (c?: WorkdeskGenerationConsent) => (c?.ids.length ?? 0) + Number(!!c?.supplement);
-    const scope = mode === 'both'
-      ? `工作版 ${count(work)} 项，个人版 ${count(personal)} 项；两次独立调用。`
-      : `${mode === 'work_report' ? '工作汇报' : '个人复盘'} ${count(work ?? personal)} 项。`;
-    return window.confirm(`确认生成 · ${period}\nAI 引擎：${target}\n模型：${model || '引擎默认模型'}\n${scope}\n仅发送已确认的对应素材，实际 Token 取决于模板、上下文及模型。工作汇报仅保存在本地。${failover}\n继续？`);
+    return new Promise<boolean>((resolve) => {
+      confirmResolver.current = resolve;
+      setConfirmInfo({
+        mode,
+        period,
+        isRegenerate: label.includes('重新'),
+        engineName: target,
+        rawModel: model || '',
+        fallbackEnabled: Boolean(config?.fallback?.enabled),
+        fallbackEngineName: backupName,
+        fallbackRawModel: backupModel || '',
+        workCount: count(work),
+        workHasSupplement: Boolean(work?.supplement),
+        personalCount: count(personal),
+        personalHasSupplement: Boolean(personal?.supplement)
+      });
+    });
   }
 
   async function executePair(work: WorkdeskGenerationConsent, personal?: WorkdeskGenerationConsent) {
@@ -294,6 +315,12 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
         fixedQuarter={kind === 'quarterly' ? period.slice(-1) : undefined}
         close={closeMaterials}
         onGenerate={consent => run(materialMode, consent)} />}
+      <AiGenerateConfirmDialog
+        info={confirmInfo}
+        onConfirm={() => resolveConfirm(true)}
+        onCancel={() => resolveConfirm(false)}
+        onBackToMaterials={materialMode ? () => resolveConfirm(false) : undefined}
+      />
       {hidden && running && <button type="button" onClick={() => show(kind, period)}>查看进度</button>}
       {state && !hidden && (
         <div className="pipeline-panel" data-status={state.status}>

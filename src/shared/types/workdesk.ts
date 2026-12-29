@@ -198,6 +198,8 @@ export interface WorkdeskMaterialItem {
   planId?: string;
 }
 export interface WorkdeskMaterialsPreview {
+  /** Local navigation counts only. Never include captured text in report consent. */
+  captures?: { day: string; source: import('./collector').CollectorId; count: number; internal: number }[];
   /** Omitted for the unrestricted local-only materials browser. */
   policyRevision?: number;
   contentRevision?: string;

@@ -70,7 +70,7 @@ function Card({ item, file, focused }: { focused: boolean; item: ReadingItem; fi
     JSON.stringify([vault.vaultPath, item.id]), item.note
   );
   return (
-    <section className="stack" ref={target} data-reading-focus={focused}>
+    <section className="stack reading-card" ref={target} data-reading-focus={focused}>
       <div className="row">
         <button onClick={() => openBrowser(item.url)}>{item.title}</button>
         <small>
@@ -130,8 +130,8 @@ export function ReadingLibrary({ focusId }: { focusId?: string } = {}) {
     .sort((a, b) => b.date.localeCompare(a.date));
   const tags = [...new Set(items.flatMap((item) => item.tags))];
   return (
-    <div className="stack">
-      <div className="row">
+    <div className="stack reading-library">
+      <div className="row reading-toolbar">
         <input
           className="grow"
           data-dirty={!!link}

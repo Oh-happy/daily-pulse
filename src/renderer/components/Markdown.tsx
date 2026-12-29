@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { initialReflection } from '@shared/initial-reflection';
 import { reportView, type WorkReport } from '../lib/work-report';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -527,6 +528,7 @@ export function MarkdownDualEditor({
   focusQuery,
   focusToken,
   renderTasks,
+  roadmapMenu,
   confirmedTasksOnly = false,
   onAskAi,
   workReport,
@@ -542,6 +544,7 @@ export function MarkdownDualEditor({
   meta?: string;
   focusQuery?: string;
   focusToken?: number;
+  roadmapMenu?: HTMLElement | null;
   confirmedTasksOnly?: boolean;
   renderTasks?: (value: string, save: (text: string) => Promise<boolean>, locked: boolean, sha256?: string) => ReactNode;
   onAskAi?: () => void;
@@ -1003,7 +1006,22 @@ export function MarkdownDualEditor({
           <Action run={() => load(true)}>重新读取</Action>
         </div>
       )}
-      {!dual && (
+      {!dual && roadmapMenu && createPortal(<>
+            <Action className="editorial-mini-btn" disabled={!canOpenPersonal} run={() => ipc(api.system.openPath(full))}>
+              {kind === 'roadmap' ? '打开路线图原文' : '系统打开'}
+            </Action>
+            <Action
+              className="editorial-mini-btn"
+              disabled={!canOpenPersonal}
+              run={() =>
+                ipc(api.system.openExternal('obsidian://open?path=' + encodeURIComponent(full)))
+              }
+            >
+              Obsidian
+            </Action>
+            <Action disabled={!canOpenPersonal} run={async () => { await navigator.clipboard.writeText(full); notify('已复制路线图路径'); }}>复制文件路径</Action>
+      </>, roadmapMenu)}
+      {!dual && roadmapMenu === undefined && (
         <div className="editorial-bar">
           <small className="editorial-path">{path}</small>
           <div className="editorial-bar-right">

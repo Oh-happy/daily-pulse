@@ -11,6 +11,20 @@ function clean(text: string) {
 export function needsSemanticSplit(text: string, rows: ManualCaptureRow[]) {
   if (!text.trim() || text.length > 20000) return false;
   if (!rows.length || rows.some(r => r.hint)) return true;
+  // A formal invitation plus explicit instructions may already be fully parsed.
+  const actions = rows.filter(r => r.kind !== 'event');
+  if (rows.length < 8 && actions.length >= 2 && rows.length === actions.length + 1 &&
+      rows.some(r => r.localId.startsWith('invite-') && r.start && r.end && r.link) &&
+      actions.every(r => r.title.length < 60 && !/[，,、]|然后|同时|并且/.test(r.title))) {
+    let remaining = text;
+    for (const row of actions) {
+      const phrase = row.title.replace(/^请/, '');
+      const normalized = remaining.replace(/(组|部门|团队)(?:需要|需|务必)/g, '$1');
+      if (!normalized.includes(phrase)) return true;
+      remaining = normalized.replace(phrase, '');
+    }
+    if (!/请|需要|务必|负责|提交|整理|确认|安排|发送|跟进|完成|提醒|检查|通知|准备|再发|另行|协调|同时|然后|并且/.test(clean(remaining))) return false;
+  }
   const lines = text.trim().split(/[；;。\n]+/).filter(s => s.trim());
   if (rows.length > 1 && lines.length === rows.length && rows.every(r => r.title.length < 60 && !/[，,、]|然后|同时|并且|负责/.test(r.title))) return false;
   if (rows.length === 1 && rows[0].localId.startsWith('invite-')) {
@@ -35,19 +49,19 @@ function parseJsonPayload(raw: string): { items?: unknown } {
   }
 }
 
-export async function smartCapture(router: (Pick<AiRouter,'generate'> & Partial<Pick<AiRouter, 'getPrompts'>>) | undefined, content: string, at: string, timeout = 45000) {
+export async function smartCapture(router: (Pick<AiRouter,'generate'> & Partial<Pick<AiRouter, 'getPrompts'>>) | undefined, content: string, at: string, timeout = 20000, forceAi = false) {
   if (typeof content !== 'string' || typeof at !== 'string' || !Number.isFinite(Date.parse(at))) throw Error('无效草稿');
   const reference = new Date(at);
   const local = splitManualCapture(content,reference);
   const result = (mode: 'local'|'fallback'|'ai', rows = local) => ({mode, rows});
   if (content.length > 20000 || !router) return result('fallback');
-  if (!needsSemanticSplit(content,local)) return result('local');
+  if (!forceAi && !needsSemanticSplit(content,local)) return result('local');
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const text = clean(content);
     const response = await Promise.race([
-      router.generate({ systemPrompt: runtimeSystemPrompt(router, 'captureSplit'), userPrompt: JSON.stringify({text,
+      router.generate({ captureSplit: true, systemPrompt: runtimeSystemPrompt(router, 'captureSplit'), userPrompt: JSON.stringify({text,
         candidates:local.map(r=>({id:r.localId,kind:r.kind,title:clean(r.title)}))}),
         maxTokens: 1400, temperature: 0, signal:controller.signal }),
       new Promise<never>((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(Error('timeout'));},timeout);})

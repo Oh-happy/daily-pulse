@@ -1,4 +1,4 @@
-import { Clipboard, ListChecks, LoaderCircle, XCircle } from 'lucide-react';
+import { Calendar, Check, ChevronRight, Clipboard, LoaderCircle, RotateCw, SlidersHorizontal, Sparkles, XCircle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { QuickNoteCategory, QuickNotePastePayload, WorkdeskCandidateAcceptance, WorkdeskCaptureInput, WorkdeskPriority, WorkdeskRecord } from '@shared/types';
 import { isMemoSaveKey, MEMO_CATEGORIES, parseNoteTags } from '../lib/memo-drawer';
@@ -6,10 +6,8 @@ import { detectCaptureCandidates } from '../lib/workdesk-capture';
 import { candidateReviewPayload } from '../lib/workdesk-candidates';
 import { manualPendingInput, manualReviewFields, splitManualCapture, type ManualCaptureRow } from '../lib/workdesk-manual-split';
 import { WorkdeskManualPreview } from './WorkdeskManualPreview';
-import { IpcClientError } from '../lib/ipc-client';
 import { emptyDeriveFields, WorkdeskDeriveForm, type DeriveFields, deriveDetails } from './WorkdeskDeriveForm';
 import { api, failure, ipc, notify } from './ui';
-import { ThinkingDots } from './LoadingIndicators';
 import '../styles/workdesk-capture.css';
 
 interface Attempt {
@@ -74,15 +72,22 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
   const [message, setMessage] = useState('');
   const [status, setStatus] = useState<{ canWriteTasks: boolean; reason?: string }>();
   const [details, setDetails] = useState(false);
+  const [dateOpen, setDateOpen] = useState(false);
   const [queuedPaste, setQueuedPaste] = useState('');
   const seenPaste = useRef<number>();
   const currentDraft = useRef(draft);
   const busyRef = useRef(false);
   const clearVersion = useRef(0);
+  const pendingSplit = useRef<AbortController | null>(null);
+  function useLocalResults() {
+    pendingSplit.current?.abort();
+    pendingSplit.current = null;
+    setSplitting(false);
+  }
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => { mounted.current = false; pendingSplit.current?.abort(); };
   }, []);
   useEffect(() => {
     let active = true;
@@ -102,9 +107,10 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
     };
   }, []);
   function update(patch: Partial<Draft>) {
+    if (pendingSplit.current) useLocalResults();
     const next = {
       ...currentDraft.current,
-      ...(patch.content !== undefined && patch.content !== currentDraft.current.content ? { manualEdits: undefined, smart: undefined, useLocal: false } : {}),
+      ...(patch.content !== undefined && patch.content !== currentDraft.current.content ? { manualEdits: undefined, smart: undefined, useLocal: false, deriveFields: { ...emptyDeriveFields }, deriveAttempt: undefined } : {}),
       ...patch
     };
     currentDraft.current = next;
@@ -152,26 +158,37 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
     const source = currentDraft.current;
     if (splitting || busyRef.current || source.existing || !source.content.trim()) return;
     const version = dismissed.current;
+    const request = new AbortController();
+    pendingSplit.current = request;
     setSplitting(true);
+    const timer = setTimeout(() => {
+      if (pendingSplit.current !== request || !mounted.current) return;
+      useLocalResults();
+      notify('AI 拆分超时，已保留本地结果');
+    }, 21000);
     try {
-      const smart = await ipc(api.ai.splitCapture(source.content, source.capturedAt));
-      if (mounted.current && source === currentDraft.current && !busyRef.current) {
+      const smart = await ipc(api.ai.splitCapture(source.content, source.capturedAt, source.smart?.mode === 'local' || source.smart?.mode === 'fallback'));
+      if (!request.signal.aborted && mounted.current && source === currentDraft.current && !busyRef.current) {
         update({ smart, useLocal: false });
         if (smart.mode === 'ai') {
           notify(`AI 智能拆分完成（共 ${smart.rows.length} 条）`);
           if (version === dismissed.current) setReview(true);
         } else if (smart.mode === 'local') {
+          if (version === dismissed.current) setReview(true);
           notify('本地规则已完整拆分，无需再调用 AI');
         } else {
           notify('AI 拆分未返回有效结果，已保留本地识别结果');
         }
       }
     } catch {
-      if (mounted.current && source === currentDraft.current && !busyRef.current) {
+      if (!request.signal.aborted && mounted.current && source === currentDraft.current && !busyRef.current) {
         update({ smart: { mode: 'fallback', rows: [] } });
         notify('AI 拆分失败，已保留本地识别结果');
       }
-    } finally { if (mounted.current) setSplitting(false); }
+    } finally {
+      clearTimeout(timer);
+      if (pendingSplit.current === request && mounted.current) useLocalResults();
+    }
   }
   const enhanced = draft.smart?.mode === 'ai' && !draft.useLocal;
   const baseRows = useMemo(() => !showPreview ? [] : enhanced && draft.smart ? draft.smart.rows :
@@ -186,6 +203,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
 
   async function save(kind: 'capture' | 'legacy' | 'derive' | 'candidate', task?: ReturnType<typeof deriveDetails>, row?: ManualCaptureRow) {
     if (busyRef.current || !currentDraft.current.content.trim() || (row && currentDraft.current.joined?.includes(row.localId))) return;
+    if (pendingSplit.current) useLocalResults();
     busyRef.current = true;
     setBusy(true);
     setMessage('');
@@ -199,6 +217,11 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
       };
       if (kind === 'legacy') {
         if (!(await onLegacySave(common))) throw new Error('随手记未保存，请重试。');
+      } else if (kind === 'derive') {
+        if (!task) throw new Error('请确认待办信息');
+        const attempt = reuseAttempt(current.deriveAttempt, task);
+        update({ deriveAttempt: attempt });
+        await ipc(api.workdesk.deriveTask({ ...task, requestId: attempt.requestId }));
       } else {
         if (row) {
           if (row.kind !== 'event' && !canConvert) throw new Error(statusHint);
@@ -221,13 +244,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           const attempt = reuseAttempt(current.captureAttempt, data);
           update({ captureAttempt: attempt });
           saved = await ipc(api.workdesk.capture({ ...data, requestId: attempt.requestId }));
-          if (row || kind === 'derive') update({ existing: saved });
-        }
-        if (kind === 'derive' && task) {
-          const request = { ...task, sourceRecordId: saved.id, sourceRevision: saved.revision };
-          const attempt = reuseAttempt(current.deriveAttempt, request);
-          update({ deriveAttempt: attempt });
-          await ipc(api.workdesk.deriveTask({ ...request, requestId: attempt.requestId }));
+          if (row) update({ existing: saved });
         }
         if (row) {
           const key = row.localId;
@@ -267,7 +284,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
         focusAfterSave.current = !onSaved || current.continuous;
         setDraft(next);
         setDetails(false);
-        notify(kind === 'derive' ? '已创建待办，原文归档' :
+        notify(kind === 'derive' ? '已创建待办' :
           kind === 'capture' ? (current.existing ? '原文已保留，可在收集箱或候选区查看' :
             selected.length ? '原文和候选已保留，尚未加入待办或会议' : '已存入收集箱') : '随手记已保存');
         try { await onSaved?.(current.continuous); }
@@ -276,13 +293,8 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
     } catch (error) {
       if (mounted.current) {
         const prior = currentDraft.current.existing;
-        const prefix = prior && (kind === 'derive' || kind === 'candidate') ? '原文已存入收集箱；' : '';
+        const prefix = prior && kind === 'candidate' ? '原文已存入收集箱；' : '';
         setMessage(prefix + failure(error));
-        if (prior && kind === 'derive' && error instanceof IpcClientError && error.code === 'MARKDOWN_CONFLICT' &&
-            error.message.includes('来源记录已修改')) {
-          const fresh = await ipc(api.workdesk.getRecord(prior.id)).catch(() => null);
-          if (fresh && fresh.state !== 'trash') update({ existing: fresh, deriveAttempt: undefined });
-        }
       }
     } finally {
       busyRef.current = false;
@@ -325,106 +337,242 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           fields={draft.deriveFields} setFields={deriveFields => update({ deriveFields })}
           submit={fields => save('derive', fields)} cancel={() => {
             update({ converting: false });
-            setMessage(draft.existing ? '原文已存入收集箱，可在那里继续整理。' : '');
+            setMessage('');
           }}
+          direct
           busy={busy} message={message} />
       </div>
     );
   }
-  const splitButton = canSplit && !draft.existing && draft.smart?.mode !== 'ai' && (
-    <button type="button" disabled={busy || splitting || draft.smart?.mode === 'local'} aria-busy={splitting}
-      title="先用本地规则，复杂内容会发送给已配置的 AI 引擎" onClick={() => void split()}>
-      {splitting ? <ThinkingDots label="拆分中…" /> : draft.smart?.mode === 'fallback' ? '重试智能拆分' : '智能拆分'}
+  const splitButton = splitting ? (
+    <button type="button" onClick={useLocalResults}>使用本地结果</button>
+  ) : canSplit && !draft.existing && draft.smart?.mode !== 'ai' && (
+    <button type="button" disabled={busy}
+      title={draft.smart ? '将内容发送给已配置的 AI 引擎重新拆分' : '先用本地规则，复杂内容会发送给已配置的 AI 引擎'} onClick={() => void split()}>
+      {draft.smart?.mode === 'local' ? '使用 AI 重新拆分' : draft.smart?.mode === 'fallback' ? '重试 AI 拆分' : '智能拆分'}
     </button>
   );
   const splitStatus = splitting
-    ? '正在调用 AI 引擎智能拆分，请稍候…'
+    ? 'AI 正在分析，最多等待 20 秒。可以直接使用下方本地结果，编辑后将保留你的修改。'
     : draft.smart?.mode === 'local'
-      ? '当前内容结构清晰，本地规则已完整拆分（无需再调用 AI）'
+      ? '✓ 本地拆分完成'
       : draft.smart?.mode === 'fallback'
         ? 'AI 智能拆分未返回有效结果（可能超时或引擎不可用），已保留本地结果'
         : draft.smart?.mode === 'ai'
           ? (enhanced ? '已应用 AI 语义拆分结果，可随时切回本地对比' : '当前显示本地规则结果，可切回 AI 结果')
           : '';
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el || !el.style) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(220, Math.max(76, el.scrollHeight))}px`;
+  }, [draft.content, inputRef]);
   const clues = [...suggestions.dates, ...suggestions.times].map(item => item.value).join(' · ');
+  const hasContent = !!draft.content.trim();
+  const hasMetaSet = !!draft.source.trim() || draft.priority !== 'normal';
+  const showSplitEntry = showPreview && !draft.deriveAttempt && (canSplit || manualRows.length > 0);
+
+  function renderSplitTrigger() {
+    if (!showSplitEntry) return null;
+    if (splitting) {
+      return (
+        <button type="button" className="workdesk-split-btn" data-state="running"
+          title="点击切换回本地结果" onClick={useLocalResults}>
+          <span className="dp-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
+          AI 分析中
+        </button>
+      );
+    }
+    if (!hasContent) {
+      return (
+        <button type="button" className="workdesk-split-btn" data-state="idle" disabled
+          title="输入内容后可智能拆分待办或会议">
+          <Sparkles size={14} aria-hidden="true" />
+          智能拆分
+        </button>
+      );
+    }
+    if (draft.smart?.mode === 'fallback' && !draft.existing) {
+      return (
+        <button type="button" className="workdesk-split-btn" data-state="fallback" disabled={busy}
+          title={splitStatus} onClick={() => void split()}>
+          <RotateCw size={13} aria-hidden="true" />
+          重试 AI 拆分
+        </button>
+      );
+    }
+    if (draft.smart?.mode === 'ai') {
+      return (
+        <button type="button" className="workdesk-split-btn" data-state="ready" disabled={busy}
+          title="点击打开候选确认弹窗" onClick={() => setReview(true)}>
+          <Sparkles size={14} aria-hidden="true" />
+          AI 已拆分 {manualRows.length} 条
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
+      );
+    }
+    if (draft.smart?.mode === 'local' && manualRows.length > 0) {
+      return (
+        <button type="button" className="workdesk-split-btn" data-state="ready" disabled={busy}
+          title="点击查看候选或使用 AI 重新拆分" onClick={() => setReview(true)}>
+          <Check size={14} aria-hidden="true" />
+          已拆分 {manualRows.length} 条
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
+      );
+    }
+    if (manualRows.length > 0) {
+      return (
+        <button type="button" className="workdesk-split-btn" data-state="ready" disabled={busy}
+          title={clues || '点击确认候选或调用 AI 重新拆分'} onClick={() => setReview(true)}>
+          <Sparkles size={14} aria-hidden="true" />
+          发现 {manualRows.length} 条候选
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
+      );
+    }
+    if (draft.existing) return null;
+    return (
+      <button type="button" className="workdesk-split-btn" data-state="active" disabled={busy}
+        title="分析正文并提取待办或日程候选" onClick={() => void split()}>
+        <Sparkles size={14} aria-hidden="true" />
+        智能拆分
+      </button>
+    );
+  }
+
   return (
     <div className="workdesk-capture" data-compact={compact}>
-      <div className="workdesk-editor-card">
-        <textarea
-          ref={inputRef} aria-label="随手记内容" rows={3} maxLength={20000}
-          value={draft.content} disabled={busy || !!draft.existing}
-          placeholder={placeholder ?? '你现在在想什么？Shift+Enter 换行，⌘/Ctrl+Enter 保存'}
-          onChange={event => { update({ content: event.target.value }); setMessage(''); }}
-          onPaste={() => update({ fromClipboard: true })}
-          onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if (isMemoSaveKey(event.key, event.ctrlKey, event.metaKey, event.altKey) && !draft.existing) {
-              event.preventDefault();
-              void save('capture');
-            }
-          }} />
-        <div className="workdesk-chips">
-          <button type="button" title="从剪贴板粘贴" aria-label="从剪贴板粘贴" disabled={busy || !!draft.existing} onClick={() => void pasteClipboard()}>
-            <Clipboard aria-hidden="true" />
-          </button>
-          <button type="button" aria-label="清空草稿" title="仅清空当前未保存草稿，不删除已保存记录" disabled={busy || splitting || !!draft.existing || (!draft.content && !draft.tags && !draft.source && !queuedPaste)}
-            onClick={() => {
-              if (busyRef.current || currentDraft.current.existing) return;
-              clearVersion.current++;
-              const previous = currentDraft.current;
-              update({ ...blankDraft(previous.noteDate, previous.continuous), existing: undefined, captureAttempt: undefined,
-                deriveAttempt: undefined, smart: undefined, manualEdits: undefined });
-              setQueuedPaste('');
-              setMessage('');
-              inputRef.current?.focus();
-            }}>
-            <XCircle aria-hidden="true" />
-          </button>
+      <div className="workdesk-capture-sheet">
+        <div className="workdesk-editor-card">
+          <textarea
+            ref={inputRef} aria-label="随手记内容" rows={3} maxLength={20000}
+            value={draft.content} disabled={busy || !!draft.existing}
+            placeholder={placeholder ?? '你现在在想什么？Shift+Enter 换行，⌘/Ctrl+Enter 保存'}
+            onChange={event => { update({ content: event.target.value }); setMessage(''); }}
+            onPaste={() => update({ fromClipboard: true })}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (isMemoSaveKey(event.key, event.ctrlKey, event.metaKey, event.altKey) && !draft.existing) {
+                event.preventDefault();
+                void save('capture');
+              }
+            }} />
+          <div className="workdesk-chips">
+            <button type="button" title="从剪贴板粘贴" aria-label="从剪贴板粘贴" disabled={busy || !!draft.existing} onClick={() => void pasteClipboard()}>
+              <Clipboard aria-hidden="true" />
+            </button>
+            <button type="button" aria-label="清空草稿" title="仅清空当前未保存草稿，不删除已保存记录" disabled={busy || !!draft.existing || (!draft.content && !draft.tags && !draft.source && !queuedPaste)}
+              onClick={() => {
+                if (busyRef.current || currentDraft.current.existing) return;
+                clearVersion.current++;
+                const previous = currentDraft.current;
+                update({ ...blankDraft(previous.noteDate, previous.continuous), existing: undefined, captureAttempt: undefined,
+                  deriveAttempt: undefined, smart: undefined, manualEdits: undefined });
+                setQueuedPaste('');
+                setMessage('');
+                setDateOpen(false);
+                setDetails(false);
+                inputRef.current?.focus();
+              }}>
+              <XCircle aria-hidden="true" />
+            </button>
+          </div>
         </div>
-      </div>
-      <div className="workdesk-meta-card">
-        <div className="workdesk-meta-head">
+
+        <div className="workdesk-meta-card">
           <div className="row memo-category" aria-label="随手记分类" role="group">
             {(Object.keys(MEMO_CATEGORIES) as QuickNoteCategory[]).map(key => (
               <button type="button" key={key} data-category={key} aria-pressed={draft.category === key}
                 disabled={busy || !!draft.existing} onClick={() => update({ category: key })}>{MEMO_CATEGORIES[key]}</button>
             ))}
           </div>
-          <button type="button" aria-expanded={details} onClick={() => setDetails(value => !value)}>
-            {details ? '收起选项' : '时间、来源与优先级'}
-          </button>
+
+          <div className="workdesk-attr-row">
+            <input className="workdesk-tag-input" aria-label="随手记标签" placeholder="# 添加标签… 空格分隔"
+              value={draft.tags} disabled={busy || !!draft.existing}
+              onChange={event => update({ tags: event.target.value })} />
+            <div className="workdesk-attr-triggers">
+              <button type="button" className="workdesk-attr-btn"
+                data-active={!!draft.noteDate || dateOpen}
+                aria-pressed={dateOpen}
+                disabled={busy || !!draft.existing}
+                title="设置记录日期"
+                onClick={() => { setDateOpen(v => !v); setDetails(false); }}>
+                <Calendar size={13} aria-hidden="true" />
+                <span>{draft.noteDate ? draft.noteDate.slice(5) : '时间'}</span>
+              </button>
+              <button type="button" className="workdesk-attr-btn"
+                data-active={hasMetaSet || details}
+                aria-expanded={details}
+                aria-label="时间、来源与优先级"
+                title="时间、来源与优先级"
+                disabled={busy || !!draft.existing}
+                onClick={() => { setDetails(v => !v); setDateOpen(false); }}>
+                <SlidersHorizontal size={13} aria-hidden="true" />
+                <span>{draft.priority !== 'normal' ? workdeskPriorityLabels[draft.priority] + '优' : '更多'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="workdesk-options" aria-hidden={!dateOpen && !details}>
+            <div className="workdesk-input-grid">
+              <label>记录日期
+                <input type="date" value={draft.noteDate} disabled={(!dateOpen && !details) || busy || !!draft.existing}
+                  onChange={event => update({ noteDate: event.target.value })} />
+              </label>
+              {!dateOpen && (
+                <>
+                  <label>来源（可选）
+                    <input value={draft.source} maxLength={120} disabled={!details || busy || !!draft.existing} placeholder="如：研发群"
+                      onChange={event => update({ source: event.target.value })} />
+                  </label>
+                  <label>优先级
+                    <select value={draft.priority} disabled={!details || busy || !!draft.existing}
+                      onChange={event => update({ priority: event.target.value as WorkdeskPriority })}>
+                      {Object.entries(workdeskPriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                </>
+              )}
+            </div>
+          </div>
         </div>
-        <input aria-label="随手记标签" placeholder="# 标签 · 空格分隔" value={draft.tags} disabled={busy || !!draft.existing}
-          onChange={event => update({ tags: event.target.value })} />
-        <div className="workdesk-options" aria-hidden={!details}>
-          <div className="workdesk-input-grid">
-            <label>记录日期
-              <input type="date" value={draft.noteDate} disabled={!details || busy || !!draft.existing}
-                onChange={event => update({ noteDate: event.target.value })} />
-            </label>
-            <label>来源（可选）
-              <input value={draft.source} maxLength={120} disabled={!details || busy || !!draft.existing} placeholder="如：研发群"
-                onChange={event => update({ source: event.target.value })} />
-            </label>
-            <label>优先级
-              <select value={draft.priority} disabled={!details || busy || !!draft.existing}
-                onChange={event => update({ priority: event.target.value as WorkdeskPriority })}>
-                {Object.entries(workdeskPriorityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
+
+        <div className="workdesk-footer-bar workdesk-actions">
+          <div className="workdesk-footer-left">
+            {renderSplitTrigger()}
+            {onSaved && <label className="workdesk-check">
+              <input type="checkbox" checked={draft.continuous} disabled={busy}
+                onChange={event => update({ continuous: event.target.checked })} /> 连续记录
+            </label>}
+          </div>
+          <div className="workdesk-footer-right">
+            <button type="button" className="workdesk-btn-ghost" disabled={!canSave || !!draft.existing}
+              title="普通随手记沿用现有复盘设置"
+              onClick={() => {
+                if (!draft.fromClipboard || confirm('普通随手记可能按现有设置参与复盘。剪贴板原文建议存入仅本地的收集箱，仍保存为普通随手记？')) {
+                  void save('legacy');
+                }
+              }}>
+              保存随手记
+            </button>
+            <button type="button" className="workdesk-btn-tint" disabled={!canSave || !canConvert || (!!draft.existing && !draft.deriveAttempt)}
+              title={!canConvert ? statusHint : '仅创建待办，不存入收集箱'}
+              onClick={() => { update({
+                converting: true,
+                deriveFields: { ...draft.deriveFields, title: draft.deriveFields.title || draft.content.trim().replace(/[\r\n]+/g, ' ') }
+              }); setMessage(''); }}>
+              {draft.deriveAttempt ? '继续建待办' : '直接建待办'}
+            </button>
+            <button type="button" className="primary" title="保存原文和勾选的候选（⌘/Ctrl+Enter）" disabled={!canSave} aria-busy={busy} onClick={() => void save('capture')}>
+              {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
+              {draft.existing ? '保留在收集箱' : '存入收集箱'}
+            </button>
           </div>
         </div>
       </div>
-      {showPreview && !!draft.content.trim() && (manualRows.length > 0 || (canSplit && !draft.existing)) && !draft.deriveAttempt && (
-        <div className="workdesk-candidate-bar">
-          <ListChecks aria-hidden="true" />
-          <small role="status" title={clues}>{draft.smart?.mode === 'fallback' ? '智能拆分不可用 · ' : enhanced ? 'AI · ' : ''}
-            {manualRows.length ? `发现 ${manualRows.length} 条候选` : clues || '可智能拆分'}</small>
-          {splitButton}
-          {(manualRows.length > 0 || draft.smart?.mode === 'ai') &&
-            <button type="button" disabled={busy} onClick={() => setReview(true)}>查看并选择（{manualRows.length}）</button>}
-        </div>
-      )}
+
       {review && <WorkdeskManualPreview rows={manualRows} enhanced={enhanced} disabled={busy}
         joined={draft.joined ?? []} existing={!!draft.existing} message={message} splitButton={splitButton}
         splitStatus={splitStatus}
@@ -439,10 +587,6 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           update({ attempts: next, manualEdits: { ...manualEdits, [key]: { ...manualEdits?.[key], ...value } } });
           setMessage('');
         }} />}
-      {onSaved && <label className="workdesk-check">
-        <input type="checkbox" checked={draft.continuous} disabled={busy}
-          onChange={event => update({ continuous: event.target.checked })} /> 连续记录
-      </label>}
       {message && !review && <p role="alert" className="workdesk-error">{message}</p>}
       {queuedPaste && <div className="notice workdesk-chips" role="status">
         剪贴板已就绪，现有草稿未替换。
@@ -456,27 +600,6 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
         }}>追加到草稿</button>
         <button type="button" onClick={() => setQueuedPaste('')}>忽略</button>
       </div>}
-      <div className="workdesk-footer-bar workdesk-actions">
-        <small className="workdesk-shortcut" title="保存原文和勾选的候选">⌘/Ctrl+Enter</small>
-        <button type="button" disabled={!canSave || !!draft.existing}
-          title="普通随手记沿用现有复盘设置"
-          onClick={() => {
-            if (!draft.fromClipboard || confirm('普通随手记可能按现有设置参与复盘。剪贴板原文建议存入仅本地的收集箱，仍保存为普通随手记？')) {
-              void save('legacy');
-            }
-          }}>
-          保存随手记
-        </button>
-        <button type="button" disabled={!canSave || !canConvert || (!!draft.existing && !draft.deriveAttempt)}
-          title={!canConvert ? statusHint : '用原文创建一条待办'}
-          onClick={() => { update({ converting: true }); setMessage(''); }}>
-          {draft.deriveAttempt ? '继续建待办' : '直接建待办'}
-        </button>
-        <button type="button" className="primary" title="保存原文和勾选的候选" disabled={!canSave} aria-busy={busy} onClick={() => void save('capture')}>
-          {busy ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : null}
-          {draft.existing ? '保留在收集箱' : '存入收集箱'}
-        </button>
-      </div>
       {!canConvert && !!status && <small>{statusHint}</small>}
     </div>
   );

@@ -23,8 +23,8 @@ export function WorkdeskHighlights({ month, review }: { month?: string; review?:
   if (!api.workdesk) return null;
   const items = dedupeOutcomeHighlights(list ?? []).filter(item =>
     item.highlight && (!month || !item.occurredAt || localMonth(item.occurredAt) === month));
-  return <section>
-    <div className="row"><h2>{review ? '待审核工作亮点' : '已采纳工作成果'}</h2><WorkdeskOutcomeManagerButton /></div>
+  return <section className="growth-highlights-card">
+    <div className="row"><h2 className="grow">{review ? '待审核工作亮点' : '已采纳工作成果'}</h2><WorkdeskOutcomeManagerButton /></div>
     <small>{review ? '可以在工作成果管理补录，也可以在完成待办后选择「记录成果」。勾选「标记为工作亮点候选」。采纳后可在时间线查看。' : '工作亮点只保存在当前工作区，单独展示，不计入里程碑。'}</small>
     {list && !items.length && <p>{review ? '暂无待审核工作亮点。' : '暂无已采纳工作成果。'}</p>}
     {items.slice(0, limit).map(item => <article key={item.id} className="entry timeline">

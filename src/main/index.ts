@@ -6,7 +6,7 @@ import {
   projectReportMaterialEvidence, readReportSnapshots, scopedNoteEvidence, scopedSnapshotEvidence,
   type ReportSnapshotRow, type ReportNoteRow, type ReportMaterialEvidence
 } from './workdesk/report-candidates';
-import { AiWorkSummaryCache, SqlMaterialOrganizationCache, collectAiReportEvidence } from './workdesk/ai-report-evidence';
+import { captureCounts, AiWorkSummaryCache, SqlMaterialOrganizationCache, collectAiReportEvidence } from './workdesk/ai-report-evidence';
 import { MaterialPolicyRepository } from './storage/repositories/material-policy.repo';
 import { createMaterialPermissionResolver } from '@shared/material-policy';
 import { materialContentFingerprint } from './workdesk/material-freshness';
@@ -622,17 +622,27 @@ if (!startupAborted && !smokeFinished) {
           const data = await previewWorkdeskMaterials(
             workdeskRepo, scope.canWriteTasks ? vaultManager : undefined, scope.id, input
           );
-          if (audience !== 'local') {
+          const warnings: string[] = [];
+          const readSnapshots = (local: boolean) => {
+            const rows = reportDb.all<ReportSnapshotRow>(
+              "SELECT target_date,collector_id,payload_json FROM collector_snapshots WHERE target_date BETWEEN ? AND ?" +
+              (local ? '' : " AND collector_id IN ('git','ics','feishu','wecom','app_tracker','ai_sessions')") +
+              " ORDER BY target_date DESC,collector_id", [input.fromDate, input.toDate]);
+            const snapshots = readReportSnapshots(rows, scope.id);
+            if (snapshots.length < rows.length)
+              warnings.push('其他工作区、旧版无工作区标记或不可读的采集快照未使用；可在当前工作区重新采集。');
+            return snapshots;
+          };
+          if (audience === 'local') {
+            data.captures = captureCounts(readSnapshots(true));
+            data.warnings = warnings;
+          } else {
             const evidence: ReportMaterialEvidence[] = [];
             const allow = createMaterialPermissionResolver(policy);
-            const warnings: string[] = [];
             if (input.suggestions && mode !== 'feishu' && vaultManager.getVaultStatus().exists) {
-              const selectedSnapshots = reportDb.all<ReportSnapshotRow>(
-                "SELECT target_date,collector_id,payload_json FROM collector_snapshots WHERE target_date BETWEEN ? AND ? AND collector_id IN ('git','ics','feishu','wecom','app_tracker','ai_sessions') ORDER BY target_date DESC,collector_id",
-                [input.fromDate, input.toDate]);
-              const snapshots = readReportSnapshots(selectedSnapshots, scope.id);
-              if (snapshots.length < selectedSnapshots.length)
-                warnings.push('其他工作区、旧版无工作区标记或不可读的采集快照未使用；可在当前工作区重新采集。');
+              const snapshots = readSnapshots(false);
+              const internal = captureCounts(snapshots).reduce((sum, row) => sum + row.internal, 0);
+              if (internal) warnings.push('已过滤 ' + internal + ' 条 DailyPulse 智能拆分会话。');
               evidence.push(...scopedSnapshotEvidence(snapshots, []));
               const aiCache = new AiWorkSummaryCache(reportDb, scope.id);
               evidence.push(...collectAiReportEvidence(snapshots, audience, aiCache, (source, identity, projectIdentity) =>

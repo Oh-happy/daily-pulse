@@ -341,7 +341,7 @@ const api: DailyPulseApi = {
     }
   },
   ai: {
-    splitCapture: (content, at) => ipcRenderer.invoke(IPC_CHANNELS.AI_SPLIT_CAPTURE, content, at),
+    splitCapture: (content, at, forceAi) => ipcRenderer.invoke(IPC_CHANNELS.AI_SPLIT_CAPTURE, content, at, forceAi),
     detectMagpie: () => ipcRenderer.invoke(IPC_CHANNELS.AI_DETECT_MAGPIE),
     detectCcSwitch: (dbPath?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.AI_DETECT_CC_SWITCH, dbPath),
