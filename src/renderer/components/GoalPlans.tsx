@@ -13,7 +13,7 @@ export interface GoalPlanDraft {
 }
 
 export function GoalPlans({ plans, tasks, tasksReady, events, progressOf, disabled, draft, onAdd, onEdit, onDelete,
-  onChangeDraft, onSaveDraft, onCancelDraft, onOpenTask, onOpenEvent }: {
+  onChangeDraft, onSaveDraft, onCancelDraft, onOpenTask, onOpenEvent, onAddTask }: {
   plans: readonly GoalPlan[];
   tasks: readonly RoadmapTask[];
   tasksReady: boolean;
@@ -29,6 +29,7 @@ export function GoalPlans({ plans, tasks, tasksReady, events, progressOf, disabl
   onCancelDraft: () => void;
   onOpenTask?: (taskId: string) => void;
   onOpenEvent?: (eventId: string) => void;
+  onAddTask?: (plan: GoalPlan) => void;
 }) {
   const planProgress = progressOf ?? createGoalTaskProgress(tasks).plan;
   function editForm() {
@@ -68,6 +69,12 @@ export function GoalPlans({ plans, tasks, tasksReady, events, progressOf, disabl
           <div className="goal-plan-head">
             <h4>{plan.title}</h4>
             <div className="goal-plan-actions">
+              {onAddTask && (
+                <button type="button" className="goal-plan-add-todo-btn" disabled={disabled || !!draft} onClick={() => onAddTask(plan)} aria-label={'添加待办到 ' + plan.title}>
+                  <Plus aria-hidden="true" />
+                  添加待办
+                </button>
+              )}
               <button type="button" disabled={disabled || !!draft} onClick={() => onEdit(plan)} aria-label={'编辑计划 ' + plan.title}><Pencil aria-hidden="true" /></button>
               <button type="button" disabled={disabled || !!draft} onClick={() => onDelete(plan)} aria-label={'删除计划 ' + plan.title}><Trash2 aria-hidden="true" /></button>
             </div>

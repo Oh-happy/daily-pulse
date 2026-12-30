@@ -60,4 +60,12 @@ describe('Goal plans renderer', () => {
     expect(editing).toContain('value="修改后的计划"');
     expect(editing).toContain('保存计划');
   });
+
+  it('renders add-todo button only when onAddTask is provided', () => {
+    const withoutAdd = renderToStaticMarkup(React.createElement(GoalPlans, props));
+    expect(withoutAdd).not.toContain('添加待办到 ');
+    const withAdd = renderToStaticMarkup(React.createElement(GoalPlans, { ...props, onAddTask: vi.fn() }));
+    expect(withAdd).toContain('aria-label="添加待办到 幻觉检测系统建设"');
+    expect(withAdd).toContain('添加待办');
+  });
 });

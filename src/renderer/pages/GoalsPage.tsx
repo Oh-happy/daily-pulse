@@ -1,4 +1,9 @@
 import { GoalPlans, type GoalPlanDraft } from '../components/GoalPlans';
+import {
+  GoalPlanAddTodoDialog,
+  type GoalPlanAddTodoSubmitPayload,
+  type GoalPlanAddTodoSubmitResult
+} from '../components/GoalPlanAddTodoDialog';
 import { scrubSensitiveText } from '@shared/web-safety';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -47,6 +52,7 @@ const GOALS_RELATIVE_PATH = 'Plans/goals.md';
 const TASKS_RELATIVE_PATH = 'Plans/roadmap.md';
 
 type ActivePlanDraft = GoalPlanDraft & { goalId: string; previousTitle?: string; sha?: string };
+type ActiveTodoTarget = { goalId: string; planId: string; goalTitle: string; planTitle: string };
 
 function useLinkedTodos(available: boolean, vaultPath: string | null, version: number) {
   const [state, setState] = useState<{ tasks: RoadmapTask[]; ready: boolean; error?: string }>({ tasks: [], ready: false });
@@ -395,12 +401,14 @@ function GoalCard({
               </span>
             )}
           </div>
-          <h2>{goal.title}</h2>
-          <button disabled={busy || conflict} onClick={() => openChat({
-            scene:'goal', steps:[...goal.steps.map(step => step.text), ...(goal.plans ?? []).map(plan => plan.title)], key:goal.id, title:goal.title,
-            body:JSON.stringify({...goal, plans:goal.plans?.map(plan => ({ title:plan.title })), horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:progressUnavailable ? '待办进度暂不可用' : displayProgress === undefined ? '尚未拆解' : displayProgress+'%'}, (_, v) => typeof v === 'string' ? scrubSensitiveText(v) : v),
-            append:text => onAiPlan(goal.id,text)
-          })}><Sparkles />AI 拆解/诊断</button>
+          <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <h2>{goal.title}</h2>
+            <button type="button" style={{ alignSelf: 'center', flexShrink: 0 }} disabled={busy || conflict} onClick={() => openChat({
+              scene:'goal', steps:[...goal.steps.map(step => step.text), ...(goal.plans ?? []).map(plan => plan.title)], key:goal.id, title:goal.title,
+              body:JSON.stringify({...goal, plans:goal.plans?.map(plan => ({ title:plan.title })), horizon:GOAL_HORIZON_HEADINGS[goal.horizon], progress:progressUnavailable ? '待办进度暂不可用' : displayProgress === undefined ? '尚未拆解' : displayProgress+'%'}, (_, v) => typeof v === 'string' ? scrubSensitiveText(v) : v),
+              append:text => onAiPlan(goal.id,text)
+            })}><Sparkles />AI 拆解/诊断</button>
+          </div>
           {goal.motivation && <p className="goal-motivation">{goal.motivation}</p>}
         </div>
         <div className="row" style={{ gap: 6 }}>
@@ -583,6 +591,7 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
   const { vault, version, refresh, choose, day, storageMode, settings, openWorkdeskTodo } = useSpace();
   const canReadTodoProgress = vault.exists && storageMode !== 'feishu';
   const canOpenLinkedTodos = storageMode === 'local' && !settings?.['vault.config']?.gitSync?.enabled && !!openWorkdeskTodo;
+  const canAddLinkedTodo = storageMode === 'local' && !settings?.['vault.config']?.gitSync?.enabled && !!api.workdesk?.deriveTask;
   const linked = useLinkedTodos(canReadTodoProgress, vault.vaultPath, version);
   const eventRevision = useWorkdeskRevision();
   const events = useRead<WorkdeskEvent[]>(() => canOpenLinkedTodos && api.workdesk?.listEvents
@@ -605,10 +614,12 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
   const focusTokenRef = useRef<number>();
   const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({});
   const [planDraft, setPlanDraft] = useState<ActivePlanDraft>();
+  const [todoTarget, setTodoTarget] = useState<ActiveTodoTarget>();
+  const todoRequestIdsRef = useRef(new Map<string, string>());
   const hasStepsDraft = Object.values(stepDrafts).some(value => value.trim());
   const hasPlanDraft = !!planDraft && planDraft.title.trim() !== (planDraft.previousTitle ?? '');
   const editing = useRef(false);
-  editing.current = modalOpen || hasStepsDraft || !!planDraft;
+  editing.current = modalOpen || hasStepsDraft || !!planDraft || !!todoTarget;
 
   const seqRef = useRef(0);
   const savingRef = useRef(false);
@@ -810,6 +821,14 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
     return { ...base, avgProgress, measured: measured.length };
   }, [goals, progressByGoal, linked.ready]);
   const visibleGoals = useMemo(() => filterGoalList(goals, filter), [goals, filter]);
+  const taskGroups = useMemo(() => {
+    const seen = new Set<string>(['本周待办']);
+    for (const task of linked.tasks) {
+      const name = task.group.trim();
+      if (name) seen.add(name);
+    }
+    return [...seen];
+  }, [linked.tasks]);
   const fullPath = joinVaultPath(vault.vaultPath, GOALS_RELATIVE_PATH);
   const canOpenFile = vault.exists && !!fullPath && !!fileSha;
   const defaultModalHorizon: GoalHorizon =
@@ -996,6 +1015,96 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
       ? { ...item, plans: item.plans?.filter(value => value.id !== plan.id) } : item), '计划已删除，原事项与成果保留');
   }
 
+  async function handleAddTodosToPlan(
+    target: ActiveTodoTarget,
+    payload: GoalPlanAddTodoSubmitPayload
+  ): Promise<GoalPlanAddTodoSubmitResult> {
+    if (conflictRef.current) {
+      return {
+        failedLines: payload.items.map((item) => item.raw),
+        error: 'Plans/goals.md 已被外部修改，请先重新读取后再添加待办。'
+      };
+    }
+
+    const currentGoal = goalsRef.current.find((item) => item.id === target.goalId);
+    const currentPlan = currentGoal?.plans?.find((item) => item.id === target.planId);
+    if (!currentGoal || !currentPlan) {
+      return {
+        failedLines: payload.items.map((item) => item.raw),
+        error: '目标或阶段计划已不存在，请刷新后重试。'
+      };
+    }
+
+    const createdPlanIds: string[] = [];
+    const failedLines: string[] = [];
+    const errors: string[] = [];
+
+    for (const item of payload.items) {
+      const requestKey = `${target.goalId}:${target.planId}:${payload.group}:${payload.dueDate ?? ''}:${item.title}`;
+      const requestId = todoRequestIdsRef.current.get(requestKey) ?? crypto.randomUUID();
+      todoRequestIdsRef.current.set(requestKey, requestId);
+      try {
+        const result = await ipc(
+          api.workdesk.deriveTask({
+            requestId,
+            group: payload.group,
+            title: item.title,
+            dueDate: payload.dueDate
+          })
+        );
+        todoRequestIdsRef.current.delete(requestKey);
+        if (result?.planId) {
+          createdPlanIds.push(result.planId);
+        } else {
+          failedLines.push(item.raw);
+          errors.push(`「${item.raw}」未返回任务标识`);
+        }
+      } catch (reason) {
+        failedLines.push(item.raw);
+        errors.push(`「${item.raw}」：${failure(reason)}`);
+      }
+    }
+
+    if (createdPlanIds.length > 0) {
+      const nextGoals = goalsRef.current.map((goal) => {
+        if (goal.id !== target.goalId) return goal;
+        const plans = (goal.plans ?? []).map((plan) => {
+          if (plan.id !== target.planId) return plan;
+          const existing = new Set(plan.taskIds);
+          const merged = [...plan.taskIds];
+          for (const id of createdPlanIds) {
+            if (!existing.has(id)) {
+              existing.add(id);
+              merged.push(id);
+            }
+          }
+          return { ...plan, taskIds: merged };
+        });
+        return { ...goal, plans };
+      });
+      const saved = await saveGoals(
+        nextGoals,
+        failedLines.length === 0 ? `已添加 ${createdPlanIds.length} 条待办并关联到「${target.planTitle}」` : undefined
+      );
+      if (!saved) {
+        return {
+          failedLines,
+          error: `已创建 ${createdPlanIds.length} 条待办到 Plans/roadmap.md，但关联到「${target.planTitle}」失败，请刷新后到「待办事项」手动关联。${errors.length ? ` 另 ${errors.length} 条创建失败：${errors[0]}` : ''}`
+        };
+      }
+      refresh();
+    }
+
+    if (failedLines.length > 0) {
+      return {
+        failedLines,
+        error: `${createdPlanIds.length > 0 ? `已成功添加并关联 ${createdPlanIds.length} 条；` : ''}${failedLines.length} 条失败：${errors[0]}`
+      };
+    }
+
+    return { failedLines: [] };
+  }
+
   if (!vault.exists) {
     return (
       <section className="goal-empty">
@@ -1020,54 +1129,55 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
 
   return (
     <div className="stack" data-dirty={hasStepsDraft || hasPlanDraft || busy}>
-      <div className="row">
-        <div className="grow">
-          <small>{GOALS_RELATIVE_PATH}</small>
-          <h1>目标与计划</h1>
+      <div className="row period-bar" style={{ gap: 12 }}>
+        <div
+          className="row grow"
+          style={{ gap: 7, color: 'var(--muted)', fontSize: 13 }}
+          title="每个目标可拆成多个阶段计划。在「待办事项」关联具体任务和会议。任务完成率按有效待办汇总，会议不计入，目标是否达成由你确认。"
+        >
+          <Sparkles size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <span>
+            拆解阶段计划，在「待办事项」关联任务追踪进度；完成率按有效待办汇总，由你确认达成。
+            {!canOpenLinkedTodos && <small> 当前知识库模式暂不支持新建待办关联；已有计划与关联会保留。</small>}
+          </span>
         </div>
-        <button
-          type="button"
-          className="primary"
-          disabled={busy || conflict || !loaded || !!planDraft}
-          onClick={() => {
-            modalSnapshotShaRef.current = shaRef.current;
-            setInitialDraft(undefined);
-            setEditingGoal(null);
-            setModalKey((k) => k + 1);
-            setModalOpen(true);
-          }}
-        >
-          <Plus />
-          新建目标
-        </button>
-        <button
-          type="button"
-          disabled={!canOpenFile}
-          onClick={() => void ipc(api.system.openPath(fullPath)).catch(report)}
-        >
-          <FolderOpen />
-          系统打开
-        </button>
-        <button
-          type="button"
-          disabled={!canOpenFile}
-          onClick={() =>
-            void ipc(
-              api.system.openExternal('obsidian://open?path=' + encodeURIComponent(fullPath))
-            ).catch(report)
-          }
-        >
-          <ExternalLink />
-          Obsidian 打开
-        </button>
-      </div>
-
-      <div className="notice row">
-        <Sparkles />
-        <span className="grow">
-          每个目标可拆成多个阶段计划。在「待办事项」关联具体任务和会议。任务完成率按有效待办汇总，会议不计入，目标是否达成由你确认。
-          {!canOpenLinkedTodos && <small> 当前知识库模式暂不支持新建待办关联；已有计划与关联会保留。</small>}
-        </span>
+        <div className="row" style={{ gap: 8, flexShrink: 0 }}>
+          <button
+            type="button"
+            className="primary"
+            disabled={busy || conflict || !loaded || !!planDraft}
+            onClick={() => {
+              modalSnapshotShaRef.current = shaRef.current;
+              setInitialDraft(undefined);
+              setEditingGoal(null);
+              setModalKey((k) => k + 1);
+              setModalOpen(true);
+            }}
+          >
+            <Plus />
+            新建目标
+          </button>
+          <button
+            type="button"
+            disabled={!canOpenFile}
+            onClick={() => void ipc(api.system.openPath(fullPath)).catch(report)}
+          >
+            <FolderOpen />
+            系统打开
+          </button>
+          <button
+            type="button"
+            disabled={!canOpenFile}
+            onClick={() =>
+              void ipc(
+                api.system.openExternal('obsidian://open?path=' + encodeURIComponent(fullPath))
+              ).catch(report)
+            }
+          >
+            <ExternalLink />
+            Obsidian 打开
+          </button>
+        </div>
       </div>
 
       {conflict && (
@@ -1235,7 +1345,7 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
             >
               <GoalPlans plans={goal.plans ?? []} tasks={linked.tasks} tasksReady={linked.ready}
                 events={canOpenLinkedTodos ? events : undefined} progressOf={progressByGoal.plan}
-                disabled={busy || conflict || modalOpen || (!!planDraft && planDraft.goalId !== goal.id)}
+                disabled={busy || conflict || modalOpen || !!todoTarget || (!!planDraft && planDraft.goalId !== goal.id)}
                 draft={planDraft?.goalId === goal.id ? planDraft : undefined}
                 onAdd={() => startPlanDraft(goal)}
                 onEdit={plan => startPlanDraft(goal, plan)}
@@ -1244,10 +1354,27 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
                 onSaveDraft={() => { void savePlanDraft(); }}
                 onCancelDraft={cancelPlanDraft}
                 onOpenTask={canOpenLinkedTodos ? planId => openWorkdeskTodo?.({ view: 'tasks', planId }) : undefined}
-                onOpenEvent={canOpenLinkedTodos ? eventId => openWorkdeskTodo?.({ view: 'tasks', eventId }) : undefined} />
+                onOpenEvent={canOpenLinkedTodos ? eventId => openWorkdeskTodo?.({ view: 'tasks', eventId }) : undefined}
+                onAddTask={canAddLinkedTodo ? plan => {
+                  todoRequestIdsRef.current.clear();
+                  setTodoTarget({ goalId: goal.id, planId: plan.id, goalTitle: goal.title, planTitle: plan.title });
+                } : undefined} />
             </GoalCard>
           ))}
         </div>
+      )}
+
+      {todoTarget && (
+        <GoalPlanAddTodoDialog
+          goalTitle={todoTarget.goalTitle}
+          planTitle={todoTarget.planTitle}
+          groups={taskGroups}
+          onClose={() => {
+            todoRequestIdsRef.current.clear();
+            setTodoTarget(undefined);
+          }}
+          onSubmit={(payload) => handleAddTodosToPlan(todoTarget, payload)}
+        />
       )}
 
       {modalOpen && (
