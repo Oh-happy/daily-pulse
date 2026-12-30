@@ -24,6 +24,7 @@ describe('Goal plans renderer', () => {
     const html = renderToStaticMarkup(React.createElement(GoalPlans, props));
     expect(html).toContain('幻觉检测系统建设');
     expect(html).toContain('完成接口开发');
+    expect(html).toContain('title="编辑待办标题" aria-haspopup="dialog"');
     expect(html).toContain('已完成 1 / 1 条有效待办');
     expect(html).toContain('value="100"');
     expect(html).toContain('1 条关联待办已移除');
@@ -31,6 +32,12 @@ describe('Goal plans renderer', () => {
     expect(html).not.toContain('标记完成');
   });
 
+  it('groups linked tasks and shows question state',()=>{
+ const html=renderToStaticMarkup(React.createElement(GoalPlans,{...props,workspace:{questions:[{id:'q',planId:plan.id,title:'确认范围',status:'waiting'}],decisions:[]}}));
+ expect(html).toContain('data-phase="waiting"');
+ expect(html).toContain('<details><summary>已完成 1');
+ expect(html).toContain('执行待办 (1/1)')
+ })
   it('shows meeting links and historical manual marks without showing a task completion percentage', () => {
     const event = { id: missingId, title: '复盘会议', state: 'cancelled' as const, revision: 2, timezone: 'Asia/Shanghai',
       startAt: '2026-12-29T01:00:00.000Z', endAt: '2026-12-29T02:00:00.000Z', reminderMinutes: null,

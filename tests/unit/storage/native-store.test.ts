@@ -103,7 +103,7 @@ it('backs up a pre-migration database before upgrading and refuses an existing s
     const before = new SQL.Database(fs.readFileSync(backup));
     try {
       expect(before.exec('select max(version) from schema_migrations')[0].values).toEqual([[5]]);
-      expect(db.get('select max(version) as v from schema_migrations')).toEqual({v:8});
+      expect(db.get('select max(version) as v from schema_migrations')).toEqual({v:9});
     } finally { before.close(); }
   } finally { await db.close(); }
 });

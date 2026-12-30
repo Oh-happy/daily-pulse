@@ -16,6 +16,8 @@
   "include": [
     "electron.vite.config.ts",
     "vite.mobile.config.ts",
+    "src/renderer/lib/goal-plan-batch-parse.ts",
+    "src/renderer/lib/todo-view.ts",
     "src/renderer/lib/roadmap.ts",
     "src/renderer/lib/goals.ts",
     "src/renderer/lib/goal-task-links.ts",

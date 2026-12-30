@@ -131,3 +131,12 @@ export function filterWorkdeskTaskViews(items: WorkdeskTaskView[], filter: Workd
 }
 
 export function workdeskItemKind(view: WorkdeskTaskView): 'task' | 'timed' { return view.task.dueDate && view.meta?.dueTime ? 'timed' : 'task'; }
+
+export function followUpQuestions(
+  questions: readonly import('@shared/types/workdesk').WorkdeskQuestion[],
+  status?: 'open' | 'waiting'
+) {
+  return questions
+    .filter((q) => (status ? q.status === status : q.status === 'open' || q.status === 'waiting'))
+    .sort((a, b) => (a.followUpAt ?? 'z').localeCompare(b.followUpAt ?? 'z'));
+}

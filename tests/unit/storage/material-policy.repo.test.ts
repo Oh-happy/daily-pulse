@@ -227,7 +227,7 @@ describe.each(['wasm','native'] as const)('material policy storage (%s)', (engin
     fs.writeFileSync(filePath, oldBytes);
     const upgraded = await DailyPulseDatabase.open({ filePath, engine });
     try {
-      expect(upgraded.get('SELECT max(version) v FROM schema_migrations')).toEqual({ v: 8 });
+      expect(upgraded.get('SELECT max(version) v FROM schema_migrations')).toEqual({ v: 9 });
       expect(upgraded.all<{name:string}>('PRAGMA table_info(ai_work_summary_cache)').map(row => row.name))
         .toEqual(['workspace_id','summary_key','source_digest','payload_json','updated_at']);
       expect(upgraded.get('SELECT platform FROM wechat_imports WHERE id=?', ['old-import'])).toEqual({ platform: 'slack' });
@@ -235,7 +235,7 @@ describe.each(['wasm','native'] as const)('material policy storage (%s)', (engin
       const folder = path.join(dir, '.migration-backups');
       const names = fs.readdirSync(folder);
       expect(names).toHaveLength(1);
-      expect(names[0]).toContain('before-schema-v8');
+      expect(names[0]).toContain('before-schema-v9');
       const beforeBytes = fs.readFileSync(path.join(folder, names[0]));
       if (engine === 'wasm') expect(beforeBytes).toEqual(oldBytes);
       const before = new SQL.Database(beforeBytes);

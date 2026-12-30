@@ -1,3 +1,4 @@
+import { WORKDESK_CLARIFY_SCHEMA_VERSION, WORKDESK_CLARIFY_SCHEMA } from './workdesk-migration';
 import type { DailyPulseDatabase } from './database';
 import { MATERIAL_POLICY_SCHEMA, MATERIAL_POLICY_SCHEMA_VERSION } from './material-policy-migration';
 import { WORKDESK_SCHEMA_VERSION, WORKDESK_SCHEMA, WORKDESK_EVENTS_SCHEMA_VERSION, WORKDESK_EVENTS_SCHEMA } from './workdesk-migration';
@@ -201,7 +202,8 @@ export const MIGRATIONS: DatabaseMigration[] = [
     "ALTER TABLE wechat_imports ADD COLUMN platform TEXT NOT NULL DEFAULT 'wechat' CHECK(platform IN ('wechat','wecom','feishu','dingtalk','qq','slack','teams','email','other','unknown'));",
     "CREATE INDEX IF NOT EXISTS idx_message_imports_platform_date_sha ON wechat_imports(platform, import_date, content_sha256);"
   ] },
-  { version: MATERIAL_POLICY_SCHEMA_VERSION, name: 'v8_material_policy', statements: MATERIAL_POLICY_SCHEMA }
+  { version: MATERIAL_POLICY_SCHEMA_VERSION, name: 'v8_material_policy', statements: MATERIAL_POLICY_SCHEMA },
+  { version: WORKDESK_CLARIFY_SCHEMA_VERSION, name: 'v9_workdesk_clarify', statements: WORKDESK_CLARIFY_SCHEMA }
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.reduce((max, migration) => Math.max(max, migration.version), 0);

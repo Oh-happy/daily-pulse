@@ -73,7 +73,8 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
         { version: 5, name: 'v5_workdesk_local' },
         { version: 6, name: 'v6_workdesk_agenda' },
         { version: 7, name: 'v7_message_import_platform' },
-        { version: 8, name: 'v8_material_policy' }
+        { version: 8, name: 'v8_material_policy' },
+        { version: 9, name: 'v9_workdesk_clarify' }
       ]);
 
       const note = db.get<{ content: string }>('SELECT content FROM quick_notes WHERE id = ?', [
@@ -111,7 +112,7 @@ describe('Schema v2 migration & WeChatImportsRepository', () => {
     const reopened = await DailyPulseDatabase.open({ filePath: dbPath });
     try {
       const migrations = reopened.all<{ version: number }>('SELECT version FROM schema_migrations');
-      expect(migrations).toHaveLength(8);
+      expect(migrations).toHaveLength(9);
       const repo = new WeChatImportsRepository(reopened);
       const list = repo.listByDate('2026-12-27');
       expect(list).toHaveLength(1);
@@ -191,10 +192,10 @@ it.each(['native', 'wasm'] as const)('backs up and migrates a real v6 DB with le
     expect(repo.findByDateAndHash('2026-12-29','same-hash')?.id).toBe('legacy');
     expect(repo.findByDateAndHash('2026-12-29','same-hash','slack')?.id).toBe(next.id);
     expect(repo.findByDateAndHash('2026-12-29','same-hash','unknown')).toBeNull();
-    expect(db.get('SELECT max(version) AS version FROM schema_migrations')).toEqual({version:8});
+    expect(db.get('SELECT max(version) AS version FROM schema_migrations')).toEqual({version:9});
     const backups = fs.readdirSync(path.join(dir,'.migration-backups'));
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toContain('before-schema-v8');
+    expect(backups[0]).toContain('before-schema-v9');
     const backupBytes = fs.readFileSync(path.join(dir,'.migration-backups',backups[0]));
     if (engine === 'wasm') expect(backupBytes.equals(bytes)).toBe(true);
     const before = new SQL.Database(backupBytes);

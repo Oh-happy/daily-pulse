@@ -482,3 +482,98 @@
 .todo-grid button[aria-current=date]:not([aria-pressed=true]) .todo-day-number {
   border-radius: 16px; background: var(--soft); padding-inline: 5px;
 }
+
+.compact-task,
+.compact-meeting > summary,
+.compact-question {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  box-sizing: border-box;
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+  padding: 0 6px;
+  color: var(--text);
+}
+.compact-meeting > summary {
+  cursor: pointer;
+}
+.compact-task:hover,
+.compact-meeting > summary:hover,
+.compact-task[data-focused='true'] {
+  background: var(--soft);
+}
+.compact-task > input {
+  width: 16px;
+  flex: none;
+}
+.compact-task button.compact-title,
+.compact-title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  min-width: 0;
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0;
+  font-weight: 400;
+  display: block;
+}
+.compact-task > small,
+.compact-meeting summary small {
+  white-space: nowrap;
+  max-width: 36%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.compact-task .todo-menu summary {
+  opacity: 0.55;
+}
+.compact-task:is(:hover, :focus-within) summary,
+.compact-task details[open] summary {
+  opacity: 1;
+}
+.compact-switch button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--soft);
+}
+.compact-meeting summary > span:first-child {
+  color: #9674bd;
+}
+
+button.compact-question {
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  flex-wrap: nowrap;
+}
+button.compact-question:hover {
+  background: var(--soft);
+}
+.compact-question small {
+  white-space: nowrap;
+  max-width: 22%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-task .compact-hover {
+  display: none;
+  font-size: 12px;
+  min-height: 26px;
+  padding: 2px 6px;
+}
+@media (hover: hover) and (min-width: 1100px) {
+  .compact-task:is(:hover, :focus-within) .compact-hover {
+    display: block;
+  }
+  .compact-task:is(:hover, :focus-within) .compact-state {
+    display: none;
+  }
+}

@@ -1,3 +1,6 @@
+import type {WorkdeskConfirmQuestionInput} from '@shared/types';
+import {ClarifyRepository} from '../storage/repositories/workdesk-clarify.repo';
+import type {WorkdeskRepository} from '../storage/repositories/workdesk.repo';
 import { randomUUID } from 'node:crypto';
 import { AppError, ERROR_CODES } from '@shared/types';
 import type {
@@ -45,6 +48,7 @@ interface Snapshot { content: string; sha256: string; exists: boolean }
 export interface WorkdeskTaskScope { id: string; vaultPath: string }
 type Scope = WorkdeskTaskScope;
 interface TaskJournal {
+  confirmation?: WorkdeskConfirmQuestionInput;
   baseSha256: string;
   targetSha256: string;
   meta: WorkdeskTaskMeta;
@@ -292,6 +296,7 @@ export class WorkdeskTaskService {
       }
       if (op.kind === 'task.trash' && journal.trash) this.repo.putTaskTrash(scope.id, journal.trash);
       if (op.kind === 'task.restore') this.repo.deleteTaskTrash(scope.id, meta.planId);
+      if(journal.confirmation) new ClarifyRepository(this.repo as WorkdeskRepository,scope.id).confirm(journal.confirmation,meta.planId);
       this.repo.putTaskMeta(scope.id, meta);
       this.repo.putOperation(scope.id, { ...op, stage: 'complete', data: undefined, result });
     });
@@ -315,10 +320,16 @@ export class WorkdeskTaskService {
       const journal = op.data as TaskJournal;
       if (!journal.meta || journal.meta.planId !== op.planId) continue;
       if (this.observed(op, journal, current)) await this.finish(scope, op, journal, current);
+      else if (journal.confirmation && !current.content.includes(journal.meta.planId)) {
+        (this.repo as WorkdeskRepository).db.run(
+          "DELETE FROM workdesk_operations WHERE workspace_id=? AND request_id=? AND stage='pending'",
+          [scope.id, op.requestId]
+        );
+      }
     }
   }
 
-  private async execute<I extends { requestId: string; expectedSha256?: string }>(
+  private async execute<I extends { confirmation?: WorkdeskConfirmQuestionInput; requestId: string; expectedSha256?: string }>(
     kind: TaskType,
     input: I,
     stage: (scope: Scope, current: Snapshot, planId?: string) => {
@@ -354,7 +365,13 @@ export class WorkdeskTaskService {
       }
       const { content, meta, sourceRevision, trash } = stage(scope, current, previous?.planId);
       const targetSha256 = computeSha256(content);
-      const journal: TaskJournal = { meta, targetSha256, baseSha256: current.sha256, sourceRevision, trash };
+      if(input.confirmation){
+        const store=new ClarifyRepository(this.repo as WorkdeskRepository,scope.id);
+        if (store.replay(input.confirmation)) conflict('确认请求已经处理，请刷新。');
+        store.prepare(input.confirmation);
+        store.unlocked(input.confirmation.id,input.requestId);
+      }
+      const journal: TaskJournal = { confirmation:input.confirmation, meta, targetSha256, baseSha256: current.sha256, sourceRevision, trash };
       const pending: WorkdeskOperation = {
         requestId: input.requestId, kind, digest, planId: meta.planId, stage: 'pending', data: journal
       };
@@ -364,11 +381,19 @@ export class WorkdeskTaskService {
       await this.repo.persist();
       this.checkScope(scope);
       if (content !== current.content) {
-        await this.deps.vaultManager.writeRawFile(
-          ROADMAP, content, current.exists ? current.sha256 : undefined,
-          { exclusiveCreate: !current.exists, expectedVaultPath: scope.vaultPath, checkWriteScope: () => this.checkScope(scope) },
-          'workdesk'
-        );
+        try {
+          await this.deps.vaultManager.writeRawFile(
+            ROADMAP, content, current.exists ? current.sha256 : undefined,
+            { exclusiveCreate: !current.exists, expectedVaultPath: scope.vaultPath, checkWriteScope: () => this.checkScope(scope) },
+            'workdesk'
+          );
+        } catch (error) {
+          if (input.confirmation && this.scopeIsActive(scope)) {
+            await this.recover(scope, await this.read(scope));
+            await this.repo.persist();
+          }
+          throw error;
+        }
       }
       const saved = await this.read(scope);
       if (!this.observed(pending, journal, saved)) conflict('路线图已变更，未应用本次设置。');
@@ -376,8 +401,8 @@ export class WorkdeskTaskService {
     });
   }
 
-  deriveTask(input: WorkdeskDeriveTaskInput, expectedScope?: WorkdeskTaskScope) {
-    return this.execute('task.derive', input, (scope, current, existingPlanId) => {
+  deriveTask(input: WorkdeskDeriveTaskInput, expectedScope?: WorkdeskTaskScope, confirmation?:WorkdeskConfirmQuestionInput) {
+    return this.execute('task.derive', {...input,confirmation}, (scope, current, existingPlanId) => {
       const source = this.validateSource(scope, input);
       const planId = existingPlanId ?? randomUUID();
       const dueDate = requireDate(input.dueDate);

@@ -81,3 +81,57 @@ export const WORKDESK_EVENTS_SCHEMA = [
   );`,
   'CREATE INDEX IF NOT EXISTS idx_workdesk_candidates_date ON workdesk_candidates(workspace_id,date,state);'
 ];
+
+export const WORKDESK_CLARIFY_SCHEMA_VERSION = 9;
+export const WORKDESK_CLARIFY_SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS workdesk_questions (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  goal_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK(status IN ('open','waiting','confirmed','deferred')),
+  owner TEXT,
+  follow_up_at TEXT,
+  resolution TEXT,
+  decision_id TEXT,
+  linked_task_plan_id TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  confirmed_at TEXT,
+  PRIMARY KEY(workspace_id, id)
+)`,
+  `CREATE INDEX IF NOT EXISTS idx_workdesk_questions_plan
+  ON workdesk_questions(workspace_id, goal_id, plan_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_workdesk_questions_followup
+  ON workdesk_questions(workspace_id, status, follow_up_at)`,
+  `CREATE TABLE IF NOT EXISTS workdesk_question_notes (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(workspace_id, id)
+)`,
+  `CREATE INDEX IF NOT EXISTS idx_workdesk_question_notes_q
+  ON workdesk_question_notes(workspace_id, question_id, created_at ASC)`,
+  `CREATE TABLE IF NOT EXISTS workdesk_decisions (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  goal_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  conclusion TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('active','superseded')),
+  source_question_id TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  decided_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(workspace_id, id)
+)`,
+  `CREATE INDEX IF NOT EXISTS idx_workdesk_decisions_plan
+  ON workdesk_decisions(workspace_id, goal_id, plan_id, status)`
+];

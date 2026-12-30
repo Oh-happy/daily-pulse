@@ -299,3 +299,108 @@ function validateManualCandidates(value:unknown):WorkdeskManualCandidateDraft[] 
       ...(time.timezone?{timezone:time.timezone}:{}),...(startAt?{startAt}:{}),...(endAt?{endAt}:{})};
   });
 }
+
+const entity = (v: unknown) =>
+  typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : invalid('目标或计划');
+const scopeFields = (r: Record<string, unknown>) => ({ goalId: entity(r.goalId), planId: entity(r.planId) });
+const filterFields = (r: Record<string, unknown>) => ({
+  goalId: r.goalId === undefined ? undefined : entity(r.goalId),
+  planId: r.planId === undefined ? undefined : entity(r.planId)
+});
+const refFields = (r: Record<string, unknown>) => ({ id: workdeskId(r.id), revision: revision(r.revision) });
+const optionalRef = (r: Record<string, unknown>) =>
+  r.id === undefined && r.revision === undefined ? {} : refFields(r);
+const deleteRef = (v: unknown) => refFields(exact(v, ['id', 'revision'], '记录'));
+const questionStatus = (v: unknown) =>
+  oneOf(v, ['open', 'waiting', 'confirmed', 'deferred'] as const, '状态');
+const decisionStatus = (v: unknown) => oneOf(v, ['active', 'superseded'] as const, '状态');
+function instant(v: unknown) {
+  if (typeof v !== 'string' || !v.includes('T') || !isValidDailyPeriodKey(v.slice(0, 10)))
+    return invalid('时间');
+  return timestamp(v, '时间');
+}
+function saveQuestion(v: unknown) {
+  const r = exact(
+    v,
+    ['id', 'revision', 'goalId', 'planId', 'title', 'detail', 'owner', 'followUpAt', 'resolution', 'status'],
+    '问题'
+  );
+  const resolution = r.resolution == null ? null : string(r.resolution, '结论', 4000).trim();
+  if (r.status === 'confirmed' && !resolution) return invalid('结论');
+  return {
+    ...optionalRef(r),
+    ...scopeFields(r),
+    title: plainLine(r.title, '问题', 300),
+    detail: r.detail === undefined ? '' : string(r.detail, '描述', 4000),
+    owner: r.owner == null || r.owner === '' ? null : plainLine(r.owner, '确认对象', 80),
+    followUpAt: r.followUpAt == null ? null : instant(r.followUpAt),
+    status: questionStatus(r.status),
+    resolution
+  };
+}
+export const validate = {
+  listQuestions(v: unknown = {}) {
+    const r = exact(v, ['goalId', 'planId', 'statuses'], '问题筛选');
+    if (r.statuses !== undefined && !Array.isArray(r.statuses)) return invalid('状态');
+    return { ...filterFields(r), statuses: r.statuses?.map(questionStatus) };
+  },
+  getQuestion: (v: unknown) => workdeskId(v),
+  saveQuestion,
+  deleteQuestion: deleteRef,
+  addQuestionNote(v: unknown) {
+    const r = exact(v, ['requestId', 'questionId', 'content'], '沟通记录');
+    return {
+      requestId: workdeskId(r.requestId),
+      questionId: workdeskId(r.questionId),
+      content: string(r.content, '记录', 4000, true).trim()
+    };
+  },
+  deleteQuestionNote(v: unknown) {
+    const r = exact(v, ['id', 'questionId'], '沟通记录');
+    return { id: workdeskId(r.id), questionId: workdeskId(r.questionId) };
+  },
+  confirmQuestion(v: unknown) {
+    const r = exact(
+      v,
+      ['requestId', 'id', 'revision', 'resolution', 'createDecision', 'createTask', 'draft'],
+      '确认'
+    );
+    if (r.createDecision !== undefined && typeof r.createDecision !== 'boolean') return invalid('沉淀决策');
+    const t =
+      r.createTask === undefined ? undefined : exact(r.createTask, ['title', 'group', 'dueDate'], '执行待办');
+    return {
+      ...refFields(r),
+      requestId: workdeskId(r.requestId),
+      resolution: string(r.resolution, '结论', 4000, true).trim(),
+      createDecision: r.createDecision === true,
+      draft: r.draft === undefined ? undefined : saveQuestion(r.draft),
+      createTask: t
+        ? {
+            title: t.title === undefined ? undefined : plainLine(t.title, '标题', 300),
+            group: t.group === undefined ? undefined : plainLine(t.group, '分组', 80),
+            dueDate: t.dueDate == null ? null : date(t.dueDate, '截止日期')
+          }
+        : undefined
+    };
+  },
+  listDecisions(v: unknown = {}) {
+    const r = exact(v, ['goalId', 'planId', 'status'], '决策筛选');
+    return { ...filterFields(r), status: r.status === undefined ? undefined : decisionStatus(r.status) };
+  },
+  saveDecision(v: unknown) {
+    const r = exact(
+      v,
+      ['id', 'revision', 'goalId', 'planId', 'title', 'conclusion', 'status', 'decidedAt'],
+      '决策'
+    );
+    return {
+      ...optionalRef(r),
+      ...scopeFields(r),
+      title: plainLine(r.title, '标题', 300),
+      conclusion: string(r.conclusion, '结论', 4000, true).trim(),
+      status: decisionStatus(r.status),
+      decidedAt: timestamp(r.decidedAt, '决策日期')
+    };
+  },
+  deleteDecision: deleteRef
+};

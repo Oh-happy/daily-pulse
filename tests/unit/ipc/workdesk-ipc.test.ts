@@ -70,6 +70,34 @@ async function setup(filePath = ':memory:') {
 }
 
 describe('Workdesk IPC boundary', () => {
+  it('isolates clarification IPC and broadcasts a confirmed question with a real linked task', async () => {
+    const { db, invoke, loadVault, onChange, vaultManager } = await setup();
+    try {
+      const draft = { goalId: 'g', planId: 'p', title: '确认限制', status: 'open' };
+      const vault = tmp();
+      await loadVault(vault);
+      await expect(invoke(IPC_CHANNELS.WORKDESK_SAVE_QUESTION, { ...draft, workspaceId: 'invalid' })).resolves.toMatchObject({ ok: false });
+      const added = await invoke<{ id: string }>(IPC_CHANNELS.WORKDESK_SAVE_QUESTION, draft);
+      if (!added.ok) throw new Error(added.error.message);
+      const id = added.data.id;
+      const note = { questionId: id, requestId: 'note', content: '首次沟通' };
+      const first = await invoke(IPC_CHANNELS.WORKDESK_ADD_QUESTION_NOTE, note);
+      expect(first.ok).toBe(true);
+      expect(await invoke(IPC_CHANNELS.WORKDESK_ADD_QUESTION_NOTE, note)).toEqual(first);
+      const input = { id, revision: 1, requestId: 'save', resolution: '50 条', createDecision: true, createTask: { title: '限制数量' } };
+      const saved = await invoke(IPC_CHANNELS.WORKDESK_CONFIRM_QUESTION, input);
+      expect(saved).toMatchObject({ ok: true, data: { taskPlanId: expect.any(String), question: { status: 'confirmed' } } });
+      expect(await invoke(IPC_CHANNELS.WORKDESK_CONFIRM_QUESTION, input)).toEqual(saved);
+      expect(roadmapTasks((await vaultManager.readRawFile(todoRoadmapPath))!.content)).toHaveLength(1);
+      expect(onChange).toHaveBeenCalledWith({ kind: 'clarify' });
+      await loadVault(tmp());
+      expect(await invoke(IPC_CHANNELS.WORKDESK_LIST_QUESTIONS)).toEqual({ ok: true, data: [] });
+      expect(await invoke(IPC_CHANNELS.WORKDESK_LIST_DECISIONS)).toEqual({ ok: true, data: [] });
+      await loadVault(vault);
+      expect(await invoke(IPC_CHANNELS.WORKDESK_GET_QUESTION, id)).toMatchObject({ data: { notes: [{ content: note.content }] } });
+    } finally { await db.close(); }
+  });
+
   it('rejects untrusted frames and arbitrary workspace IDs; isolates checked-out vaults', async () => {
     const { db, invoke, loadVault, mainFrame, sender } = await setup();
     try {

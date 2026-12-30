@@ -1,3 +1,6 @@
+import {validate} from '../workdesk/validation';
+import {ClarifyRepository} from '../storage/repositories/workdesk-clarify.repo';
+import {confirmQuestion} from '../workdesk/clarify';
 import { createHash } from 'node:crypto';
 import { formatLocalDate } from '../storage';
 import { collectWorkdeskCandidates, extractWorkdeskCandidates } from '../workdesk/candidates';
@@ -43,6 +46,29 @@ export function registerWorkdeskIpcHandlers(deps: IpcDependencies, workdesk: Wor
   };
 
   register(IPC_CHANNELS.WORKDESK_STATUS, (workspaceId, canWriteTasks) => ({ canWriteTasks, workspaceId }));
+  const writeClarification = <T>(channel: string, action: (store: ClarifyRepository, input: unknown) => T) =>
+    register(channel, async (workspace, _, input, scope) => {
+      requireTaskScope(scope);
+      const result = repo.db.transaction(() => action(new ClarifyRepository(repo, workspace), input));
+      await repo.persist();
+      onChange({ kind: 'clarify' });
+      return result;
+    });
+  register(IPC_CHANNELS.WORKDESK_LIST_QUESTIONS, (w, _, input) => new ClarifyRepository(repo, w).listQuestions(validate.listQuestions(input)));
+  register(IPC_CHANNELS.WORKDESK_GET_QUESTION, (w, _, input) => new ClarifyRepository(repo, w).getQuestion(validate.getQuestion(input)));
+  register(IPC_CHANNELS.WORKDESK_LIST_DECISIONS, (w, _, input) => new ClarifyRepository(repo, w).listDecisions(validate.listDecisions(input)));
+  writeClarification(IPC_CHANNELS.WORKDESK_SAVE_QUESTION, (store, input) => store.saveQuestion(validate.saveQuestion(input)));
+  writeClarification(IPC_CHANNELS.WORKDESK_DELETE_QUESTION, (store, input) => store.deleteQuestion(validate.deleteQuestion(input)));
+  writeClarification(IPC_CHANNELS.WORKDESK_ADD_QUESTION_NOTE, (store, input) => store.addQuestionNote(validate.addQuestionNote(input)));
+  writeClarification(IPC_CHANNELS.WORKDESK_DELETE_QUESTION_NOTE, (store, input) => store.deleteQuestionNote(validate.deleteQuestionNote(input)));
+  writeClarification(IPC_CHANNELS.WORKDESK_SAVE_DECISION, (store, input) => store.saveDecision(validate.saveDecision(input)));
+  writeClarification(IPC_CHANNELS.WORKDESK_DELETE_DECISION, (store, input) => store.deleteDecision(validate.deleteDecision(input)));
+  register(IPC_CHANNELS.WORKDESK_CONFIRM_QUESTION, async (workspace, _, input, scope) => {
+    const result = await confirmQuestion(new ClarifyRepository(repo, workspace), tasks, requireTaskScope(scope), validate.confirmQuestion(input));
+    await repo.persist();
+    onChange({ kind: 'clarify' });
+    return result;
+  });
   register(IPC_CHANNELS.WORKDESK_LIST_EVENTS, workspace => repo.listEvents(workspace));
   register(IPC_CHANNELS.WORKDESK_SAVE_EVENT, async (workspace,_canWrite,input) => {
     const event = await repo.saveEvent(workspace,validateWorkdeskEvent(input));

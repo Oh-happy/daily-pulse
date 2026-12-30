@@ -1,3 +1,7 @@
+import {GoalQuestionDetailDialog} from '../components/GoalQuestionDetailDialog';
+import {GoalDecisionDialog} from '../components/GoalDecisionDialog';
+import {PlanInput,type PlanWorkspace} from '../components/GoalPlans';
+import type {WorkdeskQuestion,WorkdeskDecision} from '@shared/types';
 import { GoalPlans, type GoalPlanDraft } from '../components/GoalPlans';
 import {
   GoalPlanAddTodoDialog,
@@ -46,7 +50,7 @@ import { weeklyGoalValues } from '../lib/week-quick-add';
 import { createGoalTaskProgress, legacyGoalProgress, makePlan, type GoalTaskProgress } from '../lib/goal-task-links';
 import { useWorkdeskRevision } from '../lib/workdesk-task-client';
 import type { WorkdeskEvent } from '@shared/types/workdesk';
-import { tasks, type RoadmapTask } from '../lib/roadmap';
+import { editTask, tasks, type RoadmapTask } from '../lib/roadmap';
 
 const GOALS_RELATIVE_PATH = 'Plans/goals.md';
 const TASKS_RELATIVE_PATH = 'Plans/roadmap.md';
@@ -597,6 +601,10 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
   const events = useRead<WorkdeskEvent[]>(() => canOpenLinkedTodos && api.workdesk?.listEvents
     ? api.workdesk.listEvents() : Promise.resolve({ ok: true as const, data: [] }),
     [canOpenLinkedTodos, vault.vaultPath, version, eventRevision]);
+  const questions=useRead(()=>canAddLinkedTodo&&api.workdesk.listQuestions?api.workdesk.listQuestions():Promise.resolve({ok:true as const,data:[] as WorkdeskQuestion[]}),[version,eventRevision,vault.vaultPath,canAddLinkedTodo]);
+  const decisions=useRead(()=>canAddLinkedTodo&&api.workdesk.listDecisions?api.workdesk.listDecisions():Promise.resolve({ok:true as const,data:[] as WorkdeskDecision[]}),[version,eventRevision,vault.vaultPath,canAddLinkedTodo]);
+  const [panel,setPanel]=useState<(ActiveTodoTarget&{kind:'question'|'decision'|'batch';question?:WorkdeskQuestion;decision?:WorkdeskDecision})>();
+  useEffect(()=>setPanel(undefined),[vault.vaultPath]);
   const [goals, setGoals] = useState<GoalItem[]>([]);
   const [fileSha, setFileSha] = useState<string | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
@@ -615,11 +623,47 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
   const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({});
   const [planDraft, setPlanDraft] = useState<ActivePlanDraft>();
   const [todoTarget, setTodoTarget] = useState<ActiveTodoTarget>();
+  const [rename, setRename] = useState<{ id: string; original: string; title: string; path: string }>();
+  const [renameError, setRenameError] = useState('');
+  const [renaming, setRenaming] = useState(false);
+  const renameDialog = useRef<HTMLDialogElement>(null);
+  const renameId = rename?.id;
+  useEffect(() => {
+    if (renameId) renameDialog.current?.showModal();
+  }, [renameId]);
+
+  async function saveTitle() {
+    if (!rename || renaming || !canOpenLinkedTodos || rename.path !== vault.vaultPath) return;
+    const title = rename.title.trim();
+    if (!title || title === rename.original) return;
+    setRenaming(true);
+    try {
+      const file = await ipc(api.markdown.readRawFile(TASKS_RELATIVE_PATH));
+      const matches = tasks(file?.content ?? '').filter(task => task.planId === rename.id);
+      const task = matches[0];
+      if (!file || matches.length !== 1 || task.displayName !== rename.original) {
+        throw new Error('待办已变更，请关闭后重新打开。');
+      }
+      const content = editTask(file.content, task.index, title + task.name.slice(task.displayName.length));
+      const updated = tasks(content).find(item => item.planId === rename.id);
+      if (updated?.displayName !== title || updated.dueDate !== task.dueDate || /<!--\s*plan-id:/i.test(title)) {
+        throw new Error('标题不能包含待办标识或改变截止日期，请调整后再保存。');
+      }
+      await ipc(api.markdown.saveRawFile(TASKS_RELATIVE_PATH, content, file.sha256, { expectedVaultPath: rename.path }));
+      setRename(undefined);
+      refresh();
+      notify('待办标题已更新');
+    } catch (error) {
+      setRenameError(failure(error));
+    } finally {
+      setRenaming(false);
+    }
+  }
   const todoRequestIdsRef = useRef(new Map<string, string>());
   const hasStepsDraft = Object.values(stepDrafts).some(value => value.trim());
   const hasPlanDraft = !!planDraft && planDraft.title.trim() !== (planDraft.previousTitle ?? '');
   const editing = useRef(false);
-  editing.current = modalOpen || hasStepsDraft || !!planDraft || !!todoTarget;
+  editing.current = modalOpen || hasStepsDraft || !!planDraft || !!todoTarget || !!rename;
 
   const seqRef = useRef(0);
   const savingRef = useRef(false);
@@ -1105,6 +1149,38 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
     return { failedLines: [] };
   }
 
+  function workspaceFor(goal:GoalItem):PlanWorkspace {
+    const target=(plan:GoalPlan)=>({goalId:goal.id,goalTitle:goal.title,planId:plan.id,planTitle:plan.title});
+    return {
+      questions:(questions??[]).filter(q=>q.goalId===goal.id),
+      decisions:(decisions??[]).filter(d=>d.goalId===goal.id),
+      question:(plan,question)=>setPanel({...target(plan),kind:'question',question}),
+      decision:(plan,decision)=>setPanel({...target(plan),kind:'decision',decision}),
+      batch:plan=>setPanel({...target(plan),kind:'batch'}),
+      async submit(plan,items){
+        const failedLines:string[]=[];
+        let error='';
+        const scope={goalId:goal.id,planId:plan.id};
+        for(const item of items){
+          try{
+            if(item.kind==='question')await ipc(api.workdesk.saveQuestion({...scope,title:item.title,status:'open'}));
+            if(item.kind==='decision')await ipc(api.workdesk.saveDecision({...scope,title:item.title,conclusion:item.title,status:'active',decidedAt:new Date().toISOString()}));
+          }catch(reason){failedLines.push(item.raw);error=failure(reason)}
+        }
+        const todos=items.filter(item=>item.kind==='todo');
+        if(todos.length){
+          const result=await handleAddTodosToPlan(target(plan),{items:todos,group:'本周待办',dueDate:null});
+          failedLines.push(...result.failedLines);
+          if(result.error)error=result.error;
+        }
+        return {failedLines,error}
+      }
+    }
+  }
+  const panelGoal=goals.find(g=>g.id===panel?.goalId);
+  const panelPlan=panelGoal?.plans?.find(p=>p.id===panel?.planId);
+  const breadcrumb=panel?panel.goalTitle+' / '+panel.planTitle:'';
+  const closePanel=()=>setPanel(undefined);
   if (!vault.exists) {
     return (
       <section className="goal-empty">
@@ -1343,7 +1419,7 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
               taskProgress={progressByGoal.goal(goal)}
               todosReady={linked.ready}
             >
-              <GoalPlans plans={goal.plans ?? []} tasks={linked.tasks} tasksReady={linked.ready}
+              <GoalPlans workspace={canAddLinkedTodo?workspaceFor(goal):undefined} plans={goal.plans ?? []} tasks={linked.tasks} tasksReady={linked.ready}
                 events={canOpenLinkedTodos ? events : undefined} progressOf={progressByGoal.plan}
                 disabled={busy || conflict || modalOpen || !!todoTarget || (!!planDraft && planDraft.goalId !== goal.id)}
                 draft={planDraft?.goalId === goal.id ? planDraft : undefined}
@@ -1353,7 +1429,12 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
                 onChangeDraft={title => setPlanDraft(previous => previous ? { ...previous, title } : previous)}
                 onSaveDraft={() => { void savePlanDraft(); }}
                 onCancelDraft={cancelPlanDraft}
-                onOpenTask={canOpenLinkedTodos ? planId => openWorkdeskTodo?.({ view: 'tasks', planId }) : undefined}
+                onOpenTask={canOpenLinkedTodos ? id => {
+                  const task = linked.tasks.find(item => item.planId === id);
+                  if (!task || !vault.vaultPath) return;
+                  setRenameError('');
+                  setRename({ id, original: task.displayName, title: task.displayName, path: vault.vaultPath });
+                } : undefined}
                 onOpenEvent={canOpenLinkedTodos ? eventId => openWorkdeskTodo?.({ view: 'tasks', eventId }) : undefined}
                 onAddTask={canAddLinkedTodo ? plan => {
                   todoRequestIdsRef.current.clear();
@@ -1364,8 +1445,42 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
         </div>
       )}
 
+      {rename && rename.path === vault.vaultPath && canOpenLinkedTodos && (
+        <dialog ref={renameDialog} className="detail-dialog" aria-label="编辑待办"
+          onCancel={event => { event.preventDefault(); if (!renaming) setRename(undefined); }}>
+          <form className="stack" style={{ padding: 24 }} onSubmit={event => { event.preventDefault(); void saveTitle(); }}>
+            <h3>编辑待办</h3>
+            <label className="stack">待办标题
+              <textarea autoFocus rows={4} disabled={renaming} value={rename.title}
+                onChange={event => {
+                  setRename({ ...rename, title: event.target.value.replace(/[\r\n]+/g, ' ') });
+                  setRenameError('');
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    void saveTitle();
+                  }
+                }} />
+            </label>
+            {renameError && <div role="alert">{renameError}</div>}
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" disabled={renaming} onClick={() => setRename(undefined)}>取消</button>
+              <button className="primary" disabled={renaming || !rename.title.trim() || rename.title.trim() === rename.original}>
+                {renaming ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      )}
+      {panel?.kind==='batch'&&panelGoal&&panelPlan&&<PlanInput close={closePanel} submit={items=>workspaceFor(panelGoal).submit(panelPlan,items)}/>}
+      {panel?.kind==='question'&&<GoalQuestionDetailDialog plan={panel} breadcrumb={breadcrumb} initial={panel.question} close={closePanel}/>}
+      {panel?.kind==='decision'&&<GoalDecisionDialog plan={panel} breadcrumb={breadcrumb} initial={panel.decision} close={closePanel} source={id=>{
+        const question=questions?.find(q=>q.id===id);
+        if(question)setPanel({...panel,kind:'question',question});else notify('来源问题已删除或不可读取');
+      }}/>}
       {todoTarget && (
-        <GoalPlanAddTodoDialog
+        <GoalPlanAddTodoDialog todoOnly
           goalTitle={todoTarget.goalTitle}
           planTitle={todoTarget.planTitle}
           groups={taskGroups}

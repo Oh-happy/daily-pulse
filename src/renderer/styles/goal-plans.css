@@ -1,4 +1,3 @@
-/* Plans are subordinate to a goal; linked todos are navigation, never another editor. */
 .goal-plans { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .goal-plan-heading, .goal-plan-head, .goal-plan-progress, .goal-plan-actions, .goal-plan-form {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
@@ -42,3 +41,155 @@
 .goal-plan-meetings { display: grid; gap: 5px; }
 .goal-legacy-progress > summary { color: var(--muted); overflow-wrap: anywhere; }
 .goal-legacy-steps { display: grid; gap: 8px; }
+
+.goal-plan-item summary {
+  cursor: pointer;
+  color: var(--text);
+  padding: 6px 0;
+}
+.plan-summary {
+  font-weight: 600;
+  padding-right: 132px !important;
+  min-height: 34px;
+  overflow-wrap: anywhere;
+}
+.goal-plan-item > details {
+  position: relative;
+  min-width: 0;
+}
+.goal-plan-item .goal-plan-head {
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+.goal-plan-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+.plan-groups > .row {
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 8px 0;
+}
+.plan-groups > .row button {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.plan-menu {
+  position: relative;
+}
+.plan-menu > summary {
+  list-style: none;
+  color: var(--accent);
+  padding: 6px;
+}
+.plan-menu > div {
+  position: absolute;
+  right: 0;
+  z-index: 5;
+  display: grid;
+  min-width: 140px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px #0001;
+}
+.plan-menu > div button,
+.plan-groups button {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+.plan-groups button[aria-pressed='true'],
+.plan-groups button:hover {
+  color: var(--accent);
+  background: var(--soft);
+}
+.plan-groups .goal-plan-task-list button {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+.plan-groups .goal-plan-task-list li {
+  min-width: 0;
+}
+.plan-groups .plan-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+.plan-entry span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-phase] {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #929ba521;
+  color: var(--muted);
+}
+[data-phase='open'] {
+  background: #df98481f;
+  color: #b67532;
+}
+[data-phase='waiting'] {
+  background: #628eba20;
+  color: #5987ad;
+}
+[data-phase='confirmed'] {
+  background: #70a38621;
+  color: #508969;
+}
+[data-phase='active'] {
+  background: #9879bb21;
+  color: #9370ae;
+}
+.plan-input {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.plan-input input,
+.plan-input small {
+  flex: 1;
+  min-width: 0;
+}
+.plan-input textarea,
+.plan-input [role='alert'] {
+  flex-basis: 100%;
+}
+
+.clarify-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.clarify-fields .row {
+  flex-wrap: wrap;
+}
+.clarify-fields .row label {
+  flex: 1;
+  min-width: 120px;
+}
+.clarify-fields .row input.grow {
+  width: auto;
+  min-width: 120px;
+}
+.clarify-fields label input[type='checkbox'] {
+  width: auto;
+  margin-right: 6px;
+  accent-color: var(--accent);
+}
+.clarify-fields textarea {
+  resize: vertical;
+}

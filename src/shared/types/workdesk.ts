@@ -225,7 +225,7 @@ export interface WorkdeskOperation {
 }
 
 export interface WorkdeskStatus { canWriteTasks: boolean; workspaceId?: string }
-export interface WorkdeskChange { kind: 'records' | 'tasks' | 'outcomes' | 'trash' | 'events' | 'candidates' | 'material-policies' }
+export interface WorkdeskChange { kind: 'clarify' | 'records' | 'tasks' | 'outcomes' | 'trash' | 'events' | 'candidates' | 'material-policies' }
 
 /** Private notifications contain only an opaque ID and trigger metadata, never text. */
 export type WorkdeskReminderNotice =
@@ -297,3 +297,66 @@ export type WorkdeskCandidateSource =
   | { kind: 'record'; record: WorkdeskRecord }
   | { kind: 'snapshot'; date: string; source: string; sourceId: string; excerpt: string }
   | { kind: 'unavailable'; message: string };
+
+export type WorkdeskQuestionStatus = 'open' | 'waiting' | 'confirmed' | 'deferred';
+export type WorkdeskDecisionStatus = 'active' | 'superseded';
+export interface ClarifyRef {
+  id: string;
+  revision: number;
+}
+export interface ClarifyPlan {
+  goalId: string;
+  planId: string;
+}
+export interface QuestionFilter extends Partial<ClarifyPlan> {
+  statuses?: WorkdeskQuestionStatus[];
+}
+export interface DecisionFilter extends Partial<ClarifyPlan> {
+  status?: WorkdeskDecisionStatus;
+}
+export interface WorkdeskSaveQuestionInput extends ClarifyPlan, Partial<ClarifyRef> {
+  title: string;
+  detail?: string;
+  status: WorkdeskQuestionStatus;
+  owner?: string | null;
+  followUpAt?: string | null;
+  resolution?: string | null;
+}
+export type WorkdeskQuestion = Required<WorkdeskSaveQuestionInput> & {
+  createdAt: string;
+  updatedAt: string;
+  confirmedAt: string | null;
+  linkedTaskPlanId: string | null;
+  decisionId: string | null;
+  noteCount: number;
+};
+export interface WorkdeskQuestionNote {
+  id: string;
+  questionId: string;
+  content: string;
+  createdAt: string;
+}
+export type WorkdeskQuestionDetail = WorkdeskQuestion & { notes: WorkdeskQuestionNote[] };
+export interface WorkdeskSaveDecisionInput extends ClarifyPlan, Partial<ClarifyRef> {
+  title: string;
+  conclusion: string;
+  status: WorkdeskDecisionStatus;
+  decidedAt: string;
+}
+export type WorkdeskDecision = Required<WorkdeskSaveDecisionInput> & {
+  createdAt: string;
+  updatedAt: string;
+  sourceQuestionId: string | null;
+};
+export interface WorkdeskConfirmQuestionInput extends ClarifyRef {
+  requestId: string;
+  resolution: string;
+  createDecision?: boolean;
+  createTask?: { title?: string; group?: string; dueDate?: string | null };
+  draft?: WorkdeskSaveQuestionInput;
+}
+export interface WorkdeskConfirmQuestionResult {
+  question: WorkdeskQuestion;
+  taskPlanId?: string;
+  decisionId?: string;
+}

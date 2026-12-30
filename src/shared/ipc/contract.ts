@@ -1,3 +1,4 @@
+import type { QuestionFilter, DecisionFilter, ClarifyRef, WorkdeskQuestion, WorkdeskQuestionDetail, WorkdeskQuestionNote, WorkdeskDecision, WorkdeskSaveQuestionInput, WorkdeskConfirmQuestionInput, WorkdeskConfirmQuestionResult, WorkdeskSaveDecisionInput } from '../types/workdesk';
 import type { WikiPageMeta, WikiPageDocument, WikiPageInput, WikiIngestSource, WikiIngestPlan, WikiGraphData, WikiQueryResult, WikiLintReport } from '../wiki';
 import type { ReadingItem } from '../reading';
 import type { ParsedScheduledJobDraft } from '../scheduler-rules';
@@ -226,6 +227,16 @@ export interface DailyPulseApi {
   };
   workdesk: {
     status: () => Promise<IpcResult<WorkdeskStatus>>;
+    listQuestions: (filter?: QuestionFilter) => Promise<IpcResult<WorkdeskQuestion[]>>;
+    getQuestion: (id: string) => Promise<IpcResult<WorkdeskQuestionDetail | null>>;
+    saveQuestion: (input: WorkdeskSaveQuestionInput) => Promise<IpcResult<WorkdeskQuestion>>;
+    deleteQuestion: (input: ClarifyRef) => Promise<IpcResult<void>>;
+    addQuestionNote: (input: { requestId: string; questionId: string; content: string }) => Promise<IpcResult<WorkdeskQuestionNote>>;
+    deleteQuestionNote: (input: { id: string; questionId: string }) => Promise<IpcResult<void>>;
+    confirmQuestion: (input: WorkdeskConfirmQuestionInput) => Promise<IpcResult<WorkdeskConfirmQuestionResult>>;
+    listDecisions: (filter?: DecisionFilter) => Promise<IpcResult<WorkdeskDecision[]>>;
+    saveDecision: (input: WorkdeskSaveDecisionInput) => Promise<IpcResult<WorkdeskDecision>>;
+    deleteDecision: (input: ClarifyRef) => Promise<IpcResult<void>>;
     listEvents: () => Promise<IpcResult<WorkdeskEvent[]>>;
     saveEvent: (input: WorkdeskEventInput) => Promise<IpcResult<WorkdeskEvent>>;
     cancelEvent: (ref: WorkdeskEventRef) => Promise<IpcResult<WorkdeskEvent>>;

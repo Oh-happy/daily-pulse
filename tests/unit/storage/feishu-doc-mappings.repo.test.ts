@@ -22,7 +22,8 @@ it('upgrades v1 through v3 and preserves WeChat rows on v2 upgrade and rerun', a
       { version: 5 },
       { version: 6 },
       { version: 7 },
-      { version: 8 }
+      { version: 8 },
+      { version: 9 }
     ]);
   } finally {
     await db.close();

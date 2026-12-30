@@ -72,12 +72,14 @@ export function parseBatchTodoLines(text: string, kind: GoalPlanTodoKind): Parse
 }
 
 export function GoalPlanAddTodoDialog({
+  todoOnly = false,
   goalTitle,
   planTitle,
   groups = ['本周待办'],
   onClose,
   onSubmit
 }: {
+  todoOnly?: boolean;
   goalTitle: string;
   planTitle: string;
   groups?: readonly string[];
@@ -145,7 +147,7 @@ export function GoalPlanAddTodoDialog({
           </div>
         </div>
 
-        <div className="goal-plan-todo-kind" role="group" aria-label="记录类型">
+        {!todoOnly && <div className="goal-plan-todo-kind" role="group" aria-label="记录类型">
           <button
             type="button"
             aria-pressed={kind === 'todo'}
@@ -171,7 +173,7 @@ export function GoalPlanAddTodoDialog({
           <small>
             {kind === 'question' ? '提交时自动加上 [待确认] 前缀' : '适合拆需求时快速记下具体要做的事'}
           </small>
-        </div>
+        </div>}
 
         <label className="goal-plan-todo-field">
           <span>待办内容（每行一条）</span>
