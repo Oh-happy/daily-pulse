@@ -185,17 +185,20 @@ aside {
 }
 .motto-text {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  font-weight: 550;
+  font-family: 'Xingkai SC', 'STXingkai', 'Kaiti SC', 'STKaiti', 'KaiTi', 'BiauKai', 'Songti SC', serif;
+  font-size: 16px;
+  line-height: 1.55;
+  font-weight: 400;
+  letter-spacing: 0.02em;
   color: var(--text);
 }
 .motto-author {
   display: block;
   text-align: right;
-  font-size: 11px;
+  font-family: 'Kaiti SC', 'STKaiti', 'KaiTi', 'Songti SC', serif;
+  font-size: 12px;
   color: var(--muted);
-  margin-top: -2px;
+  margin-top: 2px;
 }
 .motto-card.editing input {
   width: 100%;
@@ -3711,14 +3714,14 @@ button.dashboard-memo-entry:hover:enabled { background: color-mix(in srgb, var(-
 .reading-workbench {
   max-width: 920px;
   margin: 0 auto;
-  padding: 36px 28px 42px;
+  padding: 18px 24px 36px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 .reading-workbench-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
@@ -3743,10 +3746,11 @@ button.dashboard-memo-entry:hover:enabled { background: color-mix(in srgb, var(-
   background: var(--morandi-blue-pill);
   color: var(--morandi-blue-ink);
   border: 1px solid var(--morandi-blue-border);
+  flex-shrink: 0;
 }
 .reading-workbench-badge svg { width: 18px; height: 18px; }
 .reading-workbench-head p {
-  margin: 6px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: 13.5px;
 }
@@ -6999,19 +7003,22 @@ aside > nav > .nav-groups {
   container: chrome / inline-size;
   position: sticky;
   top: 0;
-  z-index: 12;
+  z-index: 4;
 }
 header.app-top-header {
   box-sizing: border-box;
   position: relative;
-  height: 48px;
-  padding-inline: 20px;
+  height: 60px;
+  padding: 4px 24px 0;
   flex-wrap: nowrap;
-  gap: 10px;
+  gap: 12px;
+  border-bottom-color: color-mix(in srgb, var(--line) 55%, transparent);
 }
 .header-page-title {
-  font-size: 16px;
-  font-weight: 600;
+  font-family: 'Songti SC', 'STSong', 'Noto Serif SC', 'SimSun', Georgia, serif;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 .app-top-header > :is(button, b, em), .header-slot .tabs > button {
   flex-shrink: 0;
@@ -7027,16 +7034,16 @@ header.app-top-header {
 .header-slot::before {
   content: '';
   width: 1px;
-  height: 16px;
-  background: var(--line);
-  margin: 0 14px 0 5px;
+  height: 18px;
+  background: color-mix(in srgb, var(--line) 85%, transparent);
+  margin: 0 14px 0 6px;
   flex: none;
 }
 .header-slot .tabs {
   margin: 0;
   height: 100%;
   min-width: 0;
-  align-items: stretch;
+  align-items: center;
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
@@ -7044,9 +7051,36 @@ header.app-top-header {
   gap: 4px;
 }
 .header-slot .tabs > button {
-  height: 100%;
-  padding: 0 12px;
-  font-size: 14px;
+  height: 34px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 14.5px;
+  line-height: 1;
+}
+.header-slot .tabs > button[aria-pressed='true'],
+.header-slot .tabs > button[aria-pressed='true']:hover:enabled {
+  border-bottom-color: transparent;
+}
+.header-slot .tabs:not([data-has-indicator='true']) > button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.header-slot .tabs > .seg-indicator {
+  top: calc(50% - 17px);
+  bottom: auto;
+  height: 34px;
+  z-index: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.source-card-head .source-status-inline {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--morandi-sage-bg) 75%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--morandi-sage-border) 70%, transparent);
+  color: var(--morandi-sage-ink, var(--accent));
+  font-size: 12px;
 }
 .app-top-header > :is(button:first-child,.header-search-btn,.header-vault-btn) {
   background: transparent;
@@ -7054,43 +7088,44 @@ header.app-top-header {
   box-shadow: none;
   color: var(--muted);
   padding: 0;
-  height: 32px;
-  width: 32px;
+  height: 34px;
+  width: 34px;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 9px;
 }
 .app-top-header > :is(button:first-child,.header-search-btn,.header-vault-btn):hover:enabled {
   background: var(--line);
   color: var(--text);
 }
 .app-top-header .header-ai-btn {
-  height: 30px;
-  padding: 0 13px;
-  font-size: 13px;
-  border-radius: 16px;
+  height: 34px;
+  padding: 0 15px;
+  font-size: 13.5px;
+  border-radius: 999px;
   box-shadow: none;
   gap: 5px;
 }
 .app-top-header .header-ai-btn svg { width: 15px; height: 15px; }
 @container chrome (width < 1100px) {
-  header.app-top-header { padding-inline: 12px; gap: 5px; }
-  .header-slot .tabs > button { padding-inline: 9px; }
-  .header-slot::before { margin-inline: 6px; }
+  header.app-top-header { padding-inline: 14px; gap: 6px; }
+  .header-slot .tabs > button { padding-inline: 10px; }
+  .header-slot::before { margin-inline: 8px; }
 }
 @container chrome (width < 850px) {
   .app-top-header .header-ai-btn span { display: none; }
-  .app-top-header .header-ai-btn { width: 30px; padding: 0; justify-content: center; }
+  .app-top-header .header-ai-btn { width: 34px; padding: 0; justify-content: center; }
   .app-top-header > em { max-width: 75px; overflow: hidden; text-overflow: ellipsis; }
-  .header-slot .tabs > button { font-size: 13px; padding-inline: 7px; }
+  .header-slot .tabs > button { font-size: 13.5px; padding-inline: 8px; }
 }
 @container chrome (width < 650px) {
   header.app-top-header:has(.header-slot:not(:empty)) {
     height: auto;
     flex-wrap: wrap;
-    row-gap: 0;
-    padding-top: 7px;
+    row-gap: 4px;
+    padding-top: 10px;
+    padding-bottom: 6px;
   }
-  .header-slot { order: 10; flex: 0 0 100%; height: 38px; }
+  .header-slot { order: 10; flex: 0 0 100%; height: 42px; }
   .header-slot::before { display: none; }
 }
 .content { padding-top: 16px; }

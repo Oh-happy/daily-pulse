@@ -72,7 +72,15 @@ export function Source<K extends keyof CollectorsConfig>({
     <section className="source-card" data-dirty={dirty} data-enabled={data.enabled} data-expanded={expanded}>
       <div className="row source-card-head">
         <span className="source-dot" data-enabled={data.enabled} aria-hidden="true" />
-        <h2 className="grow">{title}</h2>
+        <h2 className="source-card-title">{title}</h2>
+        {tracker && name === 'appTracker' && (
+          <small className="source-status-inline">
+            {tracker.running && <RadarScan size={14} active />}
+            {tracker.running ? '追踪运行中' : tracker.paused ? '已暂停' : '未运行'} · 失败{' '}
+            {tracker.failures} 次
+          </small>
+        )}
+        <span className="grow" />
         {dirty && <em>未保存</em>}
         <button
           type="button"
@@ -100,13 +108,6 @@ export function Source<K extends keyof CollectorsConfig>({
           }}
         />
       </div>
-      {tracker && name === 'appTracker' && (
-        <small className="source-status-inline">
-          {tracker.running && <RadarScan size={16} active />}
-          {tracker.running ? '追踪运行中' : tracker.paused ? '已暂停' : '未运行'} · 失败{' '}
-          {tracker.failures} 次
-        </small>
-      )}
       {expanded && (
         <div className="source-card-body stack">
           <fieldset disabled={saving}>{children(data, patch)}</fieldset>

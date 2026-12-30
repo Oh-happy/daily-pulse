@@ -115,8 +115,10 @@ export default function Dashboard() {
     <>
       <div className="review-header">
         <div className="review-header-left">
-          <h1>今日概览</h1>
           <ScopePicker scope={scope} select={next => { if (next !== 'day' || canLeave()) setScope(next); }} />
+          <small>{new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}</small>
+          <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
+            storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? '知识库已连接' : '知识库未配置'}</em>
         </div>
         <div className="review-header-right">
         <button type="button" onClick={() => setWechatOpen(true)}>
@@ -142,11 +144,6 @@ export default function Dashboard() {
         <Generate reportMode={reportMode} kind="daily" period={day} label={work ? workReportLabel(report) : '生成今日日报'} />
         </div>
       </div>
-          <div className="row" style={{ gap: 8 }}>
-            <small>{new Date().toLocaleDateString('zh-CN', { dateStyle: 'full' })}</small>
-            <em>{storageMode === 'feishu' ? (vault.feishuReady ? '飞书基底已连接' : '飞书待配置') :
-              storageMode === 'hybrid' ? '本地 + 飞书双写' : vault.exists ? '知识库已连接' : '知识库未配置'}</em>
-          </div>
       {wechatOpen && (
         <div className="shade" onClick={() => setWechatOpen(false)}>
           <section

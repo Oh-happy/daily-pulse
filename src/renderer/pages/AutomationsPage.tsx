@@ -704,9 +704,8 @@ export default function Automations() {
   };
   return (
     <>
-      <div className="row">
+      <div className="row period-bar">
         <div className="grow">
-          <h1>定时任务自动化</h1>
           <div className="automation-summary-strip">
             <span>共 <b>{jobs.length}</b> 个任务</span>
             <span>·</span>

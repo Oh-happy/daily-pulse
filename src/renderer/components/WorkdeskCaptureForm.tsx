@@ -330,6 +330,14 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
     }
   }
 
+  useEffect(() => {
+    if (draft.converting) return;
+    const el = inputRef.current;
+    if (!el || !el.style) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(220, Math.max(76, el.scrollHeight))}px`;
+  }, [draft.content, draft.converting, inputRef]);
+
   if (draft.converting) {
     return (
       <div className="workdesk-capture" data-compact={compact}>
@@ -361,12 +369,6 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
         : draft.smart?.mode === 'ai'
           ? (enhanced ? '已应用 AI 语义拆分结果，可随时切回本地对比' : '当前显示本地规则结果，可切回 AI 结果')
           : '';
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el || !el.style) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(220, Math.max(76, el.scrollHeight))}px`;
-  }, [draft.content, inputRef]);
   const clues = [...suggestions.dates, ...suggestions.times].map(item => item.value).join(' · ');
   const hasContent = !!draft.content.trim();
   const hasMetaSet = !!draft.source.trim() || draft.priority !== 'normal';

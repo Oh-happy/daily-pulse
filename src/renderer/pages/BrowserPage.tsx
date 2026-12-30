@@ -586,11 +586,8 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
         {!active && (
           <div className="reading-workbench">
             <div className="reading-workbench-head">
-              <div>
-                <div className="reading-workbench-title">
-                  <span className="reading-workbench-badge"><BookOpenText /></span>
-                  <h1>阅读空间</h1>
-                </div>
+              <div className="reading-workbench-title">
+                <span className="reading-workbench-badge"><BookOpenText /></span>
                 <p>独立沙箱阅读飞书、微信与网页长文，一键提炼 AI 摘要并沉淀到个人精读库。</p>
               </div>
               <Action className="primary reading-import-cta" run={importDocument}>
