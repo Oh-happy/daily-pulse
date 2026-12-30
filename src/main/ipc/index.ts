@@ -40,6 +40,8 @@ import type {
   WeChatImportsRepository
 } from '../storage';
 import type { AutoStartManager } from '../system';
+import { registerWikiIpcHandlers } from './wiki.ipc';
+import { registerKnowledgeIpcHandlers } from './knowledge.ipc';
 import { registerMarkdownIpcHandlers } from './markdown.ipc';
 import { registerNotesIpcHandlers } from './notes.ipc';
 import { registerSchedulerIpcHandlers } from './scheduler.ipc';
@@ -166,6 +168,8 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     registerWeChatIpcHandlers(deps);
   }
   registerMarkdownIpcHandlers(deps);
+  registerWikiIpcHandlers(deps);
+  registerKnowledgeIpcHandlers(deps);
   if (deps.feishuWorkspaceService) registerFeishuWorkspaceIpcHandlers(deps.feishuWorkspaceService, (plan) => {
     if (plan.sourceId && deps.workdesk?.privatePlanIds().has(plan.sourceId.toLowerCase())) {
       throw new AppError(ERROR_CODES.WORKDESK_PRIVATE_VAULT, '该任务仅限本地，不能同步到飞书。');

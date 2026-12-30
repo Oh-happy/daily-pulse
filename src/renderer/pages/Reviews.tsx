@@ -34,7 +34,8 @@ import { MarkdownDualEditor, Markdown } from '../components/Markdown';
 import { joinVaultPath } from '../lib/editor-state';
 import { ReflectionTriggerButton } from '../components/ReflectionModal';
 import { ReflectionArchive } from '../components/ReflectionArchive';
-import { CollectedEvidenceButton } from '../components/CollectedEvidence';
+import { ToolbarMenu } from '../components/ToolbarMenu';
+import { CollectedEvidenceDialog } from '../components/CollectedEvidence';
 import { WorkdeskMaterialsButton } from '../components/WorkdeskMaterials';
 import { WorkdeskHighlights, dedupeOutcomeHighlights } from '../components/WorkdeskHighlights';
 import { WorkdeskOutcomeManagerButton } from '../components/OutcomeManager';
@@ -263,26 +264,11 @@ function PeriodPicker({ scope, select }: Picker) {
   </div>;
 }
 
-function Report({ period, scope, select, choose, query, token }: Picker & {
-  period: string; choose: (value: string) => void; query?: string; token?: number;
+function PeriodControls({ scope, select, day, choose, history, marked }: Picker & {
+  day: string; choose: (value: string) => void; history?: string[]; marked?: boolean;
 }) {
-  const monthly = scope === 'month';
-  const { version, vault, storageMode, storageReady, openChat, refresh } = useSpace();
-  const cloud = storageMode === 'feishu';
-  const hybrid = storageMode === 'hybrid';
+  const { day: today } = useSpace();
   const [historyOpen, setHistoryOpen] = useState(false);
-  useEffect(() => setHistoryOpen(false), [token]);
-  const [selectedMode, setReportMode] = useState<ReportMode>(() => query !== undefined ? 'personal_review' : readReportMode());
-  useEffect(() => { if (query !== undefined) setReportMode('personal_review'); }, [query, token]);
-  const reportMode = cloud ? 'personal_review' : selectedMode;
-  const [compare, setCompare] = useState(false);
-  useEffect(() => setCompare(false), [token, cloud]);
-  const work = !compare && reportMode === 'work_report';
-  function updateReportMode(next: ReportMode) {
-    setCompare(false);
-    setReportMode(next);
-    persistReportMode(next);
-  }
   const stepperRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!historyOpen) return;
@@ -294,6 +280,70 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [historyOpen]);
+  const monthly = scope === 'month';
+  const week = scope === 'week';
+  const yearly = scope === 'year';
+  const period = monthly ? day.slice(0,7) : day;
+  const label = week ? weekLabel(isoWeek(day)) : yearly ? day.slice(0,4) + '年' : formatPeriodLabel(period, monthly);
+  const go = (value: string) => {
+    if (!value) return;
+    setHistoryOpen(false);
+    choose(value);
+  };
+  const step = (delta: number) => go(week ? weekStart(isoWeek(day), delta)
+    : yearly ? (Number(day.slice(0,4)) + delta) + '-01-01' : shiftPeriod(period, monthly, delta));
+  const unit = {day:'天',week:'周',month:'月',year:'年'}[scope];
+  return <div className="period-controls">
+    <PeriodPicker scope={scope} select={next => {setHistoryOpen(false); select(next);}} />
+    <div className="date-stepper-wrap" ref={stepperRef} onKeyDown={e => {if (e.key === 'Escape') setHistoryOpen(false);}}>
+      <div className="date-stepper">
+        <button className="date-stepper-nav" aria-label={'上一'+unit} onClick={() => step(-1)}><ChevronLeft /></button>
+        <button className="date-stepper-trigger" aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}>
+          {marked && <span className="date-stepper-dot" />}{label}<ChevronDown />
+        </button>
+        <button className="date-stepper-nav" aria-label={'下一'+unit} onClick={() => step(1)}><ChevronRight /></button>
+      </div>
+      {historyOpen && <div className="date-popover" role="dialog" aria-label="选择日期与历史记录">
+        <div className="date-popover-picker"><Calendar />
+          <input aria-label="切换周期" type={monthly ? 'month' : 'date'} value={period} onChange={e => go(e.target.value)} />
+        </div>
+        {history && <>
+          <div className="date-popover-title">{week ? '选择周次' : monthly ? '已有月报' : '历史日报'} · {history.length}</div>
+          <div className="date-popover-list">
+            {!history.length && <small>暂无历史记录</small>}
+            {history.map(key => <button key={key} className="date-popover-item"
+              aria-pressed={key === (week ? isoWeek(day) : period)} onClick={() => go(week ? weekStart(key) : key)}>
+              <span className="date-stepper-dot" />{week ? weekLabel(key) : key}
+            </button>)}
+          </div>
+        </>}
+      </div>}
+    </div>
+    {!inPeriod(today, day, scope) && <button onClick={() => go(monthly ? today.slice(0,7) : today)}>
+      {{day:'今天',week:'本周',month:'本月',year:'今年'}[scope]}
+    </button>}
+  </div>;
+}
+
+function Report({ period, scope, select, choose, query, token }: Picker & {
+  period: string; choose: (value: string) => void; query?: string; token?: number;
+}) {
+  const monthly = scope === 'month';
+  const { version, vault, storageMode, storageReady, openChat, refresh } = useSpace();
+  const cloud = storageMode === 'feishu';
+  const hybrid = storageMode === 'hybrid';
+  const [evidence, setEvidence] = useState(false);
+  const [selectedMode, setReportMode] = useState<ReportMode>(() => query !== undefined ? 'personal_review' : readReportMode());
+  useEffect(() => { if (query !== undefined) setReportMode('personal_review'); }, [query, token]);
+  const reportMode = cloud ? 'personal_review' : selectedMode;
+  const [compare, setCompare] = useState(false);
+  useEffect(() => setCompare(false), [token, cloud]);
+  const work = !compare && reportMode === 'work_report';
+  function updateReportMode(next: ReportMode) {
+    setCompare(false);
+    setReportMode(next);
+    persistReportMode(next);
+  }
   const kind = monthly ? 'monthly' : 'daily';
   const [fileVersion, refreshFiles] = useState(0);
   const report = useWorkReport(kind, period, fileVersion);
@@ -335,92 +385,15 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
     });
   return (
     <>
-      <div className="review-header review-top-bar">
-        <div className="review-header-left">
-          <h1>复盘总结</h1>
-          <PeriodPicker scope={scope} select={select} />
-        </div>
-        <div className="date-stepper-wrap" ref={stepperRef}>
-          <div className="date-stepper">
-            <button
-              type="button"
-              className="date-stepper-nav"
-              aria-label={monthly ? '上个月' : '前一天'}
-              onClick={() => choose(shiftPeriod(period, monthly, -1))}
-            >
-              <ChevronLeft />
-            </button>
-            <button
-              type="button"
-              className="date-stepper-trigger"
-              aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen((v) => !v)}
-            >
-              {hasCurrentDoc && <span className="date-stepper-dot" />}
-              <span>{formatPeriodLabel(period, monthly)}</span>
-              <ChevronDown />
-            </button>
-            <button
-              type="button"
-              className="date-stepper-nav"
-              aria-label={monthly ? '下个月' : '后一天'}
-              onClick={() => choose(shiftPeriod(period, monthly, 1))}
-            >
-              <ChevronRight />
-            </button>
-          </div>
-          {historyOpen && (
-            <div className="date-popover" role="dialog" aria-label="选择日期与历史记录">
-              <div className="date-popover-picker">
-                <Calendar />
-                <input
-                  aria-label="切换周期"
-                  type={monthly ? 'month' : 'date'}
-                  value={period}
-                  onChange={(e) => choose(e.target.value)}
-                />
-              </div>
-              <div className="date-popover-title">
-                {monthly ? '已有月报' : '历史日报'} · {historyFiles.length}
-              </div>
-              <div className="date-popover-list">
-                {!historyFiles.length && <small>暂无历史记录</small>}
-                {historyFiles.slice(0, 60).map((f) => (
-                  <button
-                    type="button"
-                    key={f.periodKey}
-                    className="date-popover-item"
-                    aria-pressed={period === f.periodKey}
-                    onClick={() => choose(f.periodKey)}
-                  >
-                    <span className="date-stepper-dot" />
-                    <span>{f.periodKey}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="review-control-card" data-mode={work ? 'work_report' : 'personal_review'}>
-        <div className="review-control-primary">
+      <div className="period-bar">
+        <PeriodControls scope={scope} select={select} day={monthly ? period + '-01' : period}
+          choose={choose} history={historyFiles.map(f => f.periodKey)} marked={hasCurrentDoc} key={token} />
           <ReportModePicker mode={reportMode} select={updateReportMode} disabled={cloud} compare={compare} onCompare={cloud ? undefined : () => setCompare(true)} />
-          <div className="review-control-generate">
-            <Generate
-              kind={kind}
-              period={period}
-              reportMode={reportMode}
-              allowBoth={!cloud && vault.exists}
-              onBothComplete={() => setCompare(true)}
-              label={reportMode === 'work_report' ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : '生成个人复盘'}
-            />
-          </div>
-        </div>
-        <div className="review-control-secondary">
+      </div>
+      <div className="review-actions">
           <div className="review-control-sources">
             <WorkdeskMaterialsButton day={monthly ? period + '-01' : period} scope={scope} mode={reportMode} />
-            {!monthly && (
+            {!monthly && <ToolbarMenu label="采集数据">
               <Action
                 run={async () => {
                   const r = await ipc(api.collectors.runAll(period));
@@ -437,8 +410,9 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
                 <RefreshCw />
                 重新采集
               </Action>
-            )}
-            {!monthly && !work && <CollectedEvidenceButton day={period} />}
+              {!work && <button onClick={() => setEvidence(true)}>查看采集记录</button>}
+            </ToolbarMenu>}
+            {evidence && <CollectedEvidenceDialog day={period} close={() => setEvidence(false)} />}
           </div>
           {!work && (
             <div className="review-control-assist">
@@ -456,7 +430,16 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
               </button>
             </div>
           )}
-        </div>
+          <div className="review-control-generate">
+            <Generate
+              kind={kind}
+              period={period}
+              reportMode={reportMode}
+              allowBoth={!cloud && vault.exists}
+              onBothComplete={() => setCompare(true)}
+              label={reportMode === 'work_report' ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : '生成个人复盘'}
+            />
+          </div>
       </div>
       {!storageReady ? (
         <small>连接知识库后可编辑。</small>
@@ -549,25 +532,14 @@ function WeekReview({ day, select, choose, fromArchive }: Picker & { day: string
   const roadmap = useLocalText('Plans/roadmap.md');
   const { due, completed } = taskStats(tasks(roadmap ?? ''), day, 'week');
   return <>
-    <div className="review-header review-toolbar">
-      <div className="review-header-left">
-        <h1>复盘总结</h1>
-        <PeriodPicker scope="week" select={select} />
+    <div className="period-bar">
+      <PeriodControls scope="week" day={day} select={select} choose={choose} history={[...weeks].filter(validWeek).sort().reverse()} />
         <ReportModePicker mode={reportMode} disabled={!available} compare={compare}
           onCompare={available ? () => setCompare(true) : undefined}
           select={next => { setCompare(false); setReportMode(next); persistReportMode(next); }} />
-        <div className="date-stepper weekly-stepper">
-          <button className="date-stepper-nav" aria-label="上周" onClick={() => choose(weekStart(week, -1))}><ChevronLeft /></button>
-          <select className="date-stepper-trigger" aria-label="选择周次" value={week}
-            onChange={event => choose(weekStart(event.target.value))}>
-            {[...weeks].filter(validWeek).sort().reverse().map(key =>
-              <option key={key} value={key}>{weekLabel(key)}</option>)}
-          </select>
-          <button className="date-stepper-nav" aria-label="下周" onClick={() => choose(weekStart(week, 1))}><ChevronRight /></button>
-        </div>
-        {isoWeek(today) !== week && <button onClick={() => choose(today)}>本周</button>}
-      </div>
-      <div className="review-header-right">
+    </div>
+    <div className="review-actions">
+
         <WorkdeskMaterialsButton day={day} scope="week" mode={reportMode} />
         {available && <>
           {(compare || reportMode === 'personal_review') && <ReflectionTriggerButton kind="weekly" period={week} fileVersion={revision} />}
@@ -578,7 +550,6 @@ function WeekReview({ day, select, choose, fromArchive }: Picker & { day: string
           <Generate kind="weekly" period={week} reportMode={reportMode} allowBoth onBothComplete={() => setCompare(true)}
             label={reportMode === 'work_report' ? workReportLabel(report) : '生成本周总结'} />
         </>}
-      </div>
     </div>
     <div className="insights-two-col weekly-insights">
       <section className="insight-card">
@@ -712,14 +683,9 @@ export function Daily({ focusPeriod, focusQuery, focusToken }: Target) {
     scope={scope} day={day} select={select} choose={choose}
     fromArchive={focus.token !== undefined && focusPeriod === isoWeek(day)} />;
   return <>
-    <div className="review-header">
-      <div className="review-header-left"><h1>复盘总结</h1><PeriodPicker scope={scope} select={select} /></div>
-      <div className="review-header-right">
-        <button onClick={() => choose((Number(day.slice(0, 4)) - 1) + '-01-01')}>上年</button>
-        <button onClick={() => choose(today)}>今年</button>
-        <button onClick={() => choose((Number(day.slice(0, 4)) + 1) + '-01-01')}>下年</button>
-        <WorkdeskMaterialsButton day={day} scope="year" />
-      </div>
+    <div className="period-bar">
+      <PeriodControls scope={scope} day={day} select={select} choose={choose} />
+      <WorkdeskMaterialsButton day={day} scope="year" />
     </div>
     <YearReview day={day} />
   </>;
@@ -961,17 +927,10 @@ export function Monthly({ focusPeriod, focusSection, focusQuery, focusToken }: T
   const milestoneId = focus.focusSection?.startsWith('milestone:') ? focus.focusSection.slice(10) : undefined;
   const readingId = focus.focusSection?.startsWith('reading:') ? focus.focusSection.slice(8) : undefined;
   return <>
-    <div className="review-header">
-      <div className="review-header-left">
-        <h1>成长档案</h1>
-        <PeriodPicker scope={scope} select={select} />
-      </div>
-      <div className="review-header-right">
-        <input type={scope === 'month' ? 'month' : 'date'} aria-label="统计日期"
-          value={scope === 'month' ? month : day}
-          onChange={event => { if (event.target.value) setDay(reviewTarget(event.target.value,today).day); }} />
-        <button onClick={() => openMonthly?.(month, "")}>查看个人月报</button>
-      </div>
+    <div className="period-bar">
+      <PeriodControls scope={scope} day={day} select={select}
+        choose={value => { if (canLeave()) setDay(reviewTarget(value,today).day); }} />
+      <button type="button" onClick={() => openMonthly?.(month, "")}>查看个人月报</button>
     </div>
     <GrowthStats
       day={day}

@@ -1,3 +1,4 @@
+import { ToolbarMenu } from './ToolbarMenu';
 import { WorkdeskMaterialsDialog } from './WorkdeskMaterials';
 import { AiGenerateConfirmDialog, type AiGenerateConfirmInfo } from './ConfirmDialog';
 import { ProgressRing, RadarScan } from './LoadingIndicators';
@@ -100,15 +101,16 @@ export function ReportModePicker({ mode, select, disabled = false, compare, onCo
   compare?: boolean;
   onCompare?: () => void;
 }) {
-  return <div className="editorial-seg report-mode-seg" role="group" aria-label="生成模式">
+  return <div className="tabs report-mode-tabs" role="group" aria-label="生成模式">
     {(['personal_review', 'work_report'] as const).map(key =>
       <button type="button" key={key} disabled={disabled}
+        data-mode={key}
         aria-pressed={!compare && mode === key}
         title={key === 'work_report'
           ? disabled ? '工作汇报版需要本地或混合模式，飞书主文档仅保存个人复盘' : '精炼量化，独立保存到本地工作汇报文件'
           : '个人复盘：含信息完整度自检、时间分布与上次决策回顾'}
         onClick={() => select(key)}>{key === 'work_report' ? '工作汇报' : '个人复盘'}</button>)}
-    {onCompare && <button type="button" disabled={disabled} aria-pressed={!!compare} onClick={onCompare}>对比查看</button>}
+    {onCompare && <button type="button" data-mode="compare" disabled={disabled} aria-pressed={!!compare} onClick={onCompare}>对比查看</button>}
   </div>;
 }
 
@@ -297,13 +299,16 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
   const ai = state?.ai;
   return (
     <>
-      <Action className={allowBoth ? undefined : 'primary'} disabled={!storageReady || busy || !!materialMode} run={() => run(reportMode)}>
-        {!allowBoth && <Sparkles />}
-        {label}
-      </Action>
-      {allowBoth && <Action className="primary" disabled={!storageReady || busy || !!materialMode || !api.workdesk} run={() => run('both')}>
-        <Sparkles />一键生成两版
-      </Action>}
+      <div className="generate-split">
+        <Action className="primary" disabled={!storageReady || busy || !!materialMode} run={() => run(reportMode)}>
+          <Sparkles />{label}
+        </Action>
+        {allowBoth && <ToolbarMenu compact label="更多生成方式">
+          <Action disabled={!storageReady || busy || !!materialMode || !api.workdesk} run={() => run('both')}>
+            <Sparkles />一键生成两版
+          </Action>
+        </ToolbarMenu>}
+      </div>
       {pairPhase && <small role="status">{pairPhase === 'work' ? '1/2 · 生成工作汇报' : '2/2 · 生成个人复盘'}</small>}
       {materialMode && <WorkdeskMaterialsDialog
         key={materialMode + (pairWorkConsent ? ':pair' : '')}

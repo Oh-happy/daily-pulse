@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import {
   createContext,
   useContext,
@@ -440,10 +441,22 @@ export const syncLabels = {
   unconfigured: '尚未关联',
   idle: '点击同步',
   syncing: '同步中…',
-  synced: 'Vault 已同步',
+  synced: '知识库已同步',
   conflict: '同步冲突',
   error: '同步失败'
 };
+export function HeaderSlot({ children }: { children: ReactNode }) {
+  const [host, setHost] = useState<HTMLElement | null>(() =>
+    typeof document !== 'undefined' ? document.getElementById('dp-header-slot') : null
+  );
+  useEffect(() => {
+    const el = document.getElementById('dp-header-slot');
+    if (el !== host) setHost(el);
+  }, [host]);
+  if (!host) return <>{children}</>;
+  return createPortal(children, host);
+}
+
 export function useSyncStatus(version: number, enabled = true) {
   const [status, set] = useState<import('@shared/types').VaultSyncStatus>();
   useEffect(() => {

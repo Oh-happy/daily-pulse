@@ -525,21 +525,27 @@ export class CliProvider {
     }
     const original = resolveLaunch(configuredBinary(config, this.deps), this.deps);
     const split = request.captureSplit && !guarded && config.tool === 'claude' && !config.extraArgs?.some(arg => arg.trim());
-    const launch = guarded || split ? { ...original, env: reportCliEnv(original.env, this.deps) } : original;
+    const wiki = request.wikiJson && !guarded && config.tool === 'claude';
+    if (wiki && config.extraArgs?.some(arg => arg.trim())) {
+      throw new AppError(ERROR_CODES.INVALID_INPUT, 'Wiki 无工具模式需要不含额外参数的 Claude Code 档案。');
+    }
+    const launch = guarded || split || wiki ? { ...original, env: reportCliEnv(original.env, this.deps) } : original;
     const levels = config.reasoningEffort ? (await this.listClaudeModels(request.signal, magpieBinaryPath))
       .find(model => model.id === config.model?.trim())?.reasoningEfforts : undefined;
     if (config.reasoningEffort && !levels?.includes(config.reasoningEffort)) {
       throw new AppError(ERROR_CODES.INVALID_INPUT, '当前 Claude Code 模型目录未确认该推理强度，请刷新模型列表。');
     }
     const args = buildCliArgs(split && levels?.includes('low') ? { ...config, reasoningEffort: 'low' } : config);
-    if (split) {
+    if (split || wiki) {
       if (launch.env.ANTHROPIC_API_KEY || launch.env.ANTHROPIC_AUTH_TOKEN) args.push('--bare');
       args.push('--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-        '--disable-slash-commands', '--no-session-persistence', '--system-prompt', '仅提取结构化数据，按输入要求输出 JSON。');
+        '--disable-slash-commands', '--no-session-persistence', '--system-prompt', wiki ? request.systemPrompt : '仅提取结构化数据，按输入要求输出 JSON。');
       launch.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(request.maxTokens ?? 1400);
-      launch.env.MAX_THINKING_TOKENS = '0';
+      if (split) launch.env.MAX_THINKING_TOKENS = '0';
     }
-    const rawTimeout = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    // Wiki requests can otherwise wait through multiple gateway retry cycles.
+    const configuredTimeout = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const rawTimeout = wiki ? Math.min(configuredTimeout, 55_000) : configuredTimeout;
     const timeoutMs = Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, rawTimeout));
     const combinedPrompt = [
       request.systemPrompt.trim(),
@@ -563,7 +569,8 @@ export class CliProvider {
         args.push(...REPORT_RESTRICTED_FLAGS);
       }
       request.beforeSend?.();
-      result = await this.runProcess(launch, args, combinedPrompt, timeoutMs, request.signal, cwd);
+      if (wiki) cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'daily-pulse-wiki-cli-'));
+      result = await this.runProcess(launch, args, wiki ? request.userPrompt : combinedPrompt, timeoutMs, request.signal, cwd);
     } finally {
       if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
     }

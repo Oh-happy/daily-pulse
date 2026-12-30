@@ -1,6 +1,7 @@
 import type { PresetJobSeed } from '../storage';
 
 export const BUILTIN_DAILY_SUMMARY_JOB_ID = 'builtin-daily-summary';
+export const BUILTIN_WEEKLY_SUMMARY_JOB_ID = 'builtin-weekly-summary';
 export const BUILTIN_MONTHLY_SUMMARY_JOB_ID = 'builtin-monthly-summary';
 
 export const PRESET_SCHEDULED_JOBS: readonly PresetJobSeed[] = [
@@ -16,6 +17,19 @@ export const PRESET_SCHEDULED_JOBS: readonly PresetJobSeed[] = [
     catchUpPolicy: 'run_latest',
     catchUpWindowHours: 36,
     payload: {}
+  },
+  {
+    id: BUILTIN_WEEKLY_SUMMARY_JOB_ID,
+    name: '每周复盘总结',
+    description: '每周日自动汇总本周日报、待办推进与随手记，生成每周个人复盘总结。',
+    jobType: 'daily_summary',
+    cronExpr: '15 21 * * 0',
+    timezone: 'local',
+    enabled: true,
+    isBuiltin: true,
+    catchUpPolicy: 'run_latest',
+    catchUpWindowHours: 72,
+    payload: { summaryKind: 'weekly' }
   },
   {
     id: BUILTIN_MONTHLY_SUMMARY_JOB_ID,

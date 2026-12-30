@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Globe,
   LayoutGrid,
+  NotebookPen,
   PanelLeft,
   PenLine,
   Pencil,
@@ -49,6 +50,7 @@ import Preferences from './pages/SettingsPage';
 import { HybridPlanSync, FeishuPlansBoard, TableToolbar } from './components/FeishuPlansBoard';
 import GoalsPage from './pages/GoalsPage';
 import BrowserPage from './pages/BrowserPage';
+import KnowledgePage from './pages/KnowledgePage';
 import { QuickNoteModal } from './components/Notes';
 import { MemoDrawer } from './components/MemoDrawer';
 import { GlobalSearchModal } from './components/GlobalSearch';
@@ -147,9 +149,10 @@ function formatCountdown(ms: number): string {
   const hours = Math.floor((totalMinutes % 1440) / 60);
   return hours > 0 ? `${days} 天 ${hours} 小时后` : `${days} 天后`;
 }
-const pages = [Dashboard, ReviewPage, GrowthPage, Automations, Collectors, Preferences, TodoPage, GoalsPage, BrowserPage];
+const pages = [Dashboard, ReviewPage, GrowthPage, Automations, Collectors, Preferences, TodoPage, GoalsPage, BrowserPage, KnowledgePage];
 const SETTINGS_PAGE_INDEX = pages.indexOf(Preferences);
 const BROWSER_PAGE_INDEX = pages.indexOf(BrowserPage);
+const KNOWLEDGE_PAGE_INDEX = pages.indexOf(KnowledgePage);
 const REVIEW_PAGE_INDEX = pages.indexOf(ReviewPage);
 const GROWTH_PAGE_INDEX = pages.indexOf(GrowthPage);
 const TODO_PAGE_INDEX = pages.indexOf(TodoPage);
@@ -163,7 +166,8 @@ const names = [
   '系统设置',
   '待办事项',
   '目标与计划',
-  '阅读空间'
+  '阅读空间',
+  '知识笔记'
 ];
 const icons = [
   LayoutGrid,
@@ -174,11 +178,12 @@ const icons = [
   Settings,
   CalendarCheck2,
   Target,
-  Globe
+  Globe,
+  NotebookPen
 ];
 const AUTOMATION_INDICES = [pages.indexOf(Automations), pages.indexOf(Collectors)];
 const PRIMARY_NAV_TOP = [pages.indexOf(Dashboard), REVIEW_PAGE_INDEX, GROWTH_PAGE_INDEX];
-const PRIMARY_NAV_BOTTOM = [TODO_PAGE_INDEX, GOALS_PAGE_INDEX, BROWSER_PAGE_INDEX];
+const PRIMARY_NAV_BOTTOM = [TODO_PAGE_INDEX, GOALS_PAGE_INDEX, BROWSER_PAGE_INDEX, KNOWLEDGE_PAGE_INDEX];
 const ALL_NAV_INDICES = [...PRIMARY_NAV_TOP, ...PRIMARY_NAV_BOTTOM, ...AUTOMATION_INDICES];
 const automationExpandedKey = 'dailyPulse.sidebar.automationExpanded';
 const customMottoKey = 'dailyPulse.sidebar.customMotto';
@@ -765,30 +770,20 @@ function Desktop() {
           {hidden ? <ChevronRight /> : <ChevronLeft />}
         </button>
         <main {...background}>
-          <header className="row">
+          <div className="workspace-chrome">
+          <header className="row app-top-header">
             <button title={rail === 'full' ? '切换为图标导航' : '展开完整导航'} aria-expanded={rail === 'full'} onClick={() => setRail(rail === 'full' ? 'mini' : 'full')}>
               <PanelLeft />
             </button>
-            工作区 <ChevronRight />
-            <b>{names[page]}</b>
+            <b className="header-page-title">{names[page]}</b>
+            <div id="dp-header-slot" className="header-slot" />
             <span className="grow" />
-            <button
-              className="header-ai-btn"
-              title={'AI 复盘对话（' + mod + '+J）'}
-              onClick={globalChat}
-            >
-              <Sparkles />
-              问 AI
-              <small className="header-kbd">{mod}+J</small>
-            </button>
             <Action
               className="header-search-btn"
               title={`搜索所有记录（${mod}+K）`}
               run={showSearch}
             >
               <Search />
-              <span className="header-search-label">搜索记录…</span>
-              <small className="header-kbd">{mod}+K</small>
             </Action>
             {syncEnabled && sync && (
               <Action
@@ -815,10 +810,10 @@ function Desktop() {
               <em title={vault.feishuErrorMessage}>飞书双写 · {vault.feishuReady ? '就绪' : '待配置'}</em>
             </>}
             {storageMode === 'feishu' ? (
-              <Action className="header-vault-btn" run={storageSettings}>飞书基底 · {vault.feishuReady ? '已就绪' : '待配置'}</Action>
+              <Action className="header-vault-btn" title={vault.feishuReady ? "飞书基底已就绪" : "配置飞书基底"} run={storageSettings}><FolderOpen /></Action>
             ) : <Action
               className="header-vault-btn"
-              title={vault.vaultPath ?? '选择知识库文件夹'}
+              title={vault.exists ? '打开知识库' : '选择知识库文件夹'}
               run={() =>
                 vault.exists && vault.vaultPath
                   ? ipc(api.system.openPath(vault.vaultPath))
@@ -826,9 +821,17 @@ function Desktop() {
               }
             >
               <FolderOpen />
-              {vault.exists ? '打开知识库' : '选择知识库'}
             </Action>}
+            <button
+              className="header-ai-btn" aria-label="问 AI"
+              title={'AI 复盘对话（' + mod + '+J）'}
+              onClick={globalChat}
+            >
+              <Sparkles />
+              <span>问 AI</span>
+            </button>
           </header>
+          </div>
           <div className="content">
             <WorkdeskReminderBanner notices={taskReminders} open={target => {
               if (openWorkdeskTodo(target)) setTaskReminders([]);

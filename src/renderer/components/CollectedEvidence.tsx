@@ -39,7 +39,7 @@ export function CollectedEvidenceButton({ day, collector, workspaceId, label = '
   </>;
 }
 
-function CollectedEvidenceDialog({ day, collector, workspaceId, close }: { day: string; workspaceId?: string; collector?: CollectorId; close: () => void }) {
+export function CollectedEvidenceDialog({ day, collector, workspaceId, close }: { day: string; workspaceId?: string; collector?: CollectorId; close: () => void }) {
   const { version } = useSpace();
   const [snapshots, setSnapshots] = useState<CollectorResult[]>([]);
   const [loadState, setLoadState] = useState<'loading'|'ok'|'error'>('loading');

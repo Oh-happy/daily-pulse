@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Play, Plus, Timer } from 'lucide-react';
+import { Play, Plus, Sparkles, Timer, X } from 'lucide-react';
+import {
+  normalizeCustomDates,
+  readDayFilter,
+  type ScheduleTaskKind
+} from '@shared/scheduler-rules';
 import type {
   ScheduledJob,
   UpsertScheduledJobInput,
@@ -28,8 +33,11 @@ const types = {
   monthly_summary: '月度成长大总结',
   collect_only: '仅数据采集'
 };
-const editorTypes = {
-  ...types,
+const editorTypes: Record<ScheduleTaskKind, string> = {
+  daily_summary: '每日总结',
+  weekly_summary: '每周复盘总结',
+  monthly_summary: '月度成长大总结',
+  collect_only: '仅数据采集',
   custom_prompt: '自定义 AI 任务'
 };
 const outputTargets = {
@@ -38,6 +46,14 @@ const outputTargets = {
 };
 function isCustomPromptJob(payload: Record<string, unknown> | undefined): boolean {
   return typeof payload?.customPrompt === 'string' && payload.customPrompt.trim().length > 0;
+}
+function isWeeklySummaryJob(payload: Record<string, unknown> | undefined): boolean {
+  return payload?.summaryKind === 'weekly';
+}
+function resolveEditorKind(job: UpsertScheduledJobInput): ScheduleTaskKind {
+  if (isCustomPromptJob(job.payload)) return 'custom_prompt';
+  if (isWeeklySummaryJob(job.payload)) return 'weekly_summary';
+  return job.jobType;
 }
 const status = {
   idle: '待命',
@@ -49,20 +65,70 @@ const status = {
 };
 const triggers = { scheduled: '定时', manual: '手动', catch_up: '休眠补跑', retry: '重试' };
 const scheduler = api.scheduler;
-function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => void }) {
-  const { refresh } = useSpace();
+function Editor({ job, focusAi = false, close }: { job: UpsertScheduledJobInput; focusAi?: boolean; close: () => void }) {
+  const { day, refresh } = useSpace();
   const [data, set] = useState(job),
-    [quick, update] = useState(parseCron(job.cronExpr) ?? parseCron('0 21 * * *')!);
-  const [customMode, setCustomMode] = useState(() => isCustomPromptJob(job.payload));
+    [quick, update] = useState(
+      parseCron(job.cronExpr, job.payload) ?? {
+        mode: 'daily' as const,
+        time: '21:00',
+        weekday: 0,
+        monthDay: 1,
+        customDates: []
+      }
+    );
+  const [taskKind, setTaskKind] = useState<ScheduleTaskKind>(() => resolveEditorKind(job));
   const [customPrompt, setCustomPrompt] = useState(() =>
     typeof job.payload?.customPrompt === 'string' ? job.payload.customPrompt : ''
   );
   const [outputTarget, setOutputTarget] = useState<'quick_note' | 'vault_custom'>(() =>
     job.payload?.outputTarget === 'vault_custom' ? 'vault_custom' : 'quick_note'
   );
-  const [advanced, mode] = useState(parseCron(job.cronExpr) ? 0 : 1);
+  const [dateInput, setDateInput] = useState(day);
+  const [nlPrompt, setNlPrompt] = useState('');
+  const [nlBusy, setNlBusy] = useState(false);
+  const [aiNotice, setAiNotice] = useState('');
+  const [advanced, mode] = useState(parseCron(job.cronExpr, job.payload) ? 0 : 1);
   const cron = advanced ? data.cronExpr : buildCron(quick);
   const [result, check] = useState<CronValidationResult>();
+  const customMode = taskKind === 'custom_prompt';
+  const builtinJob = 'isBuiltin' in job && Boolean(job.isBuiltin);
+
+  async function applyAiDraft() {
+    if (!nlPrompt.trim() || nlBusy) return;
+    setNlBusy(true);
+    setAiNotice('');
+    try {
+      const parsed = await ipc(scheduler.parseNaturalLanguage(nlPrompt.trim(), day));
+      set((prev) => ({
+        ...prev,
+        name: parsed.name,
+        description: parsed.description,
+        jobType:
+          parsed.kind === 'weekly_summary' || parsed.kind === 'custom_prompt'
+            ? 'daily_summary'
+            : parsed.kind
+      }));
+      if (!builtinJob) setTaskKind(parsed.kind);
+      if (parsed.kind === 'custom_prompt') {
+        setCustomPrompt(parsed.customPrompt || nlPrompt.trim());
+        setOutputTarget(parsed.outputTarget === 'vault_custom' ? 'vault_custom' : 'quick_note');
+      }
+      update({
+        mode: parsed.scheduleMode,
+        time: parsed.time,
+        weekday: parsed.weekday,
+        monthDay: parsed.monthDay,
+        customDates: parsed.customDates
+      });
+      mode(0);
+      setAiNotice(parsed.explanation);
+    } catch (e) {
+      notify('AI 解析失败：' + failure(e));
+    } finally {
+      setNlBusy(false);
+    }
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
@@ -89,29 +155,64 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
   }, [cron, data.timezone]);
   return (
     <div className="shade">
-      <section role="dialog" aria-modal className="dialog">
+      <section role="dialog" aria-modal className="dialog automation-editor-dialog">
         <h2>{job.id ? '编辑任务' : '新建定时任务'}</h2>
+        {!builtinJob && (
+          <div className="automation-ai-box">
+            <div className="automation-ai-head">
+              <Sparkles />
+              <b>AI 一句话生成任务配置</b>
+              <small>解析后自动填入下方表单，你确认无误再点「保存任务」</small>
+            </div>
+            <div className="row" style={{ gap: 8 }}>
+              <input
+                className="grow"
+                autoFocus={focusAi}
+                value={nlPrompt}
+                onChange={(e) => setNlPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void applyAiDraft();
+                  }
+                }}
+                placeholder="例如：每个工作日晚上 8 点半自动采集数据，或 2027-01-05 10:00 提醒我复盘上线"
+              />
+              <button
+                type="button"
+                className="primary"
+                disabled={nlBusy || !nlPrompt.trim()}
+                onClick={() => void applyAiDraft()}
+              >
+                <Sparkles />
+                {nlBusy ? '解析中…' : 'AI 解析填表'}
+              </button>
+            </div>
+            {aiNotice && <div className="automation-ai-result">{aiNotice}</div>}
+          </div>
+        )}
         <Field label="名称" value={data.name} set={(name) => set({ ...data, name })} />
         <Field
           label="描述"
           value={data.description}
           set={(description) => set({ ...data, description })}
         />
-        {'isBuiltin' in job && job.isBuiltin ? (
-          <small>系统内置 · {types[job.jobType]}</small>
+        {builtinJob ? (
+          <small>系统内置 · {editorTypes[taskKind]}</small>
         ) : (
           <Pick
             label="任务类型"
             options={editorTypes}
-            value={customMode ? 'custom_prompt' : data.jobType}
+            value={taskKind}
             set={(selected) => {
-              if (selected === 'custom_prompt') {
-                setCustomMode(true);
-                set({ ...data, jobType: 'daily_summary' });
-              } else {
-                setCustomMode(false);
-                set({ ...data, jobType: selected });
-              }
+              setTaskKind(selected);
+              set({
+                ...data,
+                jobType:
+                  selected === 'weekly_summary' || selected === 'custom_prompt'
+                    ? 'daily_summary'
+                    : selected
+              });
             }}
           />
         )}
@@ -120,7 +221,7 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
             <label>
               自定义 AI 提示词（自动附带当日随手记、待办、长期目标与采集摘要）
               <textarea
-                rows={4}
+                rows={3}
                 maxLength={4000}
                 value={customPrompt}
                 placeholder="例如：根据本周随手记和待办完成情况，帮我整理一份简洁的周五工作周报与下周重点建议。"
@@ -141,43 +242,109 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
           set={(i) => {
             if (i === advanced) return;
             if (i) set({ ...data, cronExpr: cron });
-            else update(parseCron(cron) ?? quick);
+            else update(parseCron(cron, data.payload) ?? quick);
             mode(i);
           }}
         />
         {advanced ? (
           <Field label="Cron 表达式" value={cron} set={(cronExpr) => set({ ...data, cronExpr })} />
         ) : (
-          <div className="row">
-            <Pick
-              label="重复"
-              options={{ daily: '每天', weekly: '每周', monthly: '每月最后一天' }}
-              value={quick.mode}
-              set={(mode) => update({ ...quick, mode })}
-            />
-            {quick.mode === 'weekly' && (
-              <label>
-                星期
-                <select
-                  value={quick.weekday}
-                  onChange={(e) => update({ ...quick, weekday: Number(e.target.value) })}
-                >
-                  {[...'日一二三四五六'].map((d, i) => (
-                    <option key={i} value={i}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              时间
-              <input
-                type="time"
-                value={quick.time}
-                onChange={(e) => update({ ...quick, time: e.target.value })}
+          <div className="stack" style={{ gap: 10 }}>
+            <div className="row">
+              <Pick
+                label="执行频率"
+                options={{
+                  daily: '每天',
+                  workday: '仅工作日（含法定调休）',
+                  non_workday: '仅非工作日（周末/节假日）',
+                  weekly: '每周',
+                  monthly_day: '每月指定日期',
+                  monthly: '每月最后一天',
+                  custom_dates: '自定义指定日期'
+                }}
+                value={quick.mode}
+                set={(m) => update({ ...quick, mode: m })}
               />
-            </label>
+              {quick.mode === 'weekly' && (
+                <label>
+                  星期
+                  <select
+                    value={quick.weekday}
+                    onChange={(e) => update({ ...quick, weekday: Number(e.target.value) })}
+                  >
+                    {[...'日一二三四五六'].map((d, i) => (
+                      <option key={i} value={i}>
+                        周{d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {quick.mode === 'monthly_day' && (
+                <Num
+                  label="每月几号"
+                  value={quick.monthDay}
+                  max={31}
+                  set={(monthDay) => update({ ...quick, monthDay: Math.max(1, Math.min(31, monthDay)) })}
+                />
+              )}
+              <label>
+                时间
+                <input
+                  type="time"
+                  value={quick.time}
+                  onChange={(e) => update({ ...quick, time: e.target.value })}
+                />
+              </label>
+            </div>
+            {quick.mode === 'custom_dates' && (
+              <div className="automation-custom-dates">
+                <div className="row" style={{ gap: 8 }}>
+                  <input
+                    type="date"
+                    aria-label="选择自定义执行日期"
+                    value={dateInput}
+                    onChange={(e) => setDateInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={!dateInput}
+                    onClick={() => {
+                      if (!dateInput) return;
+                      update({
+                        ...quick,
+                        customDates: normalizeCustomDates([...quick.customDates, dateInput])
+                      });
+                    }}
+                  >
+                    <Plus />添加日期
+                  </button>
+                </div>
+                {quick.customDates.length > 0 ? (
+                  <div className="automation-date-chips">
+                    {quick.customDates.map((d) => (
+                      <span key={d} className="automation-date-chip">
+                        {d}
+                        <button
+                          type="button"
+                          aria-label={`移除 ${d}`}
+                          onClick={() =>
+                            update({
+                              ...quick,
+                              customDates: quick.customDates.filter((item) => item !== d)
+                            })
+                          }
+                        >
+                          <X />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <small>请至少添加一个执行日期。</small>
+                )}
+              </div>
+            )}
           </div>
         )}
         <div className="notice">
@@ -208,32 +375,55 @@ function Editor({ job, close }: { job: UpsertScheduledJobInput; close: () => voi
           <button onClick={close}>取消</button>
           <Action
             className="primary"
-            disabled={!result?.valid || !data.name.trim() || (customMode && !customPrompt.trim())}
+            disabled={
+              !result?.valid ||
+              !data.name.trim() ||
+              (customMode && !customPrompt.trim()) ||
+              (!advanced && quick.mode === 'custom_dates' && quick.customDates.length === 0)
+            }
             run={async () => {
               const rawWindow = data.catchUpWindowHours ?? 48;
               const safeWindow = Number.isFinite(rawWindow)
                 ? Math.min(168, Math.max(1, Math.round(rawWindow)))
                 : 48;
-              const nextPayload = customMode
-                ? { ...(data.payload ?? {}), customPrompt: customPrompt.trim(), outputTarget }
-                : (() => {
-                    if (!data.payload) return undefined;
-                    const rest = { ...data.payload };
-                    delete rest.customPrompt;
-                    delete rest.outputTarget;
-                    return rest;
-                  })();
+              const nextPayload: Record<string, unknown> = { ...(data.payload ?? {}) };
+              if (customMode) {
+                nextPayload.customPrompt = customPrompt.trim();
+                nextPayload.outputTarget = outputTarget;
+                delete nextPayload.summaryKind;
+              } else {
+                delete nextPayload.customPrompt;
+                delete nextPayload.outputTarget;
+                if (taskKind === 'weekly_summary') nextPayload.summaryKind = 'weekly';
+                else delete nextPayload.summaryKind;
+              }
+              if (!advanced && quick.mode === 'workday') {
+                nextPayload.dayFilter = 'workday';
+                delete nextPayload.customDates;
+              } else if (!advanced && quick.mode === 'non_workday') {
+                nextPayload.dayFilter = 'non_workday';
+                delete nextPayload.customDates;
+              } else if (!advanced && quick.mode === 'custom_dates') {
+                delete nextPayload.dayFilter;
+                nextPayload.customDates = normalizeCustomDates(quick.customDates);
+              } else if (!advanced) {
+                delete nextPayload.dayFilter;
+                delete nextPayload.customDates;
+              }
               const input: UpsertScheduledJobInput = {
                 ...(data.id ? { id: data.id } : {}),
                 name: data.name.trim(),
                 ...(data.description !== undefined ? { description: data.description } : {}),
-                jobType: customMode ? 'daily_summary' : data.jobType,
+                jobType:
+                  taskKind === 'weekly_summary' || taskKind === 'custom_prompt'
+                    ? 'daily_summary'
+                    : taskKind,
                 cronExpr: cron,
                 ...(data.timezone ? { timezone: data.timezone } : {}),
                 ...(data.enabled !== undefined ? { enabled: data.enabled } : {}),
                 catchUpPolicy: data.catchUpPolicy ?? 'run_latest',
                 catchUpWindowHours: safeWindow,
-                ...(nextPayload ? { payload: nextPayload } : {})
+                payload: nextPayload
               };
               await ipc(scheduler.upsertJob(input));
               refresh();
@@ -373,9 +563,9 @@ async function execute(request: ReturnType<typeof scheduler.runNow>, refresh: ()
   refresh();
   notify(r.errorMessage || r.summaryText || status[r.status]);
 }
-function extractCronTime(cron: string): { freq: string; time: string } {
+function extractCronTime(cron: string, payload?: Record<string, unknown>): { freq: string; time: string } {
   const parts = cron.trim().split(/\s+/);
-  const full = describe(cron);
+  const full = describe(cron, payload);
   if (parts.length >= 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
     const time = `${parts[1].padStart(2, '0')}:${parts[0].padStart(2, '0')}`;
     const freq = full.replace(time, '').trim() || '定时执行';
@@ -401,6 +591,7 @@ function formatCountdown(iso?: string | null): string {
 function jobTone(job: ScheduledJob): string {
   if (!job.enabled) return 'disabled';
   if (isCustomPromptJob(job.payload)) return 'custom';
+  if (isWeeklySummaryJob(job.payload)) return 'weekly';
   if (job.jobType === 'daily_summary') return 'daily';
   if (job.jobType === 'collect_only') return 'weekly';
   if (job.jobType === 'monthly_summary') return 'monthly';
@@ -409,10 +600,17 @@ function jobTone(job: ScheduledJob): string {
 
 function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
   const { refresh } = useSpace();
-  const { freq, time } = extractCronTime(job.cronExpr);
+  const { freq, time } = extractCronTime(job.cronExpr, job.payload);
   const countdown = job.enabled ? formatCountdown(job.nextRunAt) : '';
   const failed = job.lastStatus === 'failed';
   const succeeded = job.lastStatus === 'success';
+  const dayFilter = readDayFilter(job.payload);
+  const customDates = normalizeCustomDates(job.payload?.customDates);
+  const typeLabel = isCustomPromptJob(job.payload)
+    ? '自定义 AI 任务'
+    : isWeeklySummaryJob(job.payload)
+      ? '每周复盘总结'
+      : types[job.jobType];
   return (
     <section className="automation-job-card" data-tone={jobTone(job)}>
       <div className="automation-job-head">
@@ -442,7 +640,12 @@ function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
         </div>
         <div className="automation-job-tags">
           <em>{job.isBuiltin ? '系统内置' : '自定义'}</em>
-          <em>{isCustomPromptJob(job.payload) ? '自定义 AI 任务' : types[job.jobType]}</em>
+          <em>{typeLabel}</em>
+          {dayFilter === 'workday' && <em>仅工作日</em>}
+          {dayFilter === 'non_workday' && <em>仅非工作日</em>}
+          {customDates.length > 0 && (
+            <em title={customDates.join('、')}>自定义日期 · {customDates.length}天</em>
+          )}
           <em>
             {job.catchUpPolicy === 'skip' ? '错过跳过' : '自动补跑 · ' + job.catchUpWindowHours + 'h'}
           </em>
@@ -485,8 +688,20 @@ function Job({ job, edit }: { job: ScheduledJob; edit: () => void }) {
 export default function Automations() {
   const { jobs } = useSpace();
   const [job, edit] = useState<UpsertScheduledJobInput>();
+  const [focusAi, setFocusAi] = useState(false);
   const enabledCount = jobs.filter((j) => j.enabled).length;
   const failedCount = jobs.filter((j) => j.lastStatus === 'failed').length;
+  const openNew = (withAi: boolean) => {
+    setFocusAi(withAi);
+    edit({
+      name: '',
+      jobType: 'collect_only',
+      cronExpr: '0 21 * * *',
+      enabled: true,
+      catchUpPolicy: 'run_latest',
+      catchUpWindowHours: 48
+    });
+  };
   return (
     <>
       <div className="row">
@@ -504,30 +719,22 @@ export default function Automations() {
             )}
           </div>
         </div>
-        <button
-          className="primary"
-          onClick={() =>
-            edit({
-              name: '',
-              jobType: 'collect_only',
-              cronExpr: '0 21 * * *',
-              enabled: true,
-              catchUpPolicy: 'run_latest',
-              catchUpWindowHours: 48
-            })
-          }
-        >
+        <button type="button" className="automation-ai-trigger" onClick={() => openNew(true)}>
+          <Sparkles />
+          AI 建任务
+        </button>
+        <button className="primary" onClick={() => openNew(false)}>
           <Plus />
           新建定时任务
         </button>
       </div>
       <div className="cols">
         {jobs.map((j) => (
-          <Job job={j} key={j.id} edit={() => edit(j)} />
+          <Job job={j} key={j.id} edit={() => { setFocusAi(false); edit(j); }} />
         ))}
       </div>
       <History />
-      {job && <Editor job={job} close={() => edit(undefined)} />}
+      {job && <Editor job={job} focusAi={focusAi} close={() => edit(undefined)} />}
     </>
   );
 }

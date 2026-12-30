@@ -1,3 +1,4 @@
+import { WikiIngestDialog } from '../components/WikiIngestDialog';
 import { collectArticle } from '../components/ReadingLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
@@ -118,6 +119,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
   const [pageSize, setPageSize] = useState(20);
   const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [compileId, setCompileId] = useState<string>();
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
   const [drawerNote, setDrawerNote] = useState('');
   const [notice, setNotice] = useState<{ text: string; kind: 'info' | 'success' | 'error' } | null>(null);
@@ -461,6 +463,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
 
   return (
     <div className="browser-page" data-chrome={showChrome}>
+      {compileId && <WikiIngestDialog initial={{ type: 'reading', id: compileId }} close={() => setCompileId(undefined)} />}
       {showChrome && (
         <>
           <div className="browser-tabs" role="tablist" aria-label="阅读空间标签">
@@ -582,7 +585,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
         )}
         {!active && (
           <div className="reading-workbench">
-            <header className="reading-workbench-head">
+            <div className="reading-workbench-head">
               <div>
                 <div className="reading-workbench-title">
                   <span className="reading-workbench-badge"><BookOpenText /></span>
@@ -593,7 +596,7 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
               <Action className="primary reading-import-cta" run={importDocument}>
                 <FileUp />＋ 导入本地文档
               </Action>
-            </header>
+            </div>
 
             <form className="reading-omni-bar" onSubmit={submit}>
               <Search className="reading-omni-icon" />
@@ -933,9 +936,9 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
               )}
             </section>
 
-            <footer className="reading-workbench-foot">
+            <div className="reading-workbench-foot">
               支持文档「右键 → 打开方式 → DailyPulse」自动导入总结，也支持 <code>dailypulse://open?url=...</code> 快捷直达
-            </footer>
+            </div>
           </div>
         )}
         {!active && selectedArticle && (
@@ -1017,7 +1020,9 @@ export default function BrowserPage({ searchOpen }: { searchOpen: boolean }) {
                   </div>
                 )}
               </div>
-              <div className="reading-drawer-foot">
+              <div className="reading-drawer-foot wiki-reading-actions">
+                <button type="button" disabled={drawerNote !== selectedArticle.note}
+                  title="编译已保存的摘要与笔记" onClick={() => setCompileId(selectedArticle.id)}>✦ 编译到 Wiki</button>
                 <button
                   type="button"
                   onClick={() => {

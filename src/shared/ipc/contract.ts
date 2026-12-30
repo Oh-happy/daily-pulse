@@ -1,3 +1,12 @@
+import type { WikiPageMeta, WikiPageDocument, WikiPageInput, WikiIngestSource, WikiIngestPlan, WikiGraphData, WikiQueryResult, WikiLintReport } from '../wiki';
+import type { ReadingItem } from '../reading';
+import type { ParsedScheduledJobDraft } from '../scheduler-rules';
+import type {
+  KnowledgeNoteDocument,
+  KnowledgeNoteMeta,
+  SaveKnowledgeImageInput,
+  SaveKnowledgeNoteInput
+} from '../knowledge';
 import type {
   WorkdeskCandidate, WorkdeskCandidateSource, WorkdeskCandidateAcceptance, WorkdeskCandidateResult, WorkdeskEvent, WorkdeskEventInput, WorkdeskEventRef,
   WorkdeskCaptureInput, WorkdeskChange, WorkdeskDeriveTaskInput, WorkdeskMaterialsInput,
@@ -288,6 +297,31 @@ export interface DailyPulseApi {
     onRoadmapSaved: (listener: (before: string, after: string) => void) => () => void;
     onFileChanged: (listener: (event: MarkdownFileChangedEvent) => void) => () => void;
   };
+  wiki: {
+    list: () => Promise<IpcResult<WikiPageMeta[]>>;
+    read: (slug: string) => Promise<IpcResult<WikiPageDocument>>;
+    save: (page: WikiPageInput) => Promise<IpcResult<WikiPageDocument>>;
+    delete: (slug: string, revision: string) => Promise<IpcResult<void>>;
+    readAsset: (path: string) => Promise<IpcResult<string | null>>;
+    readIndex: () => Promise<IpcResult<string>>;
+    readLog: () => Promise<IpcResult<string>>;
+    readings: () => Promise<IpcResult<ReadingItem[]>>;
+    getGraph: () => Promise<IpcResult<WikiGraphData>>;
+    planIngest: (sources: WikiIngestSource[]) => Promise<IpcResult<WikiIngestPlan>>;
+    applyIngest: (token: string) => Promise<IpcResult<string[]>>;
+    query: (question: string) => Promise<IpcResult<WikiQueryResult>>;
+    saveQueryAnswer: (question: string, result: WikiQueryResult) => Promise<IpcResult<WikiPageDocument>>;
+    lint: (deep: boolean) => Promise<IpcResult<WikiLintReport>>;
+  };
+  knowledge: {
+    list: () => Promise<IpcResult<KnowledgeNoteMeta[]>>;
+    read: (fileName: string) => Promise<IpcResult<KnowledgeNoteDocument | null>>;
+    save: (input: SaveKnowledgeNoteInput) => Promise<IpcResult<KnowledgeNoteDocument>>;
+    delete: (fileName: string) => Promise<IpcResult<{ ok: true }>>;
+    saveImage: (input: SaveKnowledgeImageInput) => Promise<IpcResult<{ relativePath: string }>>;
+    readAsset: (relativePath: string) => Promise<IpcResult<string | null>>;
+    importMarkdown: () => Promise<IpcResult<KnowledgeNoteDocument[]>>;
+  };
   scheduler: {
     listJobs: () => Promise<IpcResult<ScheduledJob[]>>;
     upsertJob: (input: UpsertScheduledJobInput) => Promise<IpcResult<ScheduledJob>>;
@@ -299,6 +333,7 @@ export interface DailyPulseApi {
     getRunDetail: (runId: string) => Promise<IpcResult<JobRunRecord | null>>;
     retryRun: (runId: string) => Promise<IpcResult<JobRunRecord>>;
     validateCron: (cronExpr: string, timezone?: string) => Promise<IpcResult<CronValidationResult>>;
+    parseNaturalLanguage: (prompt: string, today: string) => Promise<IpcResult<ParsedScheduledJobDraft>>;
     onRunUpdated: (listener: (run: JobRunRecord) => void) => () => void;
   };
   vaultSync: {

@@ -314,6 +314,8 @@ const api: DailyPulseApi = {
     retryRun: (runId: string) => ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_RETRY_RUN, runId),
     validateCron: (cronExpr: string, timezone?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_VALIDATE_CRON, cronExpr, timezone),
+    parseNaturalLanguage: (prompt: string, today: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.SCHEDULER_PARSE_NL, prompt, today),
     onRunUpdated: (listener: (run: JobRunRecord) => void) => {
       const wrapped = (_ipcEvent: IpcRendererEvent, payload: JobRunRecord) => {
         listener(payload);
@@ -385,6 +387,31 @@ const api: DailyPulseApi = {
         ipcRenderer.removeListener(IPC_CHANNELS.PIPELINE_PROGRESS, wrapped);
       };
     }
+  },
+  wiki: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.WIKI_LIST),
+    read: (slug) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_READ, slug),
+    save: (page) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_SAVE, page),
+    delete: (slug, revision) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_DELETE, slug, revision),
+    readAsset: (path) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_READ_ASSET, path),
+    readIndex: () => ipcRenderer.invoke(IPC_CHANNELS.WIKI_READ_INDEX),
+    readLog: () => ipcRenderer.invoke(IPC_CHANNELS.WIKI_READ_LOG),
+    readings: () => ipcRenderer.invoke(IPC_CHANNELS.WIKI_READINGS),
+    getGraph: () => ipcRenderer.invoke(IPC_CHANNELS.WIKI_GET_GRAPH),
+    planIngest: (sources) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_PLAN_INGEST, sources),
+    applyIngest: (token) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_APPLY_INGEST, token),
+    query: (question) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_QUERY, question),
+    saveQueryAnswer: (question, result) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_SAVE_QUERY_ANSWER, question, result),
+    lint: (deep) => ipcRenderer.invoke(IPC_CHANNELS.WIKI_LINT, deep),
+  },
+  knowledge: {
+    list: () => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_LIST),
+    read: (fileName) => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_READ, fileName),
+    save: (input) => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_SAVE, input),
+    delete: (fileName) => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_DELETE, fileName),
+    saveImage: (input) => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_SAVE_IMAGE, input),
+    readAsset: (relativePath) => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_READ_ASSET, relativePath),
+    importMarkdown: () => ipcRenderer.invoke(IPC_CHANNELS.KNOWLEDGE_IMPORT_MARKDOWN)
   }
 };
 

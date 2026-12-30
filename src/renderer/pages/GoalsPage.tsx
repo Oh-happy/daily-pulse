@@ -1155,7 +1155,7 @@ function GoalsPageWorkspace({ focusGoalId, focusToken }: GoalsPageProps) {
         </section>
       </div>
 
-      <div className="row goals-filters">
+      <div className="editorial-seg goals-seg" role="group" aria-label="目标筛选">
         {FILTER_OPTIONS.map(([key, label]) => (
           <button
             type="button"

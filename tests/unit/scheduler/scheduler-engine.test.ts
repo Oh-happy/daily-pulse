@@ -37,10 +37,11 @@ describe('SchedulerEngine & RunnerRegistry', () => {
     await engine.start();
 
     const jobs = await engine.listJobs();
-    expect(jobs).toHaveLength(2);
+    expect(jobs).toHaveLength(3);
     expect(jobs.map((j) => j.id)).toEqual([
       BUILTIN_DAILY_SUMMARY_JOB_ID,
-      BUILTIN_MONTHLY_SUMMARY_JOB_ID
+      BUILTIN_MONTHLY_SUMMARY_JOB_ID,
+      'builtin-weekly-summary'
     ]);
     expect(jobs[0].isBuiltin).toBe(true);
     expect(jobs[1].isBuiltin).toBe(true);
@@ -112,7 +113,7 @@ describe('SchedulerEngine & RunnerRegistry', () => {
     });
 
     const jobsAfterBad = await engine.listJobs();
-    expect(jobsAfterBad).toHaveLength(3);
+    expect(jobsAfterBad).toHaveLength(4);
 
     const toggled = await engine.toggleJob(created.id, false);
     expect(toggled.enabled).toBe(false);

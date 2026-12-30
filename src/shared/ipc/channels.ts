@@ -151,6 +151,7 @@ export const IPC_CHANNELS = {
   SCHEDULER_GET_RUN_DETAIL: 'scheduler:getRunDetail',
   SCHEDULER_RETRY_RUN: 'scheduler:retryRun',
   SCHEDULER_VALIDATE_CRON: 'scheduler:validateCron',
+  SCHEDULER_PARSE_NL: 'scheduler:parseNaturalLanguage',
   SCHEDULER_RUN_UPDATED: 'scheduler:runUpdated',
 
   // AI Engine
@@ -184,7 +185,30 @@ export const IPC_CHANNELS = {
   PIPELINE_LIST_MILESTONES: 'pipeline:listMilestones',
   PIPELINE_ADOPT_MILESTONE: 'pipeline:adoptMilestone',
   PIPELINE_DISMISS_MILESTONE: 'pipeline:dismissMilestone',
-  PIPELINE_PROGRESS: 'pipeline:progress'
+  PIPELINE_PROGRESS: 'pipeline:progress',
+
+  // Knowledge Notes
+  WIKI_LIST: 'wiki:list',
+  WIKI_READ: 'wiki:read',
+  WIKI_SAVE: 'wiki:save',
+  WIKI_DELETE: 'wiki:delete',
+  WIKI_READ_ASSET: 'wiki:readAsset',
+  WIKI_READ_INDEX: 'wiki:readIndex',
+  WIKI_READ_LOG: 'wiki:readLog',
+  WIKI_READINGS: 'wiki:readings',
+  WIKI_GET_GRAPH: 'wiki:getGraph',
+  WIKI_PLAN_INGEST: 'wiki:planIngest',
+  WIKI_APPLY_INGEST: 'wiki:applyIngest',
+  WIKI_QUERY: 'wiki:query',
+  WIKI_SAVE_QUERY_ANSWER: 'wiki:saveQueryAnswer',
+  WIKI_LINT: 'wiki:lint',
+  KNOWLEDGE_LIST: 'knowledge:list',
+  KNOWLEDGE_READ: 'knowledge:read',
+  KNOWLEDGE_SAVE: 'knowledge:save',
+  KNOWLEDGE_DELETE: 'knowledge:delete',
+  KNOWLEDGE_SAVE_IMAGE: 'knowledge:saveImage',
+  KNOWLEDGE_READ_ASSET: 'knowledge:readAsset',
+  KNOWLEDGE_IMPORT_MARKDOWN: 'knowledge:importMarkdown'
 } as const;
 
 export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];

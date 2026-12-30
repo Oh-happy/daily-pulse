@@ -33,6 +33,7 @@ import {
   canLeave,
   failure,
   Field,
+  HeaderSlot,
   ipc,
   mod,
   notify,
@@ -510,48 +511,68 @@ function Engine() {
       : undefined;
 
   return (
-    <section data-dirty={isDirty}>
-      <div className="row">
+    <section className="settings-engine-section" data-dirty={isDirty}>
+      <div className="row settings-section-head">
         <h2>AI 总结引擎 · 多模型配置档案</h2>
-        <Action
-          disabled={busy}
-          run={async () => {
-            setCcImportOpen((v) => !v);
-            if (!ccImportOpen) {
-              const r = await ipc(api.ai.detectCcSwitch(ccImportDbPath || undefined));
-              if (mounted.current) setCcImportDetect(r);
-            }
-          }}
-        >
-          ⚡ 从 CC-Switch 导入
-        </Action>
-        <button
-          disabled={busy}
-          onClick={() => {
-            const fresh = createProfileDraft('api');
-            setEditingId(fresh.id);
-            setDraft(fresh);
-            setModels([]);
-            setMessage('正在新建档案，填写后点击「保存档案」生效');
-          }}
-        >
-          ＋ 新建模型档案
-        </button>
+        <div className="row settings-head-actions">
+          <Action
+            disabled={busy}
+            run={async () => {
+              setCcImportOpen((v) => !v);
+              if (!ccImportOpen) {
+                const r = await ipc(api.ai.detectCcSwitch(ccImportDbPath || undefined));
+                if (mounted.current) setCcImportDetect(r);
+              }
+            }}
+          >
+            ⚡ 从 CC-Switch 导入
+          </Action>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => {
+              const fresh = createProfileDraft('api');
+              setEditingId(fresh.id);
+              setDraft(fresh);
+              setModels([]);
+              setMessage('正在新建档案，填写后点击「保存档案」生效');
+            }}
+          >
+            ＋ 新建模型档案
+          </button>
+        </div>
       </div>
 
-      <div className="notice">
-        <div>
-          <b>当前主总结引擎</b>：{activeProfile ? `${activeProfile.name}（${providerLabels[activeProfile.provider]} · ${describeProfileModel(activeProfile)}）` : '未配置'}
+      <div className="settings-engine-overview">
+        <div className="settings-overview-card" data-role="primary">
+          <span className="settings-overview-label">当前主总结引擎</span>
+          <strong>{activeProfile ? activeProfile.name : '未配置'}</strong>
+          <small>
+            {activeProfile
+              ? `${providerLabels[activeProfile.provider]} · ${describeProfileModel(activeProfile)}`
+              : '请在下方选择一个档案设为主引擎'}
+          </small>
         </div>
-        <div>
-          <b>备用兜底引擎</b>：
-          {!fallback.enabled
-            ? '未开启自动兜底（默认不静默切换付费 API）'
-            : fallbackProfile
-              ? `${fallbackProfile.name}（${providerLabels[fallbackProfile.provider]} · ${describeProfileModel(fallbackProfile)}）`
-              : fallback.mode === 'magpie_model'
-                ? `Magpie 同网关模型：${fallback.magpieModel || '未填'}`
-                : `${providerLabels[fallback.provider]}（${fallback.providerModelOverride || '沿用其默认配置'}）`}
+        <div className="settings-overview-card" data-role="backup">
+          <span className="settings-overview-label">备用兜底引擎</span>
+          <strong>
+            {!fallback.enabled
+              ? '未开启自动兜底'
+              : fallbackProfile
+                ? fallbackProfile.name
+                : fallback.mode === 'magpie_model'
+                  ? 'Magpie 同网关模型'
+                  : providerLabels[fallback.provider]}
+          </strong>
+          <small>
+            {!fallback.enabled
+              ? '默认不静默切换付费 API'
+              : fallbackProfile
+                ? `${providerLabels[fallbackProfile.provider]} · ${describeProfileModel(fallbackProfile)}`
+                : fallback.mode === 'magpie_model'
+                  ? fallback.magpieModel || '未填'
+                  : fallback.providerModelOverride || '沿用其默认配置'}
+          </small>
         </div>
       </div>
 
@@ -660,118 +681,125 @@ function Engine() {
         </section>
       )}
 
-      <div className="stack" style={{ gap: 10 }}>
+      <div className="stack settings-profile-list" style={{ gap: 10 }}>
         {profiles.map((p) => {
           const isPrimary = p.id === activeProfileId;
           const isBackup = fallback.enabled && fallbackProfileId === p.id;
           return (
             <div
               key={p.id}
-              className="row"
-              style={{
-                border: '1px solid var(--line)',
-                borderRadius: 12,
-                padding: '12px 14px',
-                background: editingId === p.id ? 'var(--bg)' : 'var(--surface)'
-              }}
+              className="row settings-profile-card"
+              data-role={isPrimary ? 'primary' : isBackup ? 'backup' : 'idle'}
+              data-editing={editingId === p.id}
             >
-              <div className="grow">
+              <div className="grow settings-profile-info">
                 <div className="row" style={{ gap: 6 }}>
                   <b>{p.name}</b>
-                  <em>{providerLabels[p.provider]}</em>
-                  {isPrimary && <em>主引擎</em>}
-                  {isBackup && <em>备用兜底</em>}
+                  <em className="settings-provider-pill">{providerLabels[p.provider]}</em>
+                  {isPrimary && <em className="settings-role-pill" data-role="primary">主引擎</em>}
+                  {isBackup && <em className="settings-role-pill" data-role="backup">备用兜底</em>}
                 </div>
                 <small>{describeProfileModel(p)}</small>
               </div>
-              <Action
-                disabled={busy || isPrimary}
-                run={async () => {
-                  const nextFallbackId = fallbackProfileId === p.id ? null : fallbackProfileId;
-                  const nextFallback =
-                    fallbackProfileId === p.id ? { ...fallback, enabled: false } : fallback;
-                  await persistConfig(profiles, p.id, nextFallbackId, nextFallback, `已将「${p.name}」设为主总结引擎`);
-                }}
-              >
-                设为主引擎
-              </Action>
-              <Action
-                disabled={busy || isPrimary || isBackup}
-                run={async () => {
-                  const nextFallback = { ...fallback, enabled: true, mode: 'provider' as const, provider: p.provider };
-                  await persistConfig(
-                    profiles,
-                    activeProfileId,
-                    p.id,
-                    nextFallback,
-                    `已将「${p.name}」设为备用兜底引擎`
-                  );
-                }}
-              >
-                设为备用兜底
-              </Action>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  setEditingId(p.id);
-                  setDraft(p);
-                  setModels([]);
-                  setMessage('');
-                }}
-              >
-                编辑
-              </button>
-              <Action
-                disabled={busy}
-                run={async () => {
-                  const copyId = `profile-${crypto.randomUUID().slice(0, 8)}`;
-                  const cloned: AiModelProfile =
-                    p.provider === 'api'
-                      ? {
-                          ...structuredClone(p),
-                          id: copyId,
-                          name: `${p.name} 副本`.slice(0, 80),
-                          api: { ...p.api, secretRef: `ai.profile.${copyId}` },
-                          createdAt: new Date().toISOString(),
-                          updatedAt: new Date().toISOString()
-                        }
-                      : {
-                          ...structuredClone(p),
-                          id: copyId,
-                          name: `${p.name} 副本`.slice(0, 80),
-                          createdAt: new Date().toISOString(),
-                          updatedAt: new Date().toISOString()
-                        };
-                  const nextProfiles = [...profiles, cloned];
-                  await persistConfig(nextProfiles, activeProfileId, fallbackProfileId, fallback, '已复制模型档案');
-                  setEditingId(cloned.id);
-                  setDraft(cloned);
-                  if (cloned.provider === 'api') {
-                    setMessage('已复制档案（新档案使用独立密钥槽，请重新保存 API Key）');
-                  }
-                }}
-              >
-                复制
-              </Action>
-              <Action
-                disabled={busy}
-                run={async () => {
-                  const result = await ipc(api.ai.testProfile(p.id));
-                  setMessage(`[${p.name}] ` + (result.ok ? '通过' : '失败') + ' · ' + result.message);
-                }}
-              >
-                测试
-              </Action>
-              <Action disabled={busy || profiles.length <= 1} run={() => deleteProfile(p)}>
-                删除
-              </Action>
+              <div className="row settings-profile-actions">
+                {!isPrimary && (
+                  <Action
+                    disabled={busy}
+                    run={async () => {
+                      const nextFallbackId = fallbackProfileId === p.id ? null : fallbackProfileId;
+                      const nextFallback =
+                        fallbackProfileId === p.id ? { ...fallback, enabled: false } : fallback;
+                      await persistConfig(profiles, p.id, nextFallbackId, nextFallback, `已将「${p.name}」设为主总结引擎`);
+                    }}
+                  >
+                    设为主引擎
+                  </Action>
+                )}
+                {!isPrimary && !isBackup && (
+                  <Action
+                    disabled={busy}
+                    run={async () => {
+                      const nextFallback = { ...fallback, enabled: true, mode: 'provider' as const, provider: p.provider };
+                      await persistConfig(
+                        profiles,
+                        activeProfileId,
+                        p.id,
+                        nextFallback,
+                        `已将「${p.name}」设为备用兜底引擎`
+                      );
+                    }}
+                  >
+                    设为备用兜底
+                  </Action>
+                )}
+                <button
+                  disabled={busy}
+                  aria-pressed={editingId === p.id}
+                  onClick={() => {
+                    setEditingId(p.id);
+                    setDraft(p);
+                    setModels([]);
+                    setMessage('');
+                  }}
+                >
+                  编辑
+                </button>
+                <Action
+                  disabled={busy}
+                  run={async () => {
+                    const copyId = `profile-${crypto.randomUUID().slice(0, 8)}`;
+                    const cloned: AiModelProfile =
+                      p.provider === 'api'
+                        ? {
+                            ...structuredClone(p),
+                            id: copyId,
+                            name: `${p.name} 副本`.slice(0, 80),
+                            api: { ...p.api, secretRef: `ai.profile.${copyId}` },
+                            createdAt: new Date().toISOString(),
+                            updatedAt: new Date().toISOString()
+                          }
+                        : {
+                            ...structuredClone(p),
+                            id: copyId,
+                            name: `${p.name} 副本`.slice(0, 80),
+                            createdAt: new Date().toISOString(),
+                            updatedAt: new Date().toISOString()
+                          };
+                    const nextProfiles = [...profiles, cloned];
+                    await persistConfig(nextProfiles, activeProfileId, fallbackProfileId, fallback, '已复制模型档案');
+                    setEditingId(cloned.id);
+                    setDraft(cloned);
+                    if (cloned.provider === 'api') {
+                      setMessage('已复制档案（新档案使用独立密钥槽，请重新保存 API Key）');
+                    }
+                  }}
+                >
+                  复制
+                </Action>
+                <Action
+                  disabled={busy}
+                  run={async () => {
+                    const result = await ipc(api.ai.testProfile(p.id));
+                    setMessage(`[${p.name}] ` + (result.ok ? '通过' : '失败') + ' · ' + result.message);
+                  }}
+                >
+                  测试
+                </Action>
+                <Action
+                  className="settings-delete-btn"
+                  disabled={busy || profiles.length <= 1}
+                  run={() => deleteProfile(p)}
+                >
+                  删除
+                </Action>
+              </div>
             </div>
           );
         })}
       </div>
 
       {draft && (
-        <fieldset disabled={busy} style={{ border: '1px solid var(--line)', borderRadius: 12, padding: 16 }}>
+        <fieldset disabled={busy} className="settings-profile-editor">
           <h3>{profiles.some((p) => p.id === draft.id) ? `编辑档案：${draft.name}` : '新建模型档案'}</h3>
           <div className="row end">
             <Field
@@ -1128,7 +1156,7 @@ function Engine() {
         </fieldset>
       )}
 
-      <div>
+      <div className="settings-fallback-card stack">
         <h3>主备自动兜底（可选）</h3>
         <Toggle
           label="主引擎失败时自动切换备用模型（默认关闭）"
@@ -1594,12 +1622,12 @@ function Desktop() {
           ))}
         </div>
         <Toggle
-          label="自动监听 Vault 外部文件变更"
+          label="自动监听知识库外部文件变更"
           value={vaultCfg.autoWatch}
           set={async (autoWatch) => {
             await ipc(api.settings.updateSection('vault.config', { ...vaultCfg, autoWatch }));
             refresh();
-            notify(autoWatch ? '已开启 Vault 自动监听' : '已关闭 Vault 自动监听');
+            notify(autoWatch ? '已开启知识库自动监听' : '已关闭知识库自动监听');
           }}
         />
         <div className="row">
@@ -1743,17 +1771,18 @@ export default function Preferences() {
     return () => window.removeEventListener('vault-settings', open);
   }, []);
   return (
-    <>
-      <h1>系统设置</h1>
-      <Tabs
-        items={['AI 引擎', 'Prompt 模板', '素材授权', '知识库与桌面']}
-        index={index}
-        set={(i) => {
-          if (i !== index && canLeave()) set(i);
-        }}
-      />
+    <div className="settings-page stack">
+      <HeaderSlot>
+        <Tabs
+          items={['AI 引擎', 'Prompt 模板', '素材授权', '知识库与桌面']}
+          index={index}
+          set={(i) => {
+            if (i !== index && canLeave()) set(i);
+          }}
+        />
+      </HeaderSlot>
       {[<Engine />, <Prompts />, <MaterialPermissions />, <Desktop />][index]}
-    </>
+    </div>
   );
 }
 
@@ -1777,7 +1806,7 @@ function GitSettings() {
   return (
     <div data-dirty={dirty}>
       <h3>Git 双机自动同步</h3>
-      <small>请使用专用私有仓库。同步会提交整个 Vault 中所有未忽略的文件，包括手写笔记。</small>
+      <small>请使用专用私有仓库。同步会提交整个知识库中所有未忽略的文件，包括手写笔记。</small>
       <Toggle
         label="启用 Git 私有仓库双向同步"
         value={draft.enabled}

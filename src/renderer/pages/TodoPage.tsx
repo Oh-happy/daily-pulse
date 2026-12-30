@@ -2,7 +2,7 @@ import { holidayOn, holidaySummary } from '@shared/china-holidays';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Trash2, CalendarClock, Ellipsis, SlidersHorizontal, ChevronDown, Plus } from 'lucide-react';
 import { MarkdownDualEditor } from '../components/Markdown';
-import { Action, api, ipc, notify, useRead, useSpace, useTick } from '../components/ui';
+import { Action, api, HeaderSlot, ipc, notify, useRead, useSpace, useTick } from '../components/ui';
 import { WorkdeskInbox } from '../components/WorkdeskInbox';
 import { WorkdeskTrash } from '../components/WorkdeskTrash';
 import { WorkdeskOutcomeEditor, WorkdeskTaskDetail, type WorkdeskTaskPatch } from '../components/WorkdeskTaskDetails';
@@ -756,15 +756,14 @@ export default function TodoPage({ initialDate, focusIndex, focusToken, target, 
     focusRecordId={mode === 'all' ? record : undefined} onDerived={onChanged} onOpenTask={openTask} onChanged={onChanged} />;
   // Keep the task editor mounted while switching tabs, including unfinished add/rename drafts.
   return <div className="stack">
-    <div className="workdesk-todo-nav">
-      <h1>待办事项</h1>
-      <div className="editorial-seg" role="group" aria-label="待办事项视图">
+    <HeaderSlot>
+      <div className="tabs todo-mode-tabs header-tabs" role="group" aria-label="待办事项视图">
         {nav.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} onClick={() => selectView(id)}>{label}</button>)}
       </div>
       <TodoMenu label="更多操作" trigger={<Ellipsis />}><div ref={setRoadmapMenu} /><button type="button" aria-pressed={view === 'trash'} onClick={event => {
         event.currentTarget.closest('details')?.removeAttribute('open'); selectView('trash');
       }}>回收站</button></TodoMenu>
-    </div>
+    </HeaderSlot>
     <div className="workdesk-tab-panel" hidden={view !== 'tasks'}>
       {(remoteTasks || !vault.exists) ? <>{remoteTasks ?? <section>
         连接本地知识库后可管理 Plans/roadmap.md；原始记录仍可离线保存在收集箱。

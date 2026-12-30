@@ -429,7 +429,7 @@ describe('System integration (AutoStart, Shortcuts, PowerMonitor, Tray) and Sche
       const jobsRes = await invokeHandler<ScheduledJob[]>(IPC_CHANNELS.SCHEDULER_LIST_JOBS);
       expect(jobsRes.ok).toBe(true);
       if (jobsRes.ok) {
-        expect(jobsRes.data).toHaveLength(2);
+        expect(jobsRes.data).toHaveLength(3);
       }
 
       const deleteBuiltinRes = await invokeHandler<boolean>(

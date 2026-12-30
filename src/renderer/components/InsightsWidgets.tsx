@@ -78,9 +78,15 @@ export function DailyScoreStrip({
       </div>
       <div className="row mood-options" role="group" aria-label="今日情绪">
         <small>今日情绪</small>
-        {MOODS.map(mood => (
-          <button key={mood} type="button" disabled={saving} aria-pressed={config.moods?.[day] === mood}
-            onClick={() => void pick(mood)}>{mood}</button>
+        {MOODS.map((mood, idx) => (
+          <button
+            key={mood}
+            type="button"
+            disabled={saving}
+            data-pastel={['mint', 'sky', 'butter', 'lavender', 'peach'][idx % 5]}
+            aria-pressed={config.moods?.[day] === mood}
+            onClick={() => void pick(mood)}
+          >{mood}</button>
         ))}
       </div>
     </div>

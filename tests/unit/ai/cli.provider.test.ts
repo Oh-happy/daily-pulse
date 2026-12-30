@@ -407,6 +407,11 @@ it('discovers only Claude-visible Magpie models through the read-only command an
   await provider.generate({systemPrompt:'sys',userPrompt:'mock',captureSplit:true,maxTokens:1400},
     {tool:'claude',model:'my-claude/glm-5.4',reasoningEffort:'high',timeoutMs:5000});
   expect(calls[6].args).toEqual(expect.arrayContaining(['--effort','low','--tools','','--no-session-persistence','--strict-mcp-config']));
+  await provider.generate({systemPrompt:'wiki',userPrompt:'data',wikiJson:true,maxTokens:8192},
+    {tool:'claude',model:'my-claude/glm-5.4',reasoningEffort:'high',timeoutMs:5000});
+  expect(calls[8].args).toEqual(expect.arrayContaining(['--effort','high','--tools','','--no-session-persistence','--strict-mcp-config','--system-prompt','wiki']));
+  expect(calls[8].prompt.trim()).toBe('data');
+
 
 });
 
@@ -499,4 +504,24 @@ describe('Governed report CLI boundary', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].stdin).toBe('');
   });
+});
+
+it.each([[180_000, 55_000], [20_000, 20_000]])('caps the Wiki Claude wait while respecting a shorter timeout (%i)', async (timeoutMs, limit) => {
+  vi.useFakeTimers();
+  try {
+    const child = createFakeChild();
+    const provider = new CliProvider({ platform: 'linux', spawn: () => child });
+    const call = provider.generate(
+      { systemPrompt: 'wiki', userPrompt: '{}', wikiJson: true },
+      { tool: 'claude', timeoutMs }
+    );
+    vi.advanceTimersByTime(limit - 1);
+    expect(child.kill).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    await expect(call).rejects.toThrow(String(limit));
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    child.emit('close', 143);
+  } finally {
+    vi.useRealTimers();
+  }
 });

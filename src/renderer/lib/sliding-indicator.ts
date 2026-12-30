@@ -41,8 +41,16 @@ function syncContainer(container: HTMLElement) {
 
   const left = active.offsetLeft;
   const width = active.offsetWidth;
+  const prevLeft = Number(indicator.dataset.prevLeft);
+  const moved = !isNew && Number.isFinite(prevLeft) && Math.abs(left - prevLeft) > 6;
+  indicator.dataset.prevLeft = String(left);
   indicator.style.transform = `translateX(${left}px)`;
   indicator.style.width = `${width}px`;
+  if (moved) {
+    delete indicator.dataset.stretching;
+    void indicator.offsetWidth;
+    indicator.dataset.stretching = '1';
+  }
   if (active.dataset.category) indicator.dataset.category = active.dataset.category;
   else delete indicator.dataset.category;
   container.dataset.hasIndicator = 'true';
@@ -103,6 +111,7 @@ export function initSlidingIndicators(): () => void {
 
   const observed = new Set<HTMLElement>();
   const scrollBound = new Set<HTMLElement>();
+  const spotlightBound = new Map<HTMLElement, { move: (e: PointerEvent) => void; leave: () => void }>();
   let frame = 0;
 
   const resizeObserver =
@@ -146,6 +155,21 @@ export function initSlidingIndicators(): () => void {
       if (scroller && !scrollBound.has(scroller)) {
         scrollBound.add(scroller);
         scroller.addEventListener('scroll', onNavScroll, { passive: true });
+      }
+      if (!spotlightBound.has(nav)) {
+        const move = (e: PointerEvent) => {
+          if (e.pointerType !== 'mouse') return;
+          const rect = nav.getBoundingClientRect();
+          nav.style.setProperty('--spot-x', `${Math.round(e.clientX - rect.left)}px`);
+          nav.style.setProperty('--spot-y', `${Math.round(e.clientY - rect.top)}px`);
+          nav.style.setProperty('--spot-opacity', '1');
+        };
+        const leave = () => {
+          nav.style.setProperty('--spot-opacity', '0');
+        };
+        nav.addEventListener('pointermove', move, { passive: true });
+        nav.addEventListener('pointerleave', leave, { passive: true });
+        spotlightBound.set(nav, { move, leave });
       }
       syncSidebarNav(nav);
     }
@@ -195,6 +219,11 @@ export function initSlidingIndicators(): () => void {
     observed.clear();
     for (const scroller of scrollBound) scroller.removeEventListener('scroll', onNavScroll);
     scrollBound.clear();
+    for (const [nav, handlers] of spotlightBound) {
+      nav.removeEventListener('pointermove', handlers.move);
+      nav.removeEventListener('pointerleave', handlers.leave);
+    }
+    spotlightBound.clear();
     window.removeEventListener('resize', scheduleSync);
   };
 }

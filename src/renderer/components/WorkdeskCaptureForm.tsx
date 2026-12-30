@@ -443,7 +443,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
 
   return (
     <div className="workdesk-capture" data-compact={compact}>
-      <div className="workdesk-capture-sheet">
+      <div className="workdesk-capture-sheet" data-category={draft.category}>
         <div className="workdesk-editor-card">
           <textarea
             ref={inputRef} aria-label="随手记内容" rows={3} maxLength={20000}

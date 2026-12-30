@@ -46,6 +46,8 @@ import path from 'node:path';
 import { app, BrowserWindow, clipboard, Notification, powerMonitor } from 'electron';
 import { DEFAULT_APP_SETTINGS } from '@shared/constants/defaults';
 import { IPC_CHANNELS } from '@shared/ipc/channels';
+import { evaluateScheduleGuard } from '@shared/scheduler-rules';
+import { isoWeek } from '@shared/iso-week';
 import {
   AppError,
   ERROR_CODES,
@@ -912,7 +914,24 @@ if (!startupAborted && !smokeFinished) {
           onProgress: emitPipelineProgress
         });
 
+        const weeklyPipeline = new WeeklyPipeline({ aiRouter, vaultManager, appUsageRepo, notesRepo, settingsRepo, workdeskMaterials, assertMaterialPolicy, workdeskPrivatePlanSnapshot, onProgress: emitPipelineProgress });
+
         runnerRegistry.register('daily_summary', async (ctx) => {
+          if (ctx.triggerType === 'scheduled') {
+            const guard = evaluateScheduleGuard(ctx.job.payload, ctx.periodKey);
+            if (!guard.allow) {
+              return { summaryText: guard.reason ?? '未满足执行日期条件，已跳过', detail: { skippedByScheduleRule: true } };
+            }
+          }
+          if (ctx.job.payload?.summaryKind === 'weekly') {
+            const res = await weeklyPipeline.run({
+              targetWeek: isoWeek(ctx.periodKey)
+            });
+            return {
+              summaryText: `已生成每周复盘 ${res.relativePath}`,
+              detail: { ...res }
+            };
+          }
           if (parseCustomPromptPayload(ctx.job.payload)) {
             return runCustomPromptJob(
               {
@@ -968,6 +987,12 @@ if (!startupAborted && !smokeFinished) {
         });
 
         runnerRegistry.register('collect_only', async (ctx) => {
+          if (ctx.triggerType === 'scheduled') {
+            const guard = evaluateScheduleGuard(ctx.job.payload, ctx.periodKey);
+            if (!guard.allow) {
+              return { summaryText: guard.reason ?? '未满足执行日期条件，已跳过', detail: { skippedByScheduleRule: true } };
+            }
+          }
           const results = await collectorRegistry.runAll(ctx.periodKey, ctx.signal);
           const totalItems = results.reduce((sum, item) => sum + item.items.length, 0);
           const failed = results
@@ -1061,7 +1086,7 @@ if (!startupAborted && !smokeFinished) {
           aiRouter,
           dailyPipeline,
           monthlyPipeline,
-          weeklyPipeline: new WeeklyPipeline({ aiRouter, vaultManager, appUsageRepo, notesRepo, settingsRepo, workdeskMaterials, assertMaterialPolicy, workdeskPrivatePlanSnapshot, onProgress: emitPipelineProgress }),
+          weeklyPipeline,
           yearlyPipeline: new YearlyPipeline({ aiRouter, vaultManager, settingsRepo, workdeskMaterials, assertMaterialPolicy, organizationCache: new SqlMaterialOrganizationCache(database), onProgress: emitPipelineProgress }),
           summaryRepo,
           growthRepo,

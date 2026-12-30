@@ -8,6 +8,8 @@ import {
 } from '@shared/habits';
 import { api, ipc, notify, report, useSpace } from './ui';
 
+const HABIT_PASTELS = ['mint', 'peach', 'butter', 'lavender', 'sky'] as const;
+
 export function DailyHabitsCard() {
   const { settings, day, refresh } = useSpace();
   const habits: DailyHabitItem[] = settings['habits.config']?.items ?? DEFAULT_HABITS_CONFIG.items;
@@ -67,7 +69,11 @@ export function DailyHabitsCard() {
             className="habits-progress"
             data-all-done={habits.length > 0 && doneCount === habits.length}
           >
-            {habits.length > 0 ? `今日 ${doneCount} / ${habits.length}` : '自建每日固定小任务'}
+            {habits.length > 0
+              ? doneCount === habits.length
+                ? `✨ 今日全勤 ${doneCount} / ${habits.length}`
+                : `今日 ${doneCount} / ${habits.length}`
+              : '自建每日固定小任务'}
           </small>
         </button>
         <span className="grow" />
@@ -78,11 +84,12 @@ export function DailyHabitsCard() {
         <div className="stack" style={{ gap: 8 }}>
           {habits.length > 0 ? (
             <div className="habits-list">
-              {habits.map((habit) => {
+              {habits.map((habit, index) => {
                 const done = habit.completedDates.includes(day);
                 const streak = computeHabitStreak(habit.completedDates, day);
+                const pastel = HABIT_PASTELS[index % HABIT_PASTELS.length];
                 return (
-                  <div key={habit.id} className="habit-row" data-done={done}>
+                  <div key={habit.id} className="habit-row" data-done={done} data-pastel={pastel}>
                     <input
                       type="checkbox"
                       checked={done}

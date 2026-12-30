@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { CollectorId, CollectorsConfig } from '@shared/types';
 import { Action, api, failure, ipc, notify, Toggle, useSpace } from './ui';
 import { RadarScan } from './LoadingIndicators';
@@ -24,6 +25,7 @@ export function Source<K extends keyof CollectorsConfig>({
   const [changes, set] = useState<Partial<CollectorsConfig[K]>>({});
   const [result, feedback] = useState(''),
     [saving, busy] = useState(false);
+  const [expanded, setExpanded] = useState(() => Boolean(saved?.enabled) || name === 'appTracker');
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -67,14 +69,24 @@ export function Source<K extends keyof CollectorsConfig>({
   }
   const dirty = Object.keys(changes).length > 0;
   return (
-    <section data-dirty={dirty}>
-      <div className="row">
-        <h2>{title}</h2>
+    <section className="source-card" data-dirty={dirty} data-enabled={data.enabled} data-expanded={expanded}>
+      <div className="row source-card-head">
+        <span className="source-dot" data-enabled={data.enabled} aria-hidden="true" />
+        <h2 className="grow">{title}</h2>
         {dirty && <em>未保存</em>}
+        <button
+          type="button"
+          className="source-expand-btn"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? <>收起 <ChevronUp /></> : <>配置 <ChevronDown /></>}
+        </button>
         <Toggle
           value={data.enabled}
           label={data.enabled ? '已启用' : '已关闭'}
           set={async (enabled) => {
+            if (enabled) setExpanded(true);
             if (name === 'appTracker') {
               await ipc(api.appTracker.setEnabled(enabled));
               if (mounted.current) {
@@ -95,44 +107,48 @@ export function Source<K extends keyof CollectorsConfig>({
           {tracker.failures} 次
         </small>
       )}
-      <fieldset disabled={saving}>{children(data, patch)}</fieldset>
-      <div className="row">
-        <Action
-          className="primary"
-          disabled={saving}
-          run={async () => {
-            await save();
-            notify(title + ' 已保存');
-          }}
-        >
-          保存配置
-        </Action>
-        <Action
-          disabled={saving}
-          run={async () => {
-            if (mounted.current) feedback('正在测试…');
-            try {
-              await save();
-              const r = await ipc(api.collectors.testConnection(id));
-              if (mounted.current) {
-                feedback(
-                  (r.ok ? '连接成功 · ' : '未连接 · ') +
-                    r.message +
-                    (r.details && id === 'git' ? ' ' + JSON.stringify(r.details) : '')
-                );
-              }
-            } catch (e) {
-              if (mounted.current) feedback(failure(e));
-            }
-          }}
-        >
-          保存并测试连接
-        </Action>
-        <small className="grow source-status-inline">
-          {result === '正在测试…' && <RadarScan size={16} active />}
-          {result}
-        </small>
-      </div>
+      {expanded && (
+        <div className="source-card-body stack">
+          <fieldset disabled={saving}>{children(data, patch)}</fieldset>
+          <div className="row">
+            <Action
+              className="primary"
+              disabled={saving}
+              run={async () => {
+                await save();
+                notify(title + ' 已保存');
+              }}
+            >
+              保存配置
+            </Action>
+            <Action
+              disabled={saving}
+              run={async () => {
+                if (mounted.current) feedback('正在测试…');
+                try {
+                  await save();
+                  const r = await ipc(api.collectors.testConnection(id));
+                  if (mounted.current) {
+                    feedback(
+                      (r.ok ? '连接成功 · ' : '未连接 · ') +
+                        r.message +
+                        (r.details && id === 'git' ? ' ' + JSON.stringify(r.details) : '')
+                    );
+                  }
+                } catch (e) {
+                  if (mounted.current) feedback(failure(e));
+                }
+              }}
+            >
+              保存并测试连接
+            </Action>
+            <small className="grow source-status-inline">
+              {result === '正在测试…' && <RadarScan size={16} active />}
+              {result}
+            </small>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

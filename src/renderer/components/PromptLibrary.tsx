@@ -123,13 +123,13 @@ export function PromptLibraryEditor({ initial, jobs, openJobs }: {initial: Promp
         <small>{key ? '可编辑' : '按任务管理'}</small>
         <Action run={async()=>{await navigator.clipboard.writeText(value);notify('已复制提示词');}}><Copy size={14}/>复制</Action>
       </div>
-      <div className="prompt-token-warning" role="note">
-        <AlertTriangle size={18} aria-hidden="true" />
-        <div><b>修改模板会影响 Token 用量和费用</b>
-          <p>模板越长，通常输入 Token 越多。实际消耗取决于模型、变量展开后的素材、上下文、会话历史及生成内容。一键生成两版共需两次报告生成调用（失败重试另计）。这里只统计字符数，不等于实际 Token；保存仅影响后续请求，不会立即调用 AI 或修改旧报告。</p>
-        </div>
+      <div className="prompt-meta-bar">
+        <small className="grow">{current?.note ?? (job ? '这是定时任务自己的专用指令，与公共模板分开保存。' : '自定义生成语气、重点和输出内容。')}</small>
+        <details className="prompt-token-tip">
+          <summary><AlertTriangle size={13} aria-hidden="true" /> Token 用量说明</summary>
+          <p>修改模板会影响 Token 用量和费用。模板越长，通常输入 Token 越多。实际消耗取决于模型、变量展开后的素材、上下文、会话历史及生成内容。一键生成两版共需两次报告生成调用（失败重试另计）。这里只统计字符数，不等于实际 Token；保存仅影响后续请求，不会立即调用 AI 或修改旧报告。</p>
+        </details>
       </div>
-      <small>{current?.note ?? (job ? '这是定时任务自己的专用指令，与公共模板分开保存。' : '自定义生成语气、重点和输出内容。')}</small>
       {current?.variables?.length ? <>
         <div className="prompt-variables"><small>可用变量</small>
           <div>{current.variables.map(variable => <code key={variable}>{'{{'+variable+'}}'}</code>)}</div>

@@ -101,6 +101,8 @@ export interface PipelineAiProgress extends ProgressEngine {
 export interface AiGenerateRequest {
   /** Internal hint for tool-free capture extraction. */
   captureSplit?: boolean;
+  /** Isolate Wiki prompts from Claude Code tools and persisted coding sessions. */
+  wikiJson?: boolean;
   /** 主进程内部使用，不传给 IPC 或模型提供方。 */
   onProgress?: (progress: PipelineAiProgress) => void;
   /** Revalidate the same approved data before the main or backup provider sends it. */

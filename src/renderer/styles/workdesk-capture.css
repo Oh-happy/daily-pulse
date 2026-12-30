@@ -137,16 +137,47 @@ button.workdesk-record {
 
 .memo-workdesk-capture { padding: 4px; margin: -4px; }
 .workdesk-capture-sheet {
-  background: var(--surface);
-  border: 1px solid var(--line);
+  --sheet-accent: var(--accent);
+  --sheet-bg: var(--morandi-sage-bg);
+  --sheet-border: var(--morandi-sage-border);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--sheet-bg) 58%, var(--surface)) 0%,
+    color-mix(in srgb, var(--sheet-bg) 22%, var(--surface)) 100%
+  );
+  border: 1.5px solid var(--sheet-border);
   border-radius: 16px;
   min-width: 0;
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 4%, transparent);
-  transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--sheet-accent) 7%, transparent);
+  transition:
+    background 220ms var(--ease-out),
+    border-color 200ms var(--ease-out),
+    box-shadow 200ms var(--ease-out);
+}
+.workdesk-capture-sheet[data-category='memo'] {
+  --sheet-accent: var(--morandi-sage-ink, #147d70);
+  --sheet-bg: var(--morandi-sage-bg, #edf5f0);
+  --sheet-border: var(--morandi-sage-border, #cde0d5);
+}
+.workdesk-capture-sheet[data-category='pitfall'] {
+  --sheet-accent: #c45746;
+  --sheet-bg: var(--pastel-peach-bg, #fdefec);
+  --sheet-border: var(--pastel-peach-border, #f4cbc2);
+}
+.workdesk-capture-sheet[data-category='idea'] {
+  --sheet-accent: var(--morandi-lavender-ink, #7b5ec0);
+  --sheet-bg: var(--morandi-lavender-bg, #f2eefb);
+  --sheet-border: var(--morandi-lavender-border, #d8ccef);
+}
+.workdesk-capture-sheet[data-category='plan'],
+.workdesk-capture-sheet[data-category='todo'] {
+  --sheet-accent: var(--morandi-blue-ink, #3f78a8);
+  --sheet-bg: var(--morandi-blue-bg, #edf3f8);
+  --sheet-border: var(--morandi-blue-border, #c8d9e8);
 }
 .workdesk-capture-sheet:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
+  border-color: color-mix(in srgb, var(--sheet-accent) 62%, var(--sheet-border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sheet-accent) 13%, transparent);
 }
 .workdesk-editor-card {
   display: flex;
@@ -359,10 +390,10 @@ button.workdesk-record {
   color: var(--muted);
 }
 .workdesk-btn-tint {
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--accent);
-  font-weight: 550;
+  border: 1px solid var(--morandi-sand-border, #e7d4b8);
+  background: var(--morandi-sand-bg, #faf3e9);
+  color: var(--morandi-sand-ink, #966d37);
+  font-weight: 600;
 }
 .workdesk-footer-bar .primary {
   padding-inline: 13px;
@@ -395,8 +426,9 @@ button.workdesk-record {
     color: var(--text);
   }
   .workdesk-btn-tint:hover:enabled {
-    background: var(--soft);
-    color: var(--accent);
+    background: var(--morandi-sand-pill, #f3e4cd);
+    border-color: var(--morandi-sand-ink, #966d37);
+    color: var(--morandi-sand-ink, #966d37);
   }
   .workdesk-actions .primary:hover:enabled {
     filter: brightness(1.08);

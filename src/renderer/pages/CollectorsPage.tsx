@@ -4,6 +4,7 @@ import {
   api,
   canLeave,
   Field,
+  HeaderSlot,
   ipc,
   Num,
   Pick,
@@ -648,14 +649,15 @@ export default function Collectors() {
   const [tab, set] = useState(0);
   return (
     <>
-      <h1>采集与追踪</h1>
-      <Tabs
-        items={['App 活动追踪', '本地采集', '外部连接器']}
-        index={tab}
-        set={(i) => {
-          if (i !== tab && canLeave()) set(i);
-        }}
-      />
+      <HeaderSlot>
+        <Tabs
+          items={['App 活动追踪', '本地采集', '外部连接器']}
+          index={tab}
+          set={(i) => {
+            if (i !== tab && canLeave()) set(i);
+          }}
+        />
+      </HeaderSlot>
       {[<Tracker />, <Local />, <External />][tab]}
     </>
   );
