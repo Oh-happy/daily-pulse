@@ -10,14 +10,8 @@ import { emptyDeriveFields, WorkdeskDeriveForm, type DeriveFields, deriveDetails
 import { api, failure, ipc, notify } from './ui';
 import '../styles/workdesk-capture.css';
 
-interface Attempt {
-  signature: string;
-  requestId: string;
-}
-function reuseAttempt(previous: Attempt | undefined, payload: unknown): Attempt {
-  const signature = JSON.stringify(payload);
-  return previous?.signature === signature ? previous : { signature, requestId: crypto.randomUUID() };
-}
+import { WorkdeskPlanPanel } from './WorkdeskPlanPanel';
+import { reuseAttempt, type Attempt, type PlanRetry } from '../lib/workdesk-plan-entry';
 
 interface Draft {
   content: string;
@@ -32,6 +26,7 @@ interface Draft {
   converting: boolean;
   deriveFields: DeriveFields;
   existing?: WorkdeskRecord;
+  planRetry?: PlanRetry;
   captureAttempt?: Attempt;
   deriveAttempt?: Attempt;
   smart?: { mode: 'ai' | 'fallback' | 'local'; rows: ManualCaptureRow[] };
@@ -70,7 +65,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
   const [draft, setDraft] = useState(() => drafts.get(draftKey) ?? blankDraft(noteDate));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [status, setStatus] = useState<{ canWriteTasks: boolean; reason?: string }>();
+  const [status, setStatus] = useState<{ canWriteTasks: boolean; workspaceId?: string; reason?: string }>();
   const [details, setDetails] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [queuedPaste, setQueuedPaste] = useState('');
@@ -199,6 +194,10 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
   const selected = manualRows.filter(row => row.selected);
   const canSave = !!draft.content.trim() && !busy;
   const canConvert = status?.canWriteTasks === true;
+  const planButton = useRef<HTMLButtonElement>(null);
+  const planWorkspace = draft.category === 'plan' && canConvert && !draft.existing ? status?.workspaceId : undefined;
+  const planRetry = useMemo<PlanRetry>(() => draft.planRetry ?? { attempts: new Map() }, [draft.planRetry, draft.capturedAt]);
+  const linking = !!planWorkspace && !!planRetry.pending;
   const statusHint = status?.reason || '当前工作区暂不支持直接创建待办，仍可保存到收集箱。';
 
   async function save(kind: 'capture' | 'legacy' | 'derive' | 'candidate', task?: ReturnType<typeof deriveDetails>, row?: ManualCaptureRow) {
@@ -443,33 +442,42 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
     );
   }
 
+  const footerTools = (<>
+    {renderSplitTrigger()}
+    {onSaved && <label className="workdesk-check">
+      <input type="checkbox" checked={draft.continuous} disabled={busy}
+        onChange={event => update({ continuous: event.target.checked })} /> 连续记录
+    </label>}
+  </>);
+
   return (
     <div className="workdesk-capture" data-compact={compact}>
-      <div className="workdesk-capture-sheet" data-category={draft.category}>
+      <div className="workdesk-capture-sheet" data-category={draft.category} data-plan-entry={!!planWorkspace}>
         <div className="workdesk-editor-card">
           <textarea
             ref={inputRef} aria-label="随手记内容" rows={3} maxLength={20000}
-            value={draft.content} disabled={busy || !!draft.existing}
-            placeholder={placeholder ?? '你现在在想什么？Shift+Enter 换行，⌘/Ctrl+Enter 保存'}
+            value={draft.content} disabled={busy || linking || !!draft.existing}
+            placeholder={planWorkspace ? '输入事项或答案，⌘/Ctrl+Enter 执行底部主操作' : placeholder ?? '你现在在想什么？Shift+Enter 换行，⌘/Ctrl+Enter 保存'}
             onChange={event => { update({ content: event.target.value }); setMessage(''); }}
             onPaste={() => update({ fromClipboard: true })}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (isMemoSaveKey(event.key, event.ctrlKey, event.metaKey, event.altKey) && !draft.existing) {
                 event.preventDefault();
-                void save('capture');
+                if (planWorkspace) planButton.current?.click();
+                else void save('capture');
               }
             }} />
           <div className="workdesk-chips">
-            <button type="button" title="从剪贴板粘贴" aria-label="从剪贴板粘贴" disabled={busy || !!draft.existing} onClick={() => void pasteClipboard()}>
+            <button type="button" title="从剪贴板粘贴" aria-label="从剪贴板粘贴" disabled={busy || linking || !!draft.existing} onClick={() => void pasteClipboard()}>
               <Clipboard aria-hidden="true" />
             </button>
-            <button type="button" aria-label="清空草稿" title="仅清空当前未保存草稿，不删除已保存记录" disabled={busy || !!draft.existing || (!draft.content && !draft.tags && !draft.source && !queuedPaste)}
+            <button type="button" aria-label="清空草稿" title="仅清空当前未保存草稿，不删除已保存记录" disabled={busy || linking || !!draft.existing || (!draft.content && !draft.tags && !draft.source && !queuedPaste)}
               onClick={() => {
                 if (busyRef.current || currentDraft.current.existing) return;
                 clearVersion.current++;
                 const previous = currentDraft.current;
-                update({ ...blankDraft(previous.noteDate, previous.continuous), existing: undefined, captureAttempt: undefined,
+                update({ ...blankDraft(previous.noteDate, previous.continuous), existing: undefined, planRetry: undefined, captureAttempt: undefined,
                   deriveAttempt: undefined, smart: undefined, manualEdits: undefined });
                 setQueuedPaste('');
                 setMessage('');
@@ -486,19 +494,19 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           <div className="row memo-category" aria-label="随手记分类" role="group">
             {(Object.keys(MEMO_CATEGORIES) as QuickNoteCategory[]).map(key => (
               <button type="button" key={key} data-category={key} aria-pressed={draft.category === key}
-                disabled={busy || !!draft.existing} onClick={() => update({ category: key })}>{MEMO_CATEGORIES[key]}</button>
+                disabled={busy || linking || !!draft.existing} onClick={() => update({ category: key })}>{MEMO_CATEGORIES[key]}</button>
             ))}
           </div>
 
           <div className="workdesk-attr-row">
             <input className="workdesk-tag-input" aria-label="随手记标签" placeholder="# 添加标签… 空格分隔"
-              value={draft.tags} disabled={busy || !!draft.existing}
+              value={draft.tags} disabled={busy || linking || !!draft.existing}
               onChange={event => update({ tags: event.target.value })} />
             <div className="workdesk-attr-triggers">
               <button type="button" className="workdesk-attr-btn"
                 data-active={!!draft.noteDate || dateOpen}
                 aria-pressed={dateOpen}
-                disabled={busy || !!draft.existing}
+                disabled={busy || linking || !!draft.existing}
                 title="设置记录日期"
                 onClick={() => { setDateOpen(v => !v); setDetails(false); }}>
                 <Calendar size={13} aria-hidden="true" />
@@ -509,7 +517,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
                 aria-expanded={details}
                 aria-label="时间、来源与优先级"
                 title="时间、来源与优先级"
-                disabled={busy || !!draft.existing}
+                disabled={busy || linking || !!draft.existing}
                 onClick={() => { setDetails(v => !v); setDateOpen(false); }}>
                 <SlidersHorizontal size={13} aria-hidden="true" />
                 <span>{draft.priority !== 'normal' ? workdeskPriorityLabels[draft.priority] + '优' : '更多'}</span>
@@ -541,13 +549,44 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
           </div>
         </div>
 
+        {planWorkspace ? (
+          <WorkdeskPlanPanel key={planWorkspace} workspace={planWorkspace} content={draft.content}
+            retry={planRetry} busy={busy} primary={planButton} inbox={() => void save('capture')}
+            left={footerTools}
+            lock={() => {
+              if (busyRef.current) return false;
+              busyRef.current = true;
+              setBusy(true);
+              setMessage('');
+              update({ planRetry });
+              return true;
+            }}
+            unlock={() => {
+              busyRef.current = false;
+              if (mounted.current) setBusy(false);
+            }}
+            retain={content => update({ content })}
+            finish={(remaining, error) => {
+              if (remaining) {
+                update({ content: remaining });
+                if (mounted.current) setMessage(error);
+                return;
+              }
+              const next = blankDraft(noteDate, draft.continuous);
+              currentDraft.current = next;
+              drafts.delete(draftKey);
+              if (!mounted.current) return;
+              setDraft(next);
+              setDetails(false);
+              setDateOpen(false);
+              focusAfterSave.current = !onSaved || draft.continuous;
+              notify(error || '计划已更新');
+              void Promise.resolve().then(() => onSaved?.(draft.continuous)).catch(() => setMessage('计划已更新，可手动关闭窗口。'));
+            }} />
+        ) : (
         <div className="workdesk-footer-bar workdesk-actions">
           <div className="workdesk-footer-left">
-            {renderSplitTrigger()}
-            {onSaved && <label className="workdesk-check">
-              <input type="checkbox" checked={draft.continuous} disabled={busy}
-                onChange={event => update({ continuous: event.target.checked })} /> 连续记录
-            </label>}
+            {footerTools}
           </div>
           <div className="workdesk-footer-right">
             <button type="button" className="workdesk-btn-ghost" disabled={!canSave || !!draft.existing}
@@ -573,6 +612,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
             </button>
           </div>
         </div>
+        )}
       </div>
 
       {review && <WorkdeskManualPreview rows={manualRows} enhanced={enhanced} disabled={busy}
@@ -592,7 +632,7 @@ export function WorkdeskCaptureForm({ draftKey, noteDate, inputRef, onSaved, onL
       {message && !review && <p role="alert" className="workdesk-error">{message}</p>}
       {queuedPaste && <div className="notice workdesk-chips" role="status">
         剪贴板已就绪，现有草稿未替换。
-        <button type="button" disabled={busy || !!draft.existing} onClick={() => {
+        <button type="button" disabled={busy || linking || !!draft.existing} onClick={() => {
           const text = draft.content + (draft.content ? '\n' : '') + queuedPaste;
           if (text.length > 20000) { setMessage('粘贴后超过 20,000 字，请分段记录。'); return; }
           update({ content: text, source: draft.source || '主动粘贴', fromClipboard: true });
