@@ -7155,6 +7155,14 @@ header.app-top-header {
 .period-controls .date-popover input { min-width: 0; }
 .period-controls .date-stepper-trigger { min-width: 128px; }
 .review-actions .review-control-generate, .review-actions > .generate-split { margin-left: auto; }
+.review-actions .review-control-generate:has(> .pipeline-panel) {
+  display: contents;
+}
+.review-actions .review-control-generate > .pipeline-panel {
+  flex: 1 0 100%;
+  order: 10;
+  margin-top: 4px;
+}
 .generate-split { display: inline-flex; align-items: stretch; }
 .generate-split > button:has(+ .toolbar-menu) { border-radius: 9px 0 0 9px; }
 .generate-split > .toolbar-menu > button {

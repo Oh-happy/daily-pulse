@@ -96,13 +96,13 @@ describe('pipeline progress store', () => {
     });
 
     listener?.(makeEvent('daily', '2026-12-28', 'generating', 2500, { progress: 65, message: 'AI 思考中' }));
-    toggleCollapsed('daily', '2026-12-28');
 
     const runningHtml = renderToStaticMarkup(
       React.createElement(Generate, { kind: 'daily', period: '2026-12-28', label: '生成今日日报' })
     );
     expect(runningHtml).toContain('data-status="running"');
     expect(runningHtml).toContain('日报 · 生成中 65%');
+    expect(runningHtml).toContain('AI 生成');
     expect(runningHtml).toContain('aria-expanded="false"');
     expect(runningHtml).toContain('disabled=""');
     expect(runningHtml).not.toContain('AI 思考中');
@@ -154,7 +154,12 @@ describe('pipeline progress store', () => {
       React.createElement(Generate, { kind: 'daily', period: '2026-12-28', label: '生成今日日报' })
     );
     expect(midHtml).toContain('日报 · 生成中 85%');
-    expect(midHtml).toContain('写入本地中');
+    expect(midHtml).toContain('写入本地');
+    toggleCollapsed('daily', '2026-12-28');
+    const midExpandedHtml = renderToStaticMarkup(
+      React.createElement(Generate, { kind: 'daily', period: '2026-12-28', label: '生成今日日报' })
+    );
+    expect(midExpandedHtml).toContain('写入本地中');
 
     // Background completion event arrives before finish(); duplicate finish must not double-notify.
     listener?.(makeEvent('daily', '2026-12-28', 'completed', 4000, { progress: 100, message: '已完成' }));
@@ -198,7 +203,7 @@ describe('pipeline progress store', () => {
     finish('daily', '2026-12-28', seq1, 'failed', '过期失败不应覆盖');
     const restarted = getSnapshot(progressKey('daily', '2026-12-28'));
     expect(restarted.hidden).toBe(false);
-    expect(restarted.collapsed).toBe(false);
+    expect(restarted.collapsed).toBe(true);
     expect(restarted.progress?.status).toBe('running');
   });
 
@@ -231,17 +236,17 @@ describe('pipeline progress store', () => {
 
     expect(getSnapshot(progressKey('daily', '2026-12-28'))).toMatchObject({
       hidden: false,
-      collapsed: true,
+      collapsed: false,
       progress: { status: 'failed' }
     });
     expect(getSnapshot(progressKey('weekly', '2026-W53'))).toMatchObject({
       hidden: false,
-      collapsed: false,
+      collapsed: true,
       progress: { status: 'completed' }
     });
     expect(getSnapshot(progressKey('monthly', '2026-12'))).toMatchObject({
       hidden: true,
-      collapsed: false,
+      collapsed: true,
       progress: { status: 'running' }
     });
 

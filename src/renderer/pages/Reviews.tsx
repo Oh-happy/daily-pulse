@@ -437,7 +437,9 @@ function Report({ period, scope, select, choose, query, token }: Picker & {
               reportMode={reportMode}
               allowBoth={!cloud && vault.exists}
               onBothComplete={() => setCompare(true)}
-              label={reportMode === 'work_report' ? workReportLabel(report) : hasCurrentDoc ? '重新生成个人复盘' : '生成个人复盘'}
+              label={reportMode === 'work_report'
+                ? (report.content?.trim() ? '重新生成' : '生成汇报')
+                : (hasCurrentDoc ? '重新生成' : '生成复盘')}
             />
           </div>
       </div>

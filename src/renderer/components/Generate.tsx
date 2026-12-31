@@ -334,6 +334,10 @@ function Generation({ kind, period, label, reportMode = 'personal_review', allow
             <strong role="status">
               {kind === 'daily' ? '日报' : kind === 'weekly' ? '周报' : kind === 'yearly' ? '年报' : kind === 'quarterly' ? '季报' : '月报'} · {statuses[state.status]} {state.progress}%
             </strong>
+            {collapsed && state.status === 'running' && (() => {
+              const activeStep = state.steps.find(step => step.status === 'running');
+              return activeStep ? <small className="muted">· {titles[activeStep.stage]}</small> : null;
+            })()}
             <span className="grow">总耗时 {elapsed(state, now)}</span>
             {state.status === 'failed' && (
               <Action disabled={!storageReady || busy || !!materialMode || !retryMode} run={() => run(retryMode ?? reportMode)}>

@@ -17,7 +17,7 @@ type SubscribeApi = (listener: (event: PipelineProgressEvent) => void) => () => 
 
 const EMPTY_ENTRY: PipelineProgressEntry = Object.freeze({
   hidden: false,
-  collapsed: false,
+  collapsed: true,
   requestSeq: 0
 });
 
@@ -81,7 +81,7 @@ export function start(kind: ReportKind, period: string, now = Date.now(), report
   entries.set(key, {
     progress: startProgress(now),
     hidden: false,
-    collapsed: false,
+    collapsed: true,
     requestSeq,
     ...(prev?.pairPhase ? { pairPhase: prev.pairPhase } : {}),
     ...(reportMode ? { reportMode } : {}),
@@ -138,7 +138,7 @@ function receiveEvent(event: PipelineProgressEvent): void {
     entries.set(key, {
       progress: next,
       hidden: false,
-      collapsed: false,
+      collapsed: true,
       requestSeq: (prev?.requestSeq ?? 0) + 1,
       ...(prev?.pairPhase ? { pairPhase: prev.pairPhase } : {}),
       ...(prev?.results ? { results: prev.results } : {})
@@ -146,7 +146,8 @@ function receiveEvent(event: PipelineProgressEvent): void {
   } else {
     entries.set(key, {
       ...prev,
-      progress: next
+      progress: next,
+      collapsed: next.status === 'failed' ? false : prev.collapsed
     });
   }
   emit();
@@ -177,7 +178,8 @@ export function finish(
   if (!next || next === prev.progress) return;
   entries.set(key, {
     ...prev,
-    progress: next
+    progress: next,
+    collapsed: stage === 'failed' ? false : prev.collapsed
   });
   emit();
   if (next.status === 'completed') {
